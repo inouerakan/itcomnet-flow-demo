@@ -1,17 +1,17 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { javaViewBox, toPercent } from "@/components/map/geometry";
-import { INDONESIA_PATH } from "@/components/map/indonesia-path";
 import { mapsHref } from "@/components/sections/OfficeCard";
 import { allMediaPaths, getMedia } from "@/content/media";
 import { offices, services } from "@/lib/content";
 import { slugify } from "@/lib/content/text";
 
 describe("peta", () => {
-  it("path inline dan file SVG < 120 KB (BUILD_PLAN §2.4)", () => {
-    expect(INDONESIA_PATH.length).toBeLessThan(120 * 1024);
-    expect(statSync(join(process.cwd(), "public/map/indonesia.svg")).size).toBeLessThan(120 * 1024);
+  it("file SVG peta < 120 KB (BUILD_PLAN §2.4) dan punya path #land untuk <use>", () => {
+    const file = join(process.cwd(), "public/map/indonesia.svg");
+    expect(statSync(file).size).toBeLessThan(120 * 1024);
+    expect(readFileSync(file, "utf8")).toContain('id="land"');
   });
 
   it("ketiga kantor berada di dalam tampilan level Jawa", () => {

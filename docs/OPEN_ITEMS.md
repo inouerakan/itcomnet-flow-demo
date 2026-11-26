@@ -6,7 +6,8 @@
 
 ## Catatan dari Fase 0 (26 Nov 2026)
 - [ ] Header memakai `public/brand/logo-lockup-from-pdf.png` sebagai **pengganti sementara** (masih membawa latar abu PDF, disamarkan dengan `mix-blend-multiply`). Ganti dengan SVG resmi begitu tersedia.
-- [ ] `office_lokasi.md` memuat koordinat baru (Bandung −6.964722, 107.589722; Cirebon −6.700806, 108.549222; Yogyakarta −7.810917, 110.341833), masih bertanda "perkiraan". Belum diterapkan ke `company.json` karena `x`/`y` peta harus diproyeksikan ulang dengan `fitExtent([[40,40],[1960,760]], indonesia)` — dikerjakan bersama peta di Fase 2. Konfirmasi apakah titik ini sudah dari Google Maps perusahaan.
+- [x] Koordinat dari `office_lokasi.md` **sudah diterapkan** ke `src/content/company.json` (26 Nov 2026) dan `x`/`y` diproyeksikan ulang dengan `scripts/reproject-offices.mjs` (parameter Mercator direkonstruksi dari titik asli, residu < 0.005 unit). Status tetap `approximate-area`. File paket `content/company.json` tidak diubah.
+- [ ] Konfirmasi apakah titik itu sudah dari Google Maps perusahaan (lihat `docs/KONFIRMASI_PERUSAHAAN.md` C4).
 - [ ] Folder `PKL/Project ITComnet/logos/logos` berisi logo partner/klien yang dibuat ulang oleh AI (nama file `Gemini_Generated_Image_*`). **Tidak dipakai**: AGENTS.md §8 melarang logo diubah/digambar ulang. Situs tetap memakai `assets/logos/`.
 - [ ] Tautan "Staff Login" (`/login`) masih 404 sampai Fase 3.
 
@@ -23,6 +24,23 @@
 - [ ] Peta `/offices`: "garis penunjuk ke kartu" (DESIGN.md §9) belum dibuat; yang sudah ada: koordinat mono bertanda "approx.", dua cincin satu denyut, garis penghubung dari Head Office, ringkasan akhir, tombol kota, Skip map, tampilan reduced motion.
 - [ ] Grid tipis di peta memakai garis kolom halaman (pattern SVG ikut menebal saat zoom).
 - [ ] Animasi diuji di Chromium headless (360/768/1280/1920) dan dengan reduced motion. **Belum diuji di HP nyata** (Chrome Android, Safari iOS) — wajib sebelum Fase 2 dinyatakan "mulus di HP nyata".
+
+## Persiapan rilis landing page (26 Nov 2026)
+Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md`** (siap dikirim).
+
+**Sudah dikerjakan**
+- [x] Header keamanan: CSP, X-Content-Type-Options, Referrer-Policy, X-Frame-Options, Permissions-Policy; HSTS dan `upgrade-insecure-requests` otomatis aktif bila `NEXT_PUBLIC_SITE_URL` memakai `https://`. `/login` dan `/portal`: `X-Robots-Tag: noindex`, `/portal`: `Cache-Control: private, no-store`.
+- [x] SEO: metadata + canonical per halaman, Open Graph + gambar OG, `sitemap.xml`, `robots.txt` (blok /login, /portal), JSON-LD `Organization` + 3 kantor (tanpa koordinat perkiraan).
+- [x] Uji emulasi WebKit (iPhone 14, engine Safari) dan Pixel 7 (Chromium sentuh) ditambahkan ke Playwright.
+
+**Keputusan / tindak lanjut**
+- [ ] **CSP halaman publik memakai `script-src 'unsafe-inline'`** (pola resmi Next 16 untuk halaman statis; nonce memaksa semua halaman dinamis). Halaman publik tidak menerima input pengguna. `/login` dan `/portal` (Fase 3) akan memakai CSP ketat berbasis nonce.
+- [ ] **Isi `NEXT_PUBLIC_SITE_URL`** dengan domain produksi sebelum rilis; tanpa itu canonical/sitemap/OG menunjuk `http://localhost:3000`.
+- [ ] HSTS tanpa `preload` — tambahkan hanya bila pemilik domain setuju (sulit dibatalkan).
+- [ ] **LCP `/offices` ±2.5s** pada emulasi HP lambat (CPU 4×, Slow 4G, server lokal HTTP/1.1): judul tampil di ±0.8s, tetapi frame setelah font Archivo dimuat baru tergambar setelah JS selesai dieksekusi. Halaman lain 0.8–1.9s. Kemungkinan membaik di hosting HTTP/2. Opsi bila masih di atas target saat diukur di hosting nyata: `font-display: optional` untuk Archivo (kunjungan pertama memakai font cadangan) — perlu keputusan desain.
+- [ ] **Lighthouse belum dijalankan** (unduhan alat lewat `npx` ditolak izin sesi). Jalankan manual: `npx lighthouse http://localhost:3000 --preset=perf` atau Chrome DevTools › Lighthouse.
+- [ ] **Uji di HP nyata** (Chrome Android, Safari iOS) belum dilakukan — emulasi WebKit bukan pengganti.
+- [ ] Catatan emulasi WebKit: tautan tidak masuk urutan Tab secara default (perilaku Safari, perlu Option+Tab); test skip link dilewati khusus WebKit.
 
 ## Sebelum rilis
 - [ ] Logo vektor (SVG/AI) dan kode warna resmi.

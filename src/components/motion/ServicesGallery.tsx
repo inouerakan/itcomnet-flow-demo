@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { gsap, useGSAP } from "@/lib/gsap";
-import { imageReveal } from "./patterns";
+import { PLAY_ONCE, imageReveal } from "./patterns";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -69,7 +69,7 @@ export function ServicesGallery({
           const photo = panel.querySelector<HTMLElement>("[data-photo]");
           if (photo) {
             imageReveal(photo, {
-              scrollTrigger: { trigger: panel, containerAnimation: tween, start: "left 85%", once: true },
+              scrollTrigger: { trigger: panel, containerAnimation: tween, start: "left 85%", ...PLAY_ONCE },
             });
           }
         });

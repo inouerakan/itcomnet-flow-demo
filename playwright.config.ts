@@ -20,6 +20,9 @@ export default defineConfig({
     { name: "tablet-768", use: { ...devices["Desktop Chrome"], viewport: { width: 768, height: 1024 } } },
     { name: "desktop-1280", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
     { name: "desktop-1920", use: { ...devices["Desktop Chrome"], viewport: { width: 1920, height: 1080 } } },
+    // Emulasi perangkat sentuh: engine Safari (WebKit) dan Chrome Android. Bukan pengganti HP nyata.
+    { name: "iphone-webkit", use: { ...devices["iPhone 14"] } },
+    { name: "pixel-chromium", use: { ...devices["Pixel 7"] } },
   ],
   webServer: {
     command: `pnpm start --port ${PORT}`,

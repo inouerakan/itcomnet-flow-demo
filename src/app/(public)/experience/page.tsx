@@ -7,6 +7,7 @@ import { clients, company } from "@/lib/content";
 import { slugify } from "@/lib/content/text";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/experience" },
   title: experienceCopy.title,
   description: `${company.legalName} experience: ${clients
     .slice(0, 6)

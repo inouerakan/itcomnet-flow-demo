@@ -8,6 +8,7 @@ import { aboutCopy } from "@/content/pages";
 import { company, legal } from "@/lib/content";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/about" },
   title: aboutCopy.title,
   description: company.about[0],
 };

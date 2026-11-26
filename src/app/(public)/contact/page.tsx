@@ -7,6 +7,7 @@ import { contactCopy } from "@/content/pages";
 import { company, offices, toMailHref, toTelHref } from "@/lib/content";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/contact" },
   title: contactCopy.title,
   description: `Contact ${company.legalName}: ${company.contact.phone}, ${company.contact.email}.`,
 };

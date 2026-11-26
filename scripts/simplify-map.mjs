@@ -7,8 +7,9 @@
  * - Pulau sangat kecil di luar area Jawa dibuang.
  * - Koordinat 1 desimal, perintah relatif.
  *
- * Output: public/map/indonesia.svg (untuk <img> overview) dan
- *         src/components/map/indonesia-path.ts (path inline untuk /offices).
+ * Output: public/map/indonesia.svg — dipakai sebagai <img> (overview Home) dan lewat
+ *         <use href="/map/indonesia.svg#land"> (peta /offices), sehingga path hanya diunduh
+ *         sekali dan bisa di-cache (tidak terduplikasi di HTML, payload RSC, dan bundle JS).
  * Jalankan: node scripts/simplify-map.mjs
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -121,15 +122,11 @@ for (const subpath of parseSubpaths(d)) {
 }
 
 const path = out.join("");
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 800"><path fill="#535353" d="${path}"/></svg>\n`;
+// Warna = token DESIGN.md: charcoal (daratan), paper (garis pantai). id="land" untuk <use>.
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 800"><path id="land" fill="#535353" stroke="#f5f5f4" stroke-width="0.5" vector-effect="non-scaling-stroke" d="${path}"/></svg>\n`;
 
 mkdirSync(join(root, "public/map"), { recursive: true });
-mkdirSync(join(root, "src/components/map"), { recursive: true });
 writeFileSync(join(root, "public/map/indonesia.svg"), svg);
-writeFileSync(
-  join(root, "src/components/map/indonesia-path.ts"),
-  `// Dihasilkan oleh scripts/simplify-map.mjs dari assets/map/indonesia.svg (Natural Earth). Jangan diedit manual.\nexport const INDONESIA_PATH =\n  ${JSON.stringify(path)};\n`,
-);
 
 console.warn(
   `subpath: ${kept} dipakai, ${dropped} dibuang; ` +

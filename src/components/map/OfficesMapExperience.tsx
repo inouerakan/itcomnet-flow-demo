@@ -3,9 +3,9 @@
 import { useRef, useState } from "react";
 import { officesCopy } from "@/content/pages";
 import type { Office } from "@/lib/content";
-import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
-import { JAVA_CLUSTER, MAP_SIZE, javaViewBox, viewBoxAttr } from "./geometry";
-import { INDONESIA_PATH } from "./indonesia-path";
+import { ScrollTrigger, duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
+import { PLAY_ONCE } from "@/components/motion/patterns";
+import { JAVA_CLUSTER, MAP_SIZE, MAP_SRC, javaViewBox, viewBoxAttr } from "./geometry";
 
 type Camera = { cx: number; cy: number; w: number };
 
@@ -36,7 +36,9 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
   const scope = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
-  const goTo = useRef<(id: string) => void>(() => undefined);
+  const goTo = useRef<((id: string) => void) | null>(null);
+  // Klik sebelum hydration diputar ulang oleh React sebelum efek GSAP siap; simpan dulu.
+  const pendingCity = useRef<string | null>(null);
   const java = javaViewBox();
 
   const setActiveCity = (id: string | null) => {
@@ -83,6 +85,12 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
         return { cx: f.cx(), cy: f.cy(), w: f.w };
       };
 
+      const flushPending = () => {
+        const id = pendingCity.current;
+        pendingCity.current = null;
+        if (id) requestAnimationFrame(() => goTo.current?.(id));
+      };
+
       const mm = gsap.matchMedia();
 
       // reduceMotion ikut didaftarkan: matchMedia hanya memanggil callback bila minimal satu
@@ -110,9 +118,10 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
             });
             setActiveCity(id);
           });
+          flushPending();
           return () => {
             window.removeEventListener("resize", onResize);
-            goTo.current = () => undefined;
+            goTo.current = null;
           };
         }
 
@@ -120,7 +129,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
         Object.assign(cam, overview());
         render();
 
-        const land = root.querySelector<SVGPathElement>("[data-land]");
+        const land = root.querySelector<SVGUseElement>("[data-land]");
         const dots = q("[data-pin-dot]");
         const labels = q("[data-pin-label]");
         const connectors = Array.from(root.querySelectorAll<SVGLineElement>("[data-connector]"));
@@ -128,7 +137,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
 
         // Intro (tidak di-scrub): garis pantai fade-in, pin jatuh berurutan.
         const intro = gsap.timeline({
-          scrollTrigger: { trigger: stage, start: "top 80%", once: true },
+          scrollTrigger: { trigger: stage, start: "top 80%", ...PLAY_ONCE },
         });
         if (land) intro.from(land, { opacity: 0, duration: duration.slow, ease: ease.out });
         intro.from(
@@ -214,15 +223,32 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
         });
         syncOverlays();
 
+        // ScrollTrigger.refresh() (mis. setelah font/gambar selesai dimuat) mengembalikan posisi
+        // scroll dan memutus smooth scroll yang sedang berjalan — terjadi di Safari bila tombol
+        // ditekan sebelum halaman selesai dimuat. Ulangi ke posisi label yang dihitung ulang.
+        let pendingRefresh: (() => void) | null = null;
+        let pendingTimer = 0;
+        const clearPending = () => {
+          if (pendingRefresh) ScrollTrigger.removeEventListener("refresh", pendingRefresh);
+          window.clearTimeout(pendingTimer);
+          pendingRefresh = null;
+        };
         goTo.current = (id) => {
           const st = tl.scrollTrigger;
           if (!st) return;
-          window.scrollTo({ top: st.labelToScroll(id), behavior: "smooth" });
+          const scrollToLabel = () => window.scrollTo({ top: st.labelToScroll(id), behavior: "smooth" });
+          clearPending();
+          pendingRefresh = scrollToLabel;
+          ScrollTrigger.addEventListener("refresh", pendingRefresh);
+          pendingTimer = window.setTimeout(clearPending, 4000);
+          scrollToLabel();
         };
+        flushPending();
 
         return () => {
+          clearPending();
           window.removeEventListener("resize", onResize);
-          goTo.current = () => undefined;
+          goTo.current = null;
           setActiveCity(null);
         };
       });
@@ -233,7 +259,8 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
   const onCityClick = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     // Tanpa JS tautan menuju kartu alamat di bawah peta.
     event.preventDefault();
-    goTo.current(id);
+    if (goTo.current) goTo.current(id);
+    else pendingCity.current = id;
   };
 
   const stageVars = {
@@ -255,13 +282,9 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
           className="absolute inset-0 h-full w-full"
         >
           {/* Garis grid tipis = garis kolom halaman (GridLines) yang terlihat di balik laut */}
-          <path
-            data-land=""
-            d={INDONESIA_PATH}
-            className="fill-charcoal stroke-paper"
-            strokeWidth="0.5"
-            vectorEffect="non-scaling-stroke"
-          />
+          {/* Daratan dari file statis yang di-cache (juga dipakai <img> di Home); tidak diinline
+              agar path 52 KB tidak terkirim tiga kali (HTML, payload RSC, bundle JS). */}
+          <use data-land="" href={`${MAP_SRC}#land`} />
           <ConnectorLines offices={offices} />
         </svg>
 

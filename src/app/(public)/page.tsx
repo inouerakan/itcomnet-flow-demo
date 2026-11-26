@@ -11,8 +11,10 @@ import { SectionLabel } from "@/components/ui/SectionLabel";
 import { getMedia, officePhotos } from "@/content/media";
 import { ui } from "@/content/navigation";
 import { homeCopy, officesCopy } from "@/content/pages";
-import { clients, company, offices, services, technologyPartners } from "@/lib/content";
+import { clients, company, content, offices, services, technologyPartners } from "@/lib/content";
 import { splitHeroLines } from "@/lib/content/text";
+import { organizationJsonLd, serializeJsonLd } from "@/lib/seo/organization";
+import { siteUrl } from "@/lib/site";
 
 const { sections } = homeCopy;
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -23,6 +25,11 @@ export default function HomePage() {
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        // Data JSON-LD dari company.json, diserialisasi aman (lihat lib/seo/organization.ts).
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd(content, siteUrl.toString())) }}
+      />
       {/* Hero — judul ada di HTML server dan menjadi LCP tanpa menunggu animasi */}
       <HeroIntro className="site-container relative flex min-h-[calc(100svh-var(--spacing-header))] flex-col justify-end pt-16 pb-16 md:pb-24">
         {/* Chevron merek: CaretRight Phosphor sampai ada logo vektor resmi (DESIGN.md §5.1) */}

@@ -8,6 +8,7 @@ import { servicesCopy } from "@/content/pages";
 import { capabilities, company, services } from "@/lib/content";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/services" },
   title: servicesCopy.title,
   description: `${company.legalName}: ${services.map((s) => s.name).join(", ")}.`,
 };

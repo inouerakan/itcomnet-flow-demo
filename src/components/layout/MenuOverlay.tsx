@@ -13,6 +13,8 @@ import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
  */
 export function MenuOverlay() {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const navigatingRef = useRef(false);
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const dialogId = useId();
@@ -42,6 +44,18 @@ export function MenuOverlay() {
     animateIn.current();
   };
   const close = () => dialogRef.current?.close();
+  const closeForNavigation = () => {
+    navigatingRef.current = true;
+    close();
+  };
+  // Safari tidak memfokuskan tombol saat diklik, sehingga pemulihan fokus bawaan <dialog>
+  // tidak bisa diandalkan: kembalikan fokus ke tombol Menu secara eksplisit (kecuali saat
+  // menu ditutup karena berpindah halaman).
+  const onDialogClose = () => {
+    setOpen(false);
+    if (!navigatingRef.current) triggerRef.current?.focus();
+    navigatingRef.current = false;
+  };
 
   // Tutup jika route berubah (mis. tombol back) saat menu terbuka.
   useEffect(() => {
@@ -51,6 +65,7 @@ export function MenuOverlay() {
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         onClick={show}
         aria-haspopup="dialog"
@@ -66,7 +81,7 @@ export function MenuOverlay() {
         ref={dialogRef}
         id={dialogId}
         aria-label={ui.menuTitle}
-        onClose={() => setOpen(false)}
+        onClose={onDialogClose}
         data-surface="dark"
         className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-ink text-paper backdrop:bg-ink"
       >
@@ -91,7 +106,7 @@ export function MenuOverlay() {
                   <li key={item.href} data-menu-item="" className="border-t border-paper/15 last:border-b">
                     <Link
                       href={item.href}
-                      onClick={close}
+                      onClick={closeForNavigation}
                       aria-current={current ? "page" : undefined}
                       className="group flex items-baseline gap-4 py-2 text-h1 md:gap-8"
                     >
@@ -112,7 +127,7 @@ export function MenuOverlay() {
             <Link
               href={staffLogin.href}
               prefetch={false}
-              onClick={close}
+              onClick={closeForNavigation}
               className="label-mono inline-flex min-h-touch items-center text-paper underline-offset-4 hover:text-orange hover:underline"
             >
               {staffLogin.label}

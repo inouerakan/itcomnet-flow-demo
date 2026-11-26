@@ -19,6 +19,13 @@ import { ScrollTrigger, SplitText, duration, ease, gsap, stagger, staggerEach } 
 
 const ENTER = "top 85%";
 
+/**
+ * Main sekali dan tidak pernah dibalik. Sengaja TIDAK memakai once: true — trigger "once" yang
+ * posisinya sudah terlewati menghapus dirinya sendiri di tengah ScrollTrigger.refresh(), sehingga
+ * daftar trigger memendek saat diiterasi (TypeError "(R=oo[to]).end", terlihat di WebKit).
+ */
+export const PLAY_ONCE = { toggleActions: "play none none none" } as const;
+
 function owned(el: Element, scope: Element): boolean {
   const managed = el.closest("[data-motion-managed]");
   return managed !== null && managed !== scope && scope.contains(managed);
@@ -48,7 +55,7 @@ export function lineReveal(el: HTMLElement, options: { delay?: number; trigger?:
         onComplete: () => {
           played = true;
         },
-        scrollTrigger: options.trigger === false ? undefined : { trigger: el, start: ENTER, once: true },
+        scrollTrigger: options.trigger === false ? undefined : { trigger: el, start: ENTER, ...PLAY_ONCE },
       });
     },
   });
@@ -58,7 +65,7 @@ export function imageReveal(wrapper: HTMLElement, vars: { scrollTrigger?: Scroll
   const img = wrapper.querySelector("img");
   const baseScale = Number(wrapper.dataset.baseScale ?? "1");
   const tl = gsap.timeline({
-    scrollTrigger: vars.scrollTrigger ?? { trigger: wrapper, start: ENTER, once: true },
+    scrollTrigger: vars.scrollTrigger ?? { trigger: wrapper, start: ENTER, ...PLAY_ONCE },
   });
   tl.fromTo(
     wrapper,
@@ -82,7 +89,7 @@ export function lineDraw(el: HTMLElement, trigger: Element = el) {
     transformOrigin: "left center",
     duration: duration.slow,
     ease: ease.out,
-    scrollTrigger: { trigger, start: ENTER, once: true },
+    scrollTrigger: { trigger, start: ENTER, ...PLAY_ONCE },
   });
 }
 
@@ -91,7 +98,8 @@ export function batchReveal(container: HTMLElement) {
   gsap.set(items, { autoAlpha: 0, y: 16 });
   return ScrollTrigger.batch(items, {
     start: "top 90%",
-    once: true,
+    // Tanpa once (lihat PLAY_ONCE). onEnter bisa terpanggil lagi saat masuk ulang dari atas;
+    // item sudah tampil sehingga tween ke autoAlpha 1 tidak mengubah apa pun.
     onEnter: (batch) =>
       gsap.to(batch, {
         autoAlpha: 1,
@@ -112,7 +120,7 @@ export function pinsReveal(container: HTMLElement) {
     duration: duration.base,
     ease: "back.out(2)",
     stagger: 0.15,
-    scrollTrigger: { trigger: container, start: "top 75%", once: true },
+    scrollTrigger: { trigger: container, start: "top 75%", ...PLAY_ONCE },
   });
 }
 
@@ -129,7 +137,7 @@ export function wordsScrub(el: HTMLElement, scrub: boolean) {
           y: 16,
           duration: duration.base,
           ease: ease.out,
-          scrollTrigger: { trigger: el, start: ENTER, once: true },
+          scrollTrigger: { trigger: el, start: ENTER, ...PLAY_ONCE },
         });
       }
       return gsap.fromTo(

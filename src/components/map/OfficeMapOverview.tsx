@@ -1,7 +1,7 @@
 import Image from "next/image";
 import type { Office } from "@/lib/content";
 import { MapPin } from "./MapPin";
-import { fullViewBox, toPercent } from "./geometry";
+import { MAP_SRC, fullViewBox, toPercent } from "./geometry";
 
 /** Arah label agar tiga pin yang berdekatan tidak saling menutup (mengikuti prototype). */
 const labelPlacement: Record<string, string> = {
@@ -19,7 +19,7 @@ export function OfficeMapOverview({ offices, label }: { offices: Office[]; label
   return (
     <figure className="relative aspect-[5/2] w-full" aria-label={label} role="img" data-reveal="pins">
       <Image
-        src="/map/indonesia.svg"
+        src={MAP_SRC}
         alt=""
         fill
         unoptimized

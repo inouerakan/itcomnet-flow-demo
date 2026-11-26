@@ -5,6 +5,7 @@ import { officesCopy } from "@/content/pages";
 import { company, offices } from "@/lib/content";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/offices" },
   title: officesCopy.title,
   description: `${company.legalName} offices: ${offices
     .map((office) => `${office.city} (${office.type})`)

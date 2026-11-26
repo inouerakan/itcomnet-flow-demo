@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoSettled } from "./helpers";
 
 const routes = [
   { path: "/", h1: /ICT Solutions/ },
@@ -63,7 +64,7 @@ for (const route of routes) {
 }
 
 test("menu membawa ke halaman tujuan", async ({ page }) => {
-  await page.goto("/");
+  await gotoSettled(page, "/");
   await page.getByRole("button", { name: "Menu" }).click();
   await page.getByRole("dialog").getByRole("link", { name: /Offices/ }).click();
   await expect(page).toHaveURL(/\/offices$/);
@@ -118,6 +119,7 @@ test("404: chevron, judul, tautan Home", async ({ page }) => {
   const response = await page.goto("/tidak-ada");
   expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+  await gotoSettled(page, "/tidak-ada");
   await page.getByRole("link", { name: "Back to Home" }).click();
   await expect(page).toHaveURL(/\/$/);
 });

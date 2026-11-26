@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoSettled } from "./helpers";
 
 const isDesktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
 const isMobile = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
@@ -16,6 +17,8 @@ test.describe("motion aktif", () => {
   test.use({ reducedMotion: "no-preference" });
 
   test("semua halaman: tanpa error console saat digulir sampai akhir dan kembali", async ({ page }) => {
+    // Tujuh halaman digulir penuh; di WebKit dengan banyak worker paralel bisa > 30 detik.
+    test.setTimeout(90_000);
     const errors = trackErrors(page);
     for (const path of ["/", "/about", "/services", "/offices", "/experience", "/partners", "/contact"]) {
       await page.goto(path);
@@ -47,14 +50,24 @@ test.describe("motion aktif", () => {
   test("header sembunyi saat scroll turun, muncul saat naik", async ({ page }) => {
     await page.goto("/about");
     const header = page.locator("header").first();
-    await page.mouse.wheel(0, 1200);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 12; i++) {
+        window.scrollBy(0, 100);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    });
     await expect.poll(async () => (await header.boundingBox())?.y ?? 0).toBeLessThan(-10);
-    await page.mouse.wheel(0, -300);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) {
+        window.scrollBy(0, -80);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    });
     await expect.poll(async () => (await header.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(-1);
   });
 
   test("navigasi klien: halaman tujuan tampil penuh", async ({ page }) => {
-    await page.goto("/");
+    await gotoSettled(page, "/");
     await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("dialog").getByRole("link", { name: /Contact/ }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Contact us");
@@ -64,7 +77,7 @@ test.describe("motion aktif", () => {
   });
 
   test("/offices: tombol kota memindahkan scroll ke kota dan menandai aria-current", async ({ page }) => {
-    await page.goto("/offices");
+    await gotoSettled(page, "/offices");
     const nav = page.getByRole("navigation", { name: "Jump to office" });
     await nav.getByRole("link", { name: "Yogyakarta" }).click();
     await expect(nav.getByRole("link", { name: "Yogyakarta" })).toHaveAttribute("aria-current", "true", {
@@ -74,7 +87,7 @@ test.describe("motion aktif", () => {
   });
 
   test("/offices: kartu mengikuti playhead saat scroll mundur", async ({ page }) => {
-    await page.goto("/offices");
+    await gotoSettled(page, "/offices");
     const nav = page.getByRole("navigation", { name: "Jump to office" });
     await nav.getByRole("link", { name: "Cirebon" }).click();
     await expect(page.locator('[data-card="cirebon"]')).toBeVisible({ timeout: 8000 });
@@ -100,7 +113,7 @@ test.describe("motion aktif", () => {
   });
 
   test("/partners: marquee punya tombol jeda yang berfungsi", async ({ page }) => {
-    await page.goto("/partners");
+    await gotoSettled(page, "/partners");
     const toggle = page.getByRole("button", { name: "Pause logos" });
     await expect(toggle).toBeVisible();
     await toggle.click();
@@ -108,7 +121,7 @@ test.describe("motion aktif", () => {
   });
 
   test("/experience: memilih chip memperbarui keterangan", async ({ page }) => {
-    await page.goto("/experience");
+    await gotoSettled(page, "/experience");
     const chip = page.getByRole("button", { name: "PLTGU Grati" });
     await chip.click();
     await expect(chip).toHaveAttribute("aria-pressed", "true");
@@ -156,7 +169,7 @@ test.describe("reduced motion", () => {
   });
 
   test("/offices: tanpa pin; tombol kota mengganti tampilan", async ({ page }) => {
-    await page.goto("/offices");
+    await gotoSettled(page, "/offices");
     await expect(page.locator(".pin-spacer")).toHaveCount(0);
     const nav = page.getByRole("navigation", { name: "Jump to office" });
     await nav.getByRole("link", { name: "Cirebon" }).click();

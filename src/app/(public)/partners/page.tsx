@@ -6,6 +6,7 @@ import { partnersCopy } from "@/content/pages";
 import { company, technologyPartners } from "@/lib/content";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/partners" },
   title: partnersCopy.title,
   description: `${company.legalName} technology partners: ${technologyPartners
     .map((partner) => partner.name)

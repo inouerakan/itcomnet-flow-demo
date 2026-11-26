@@ -1,4 +1,5 @@
 import { expect, test, type ConsoleMessage } from "@playwright/test";
+import { gotoSettled } from "./helpers";
 
 test.describe("kerangka situs (Fase 0)", () => {
   test("home tampil tanpa error console dan tanpa scroll horizontal", async ({ page }) => {
@@ -31,14 +32,16 @@ test.describe("kerangka situs (Fase 0)", () => {
     await context.close();
   });
 
-  test("tab pertama memfokuskan skip link", async ({ page }) => {
+  test("tab pertama memfokuskan skip link", async ({ page, browserName }) => {
+    // Safari/WebKit secara default tidak memasukkan tautan ke urutan Tab (perlu Option+Tab).
+    test.skip(browserName === "webkit", "perilaku bawaan Safari");
     await page.goto("/");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   });
 
   test("menu: buka, Esc menutup, fokus kembali ke tombol", async ({ page }) => {
-    await page.goto("/");
+    await gotoSettled(page, "/");
     const trigger = page.getByRole("button", { name: "Menu" });
     await trigger.click();
 
@@ -60,7 +63,7 @@ test.describe("kerangka situs (Fase 0)", () => {
   });
 
   test("menu bisa dioperasikan hanya dengan keyboard", async ({ page }) => {
-    await page.goto("/");
+    await gotoSettled(page, "/");
     const trigger = page.getByRole("button", { name: "Menu" });
     await trigger.focus();
     await page.keyboard.press("Enter");

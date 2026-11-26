@@ -30,6 +30,10 @@ pnpm exec playwright install chromium   # sekali saja
 pnpm test:e2e                 # memakai build production, viewport 360/768/1280/1920
 ```
 
+**Uji di HP nyata (Wi-Fi yang sama):** `pnpm build && pnpm start -H 0.0.0.0`, lalu buka `http://<IP-komputer>:3000` dari HP (cek IP dengan `ipconfig`; izinkan Node.js di Windows Firewall bila diminta).
+
+**Skrip data:** `node scripts/simplify-map.mjs` (peta), `node scripts/reproject-offices.mjs` (jalankan setelah mengubah lat/lon kantor).
+
 `assets/` dan `content/` adalah bahan asli paket. Salinan yang dipakai aplikasi ada di `public/` dan `src/content/company.json` (path aset berawalan `/`).
 
 Data peta: Natural Earth (domain publik) melalui paket `world-atlas`.
