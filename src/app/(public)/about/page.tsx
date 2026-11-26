@@ -24,7 +24,7 @@ export default function AboutPage() {
             {company.about.map((paragraph, index) => (
               <p
                 key={paragraph}
-                data-reveal-lines=""
+                data-reveal="lines"
                 className={index === 0 ? "text-h3" : "text-lead text-charcoal"}
               >
                 {paragraph}
@@ -42,7 +42,7 @@ export default function AboutPage() {
       >
         <div className="site-container">
           <p className="label-mono text-orange">{aboutCopy.valueLabel}</p>
-          <h2 id="value" className="mt-6 text-display" data-value-marquee="">
+          <h2 id="value" className="mt-6 text-display" data-reveal="drift">
             {aboutCopy.valueStatement}
           </h2>
         </div>
@@ -54,7 +54,7 @@ export default function AboutPage() {
         <ul className="mt-10 grid gap-4 md:grid-cols-3">
           {officePhotos.workspaces.map((photo) => (
             <li key={photo.src}>
-              <Photo media={photo} sizes="(min-width: 768px) 33vw, 100vw" className="w-full" />
+              <Photo motion="parallax" media={photo} sizes="(min-width: 768px) 33vw, 100vw" className="w-full" />
             </li>
           ))}
         </ul>

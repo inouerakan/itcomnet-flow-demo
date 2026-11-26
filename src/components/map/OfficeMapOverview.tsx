@@ -17,7 +17,7 @@ const labelPlacement: Record<string, string> = {
  */
 export function OfficeMapOverview({ offices, label }: { offices: Office[]; label: string }) {
   return (
-    <figure className="relative aspect-[5/2] w-full" aria-label={label} role="img">
+    <figure className="relative aspect-[5/2] w-full" aria-label={label} role="img" data-reveal="pins">
       <Image
         src="/map/indonesia.svg"
         alt=""

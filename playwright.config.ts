@@ -11,6 +11,9 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
+    // Test isi berjalan dengan reduced motion (konten langsung tampil). Test motion
+    // (tests/e2e/motion.spec.ts) menimpa ini dengan "no-preference".
+    reducedMotion: "reduce",
   },
   projects: [
     { name: "mobile-360", use: { ...devices["Desktop Chrome"], viewport: { width: 360, height: 780 } } },

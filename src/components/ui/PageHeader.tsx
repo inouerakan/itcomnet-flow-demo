@@ -12,7 +12,7 @@ export function PageHeader({
     <header className="site-container pt-16 pb-12 md:pt-24 md:pb-16">
       {label ? <p className="label-mono mb-6 text-charcoal">{label}</p> : null}
       <h1 className="max-w-[16ch] text-h1">{title}</h1>
-      <span aria-hidden="true" className="accent-rule mt-6" />
+      <span aria-hidden="true" className="accent-rule mt-6" data-reveal="draw" />
       {children ? <div className="mt-8 max-w-prose text-lead text-charcoal">{children}</div> : null}
     </header>
   );

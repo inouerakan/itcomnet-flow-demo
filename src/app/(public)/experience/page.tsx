@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SiteChips } from "@/components/motion/SiteChips";
 import { LogoTile } from "@/components/ui/LogoTile";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { experienceCopy } from "@/content/pages";
@@ -41,27 +42,14 @@ export default function ExperiencePage() {
               <h2 id={`client-${slugify(client.name)}`} className="text-h3">
                 {client.name}
               </h2>
-              {/* Fase 2: chip bisa dipilih untuk memperbarui keterangan (Flip). */}
-              <p className="label-mono mt-4 text-charcoal">
-                {experienceCopy.sitesLabel} · {client.sites?.length}
-              </p>
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {client.sites?.map((site) => (
-                  <li
-                    key={site}
-                    className="inline-flex min-h-touch items-center rounded-control border border-line-strong bg-surface px-3"
-                  >
-                    {site}
-                  </li>
-                ))}
-              </ul>
+              {client.sites ? <SiteChips client={client.name} sites={client.sites} /> : null}
             </div>
           </div>
         </section>
       ))}
 
       <section aria-label={experienceCopy.title} className="site-container pb-section">
-        <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-6" data-logo-grid="">
+        <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-6" data-reveal="batch">
           {others.map((client) => (
             <li key={client.name}>
               <LogoTile name={client.name} logo={client.logo} sizes={tileSizes} />

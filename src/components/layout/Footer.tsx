@@ -1,5 +1,6 @@
 import { CaretRightIcon, EnvelopeSimpleIcon, PhoneIcon } from "@phosphor-icons/react/ssr";
 import Link from "next/link";
+import { MotionGroup } from "@/components/motion/MotionGroup";
 import { primaryNav, staffLogin, ui } from "@/content/navigation";
 import { company, toMailHref, toTelHref } from "@/lib/content";
 
@@ -12,10 +13,12 @@ export function Footer() {
   return (
     <footer className="relative z-[1] bg-orange text-ink">
       <div className="site-container pt-section pb-8">
-        {/* Slogan bertumpuk; Fase 2 menganimasikan per baris (SplitText). */}
-        <p className="max-w-[13ch] text-display" data-footer-slogan="">
-          {company.closing.headline}
-        </p>
+        {/* Slogan bertumpuk; baris naik bergantian saat masuk layar */}
+        <MotionGroup>
+          <p className="max-w-[13ch] text-display" data-reveal="lines">
+            {company.closing.headline}
+          </p>
+        </MotionGroup>
         <p className="mt-6 max-w-prose text-lead">{company.closing.subline}</p>
 
         <div className="mt-16 grid gap-10 border-t border-ink/25 pt-8 md:grid-cols-8 lg:grid-cols-12">

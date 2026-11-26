@@ -18,6 +18,12 @@
 - [ ] Teks alt foto kantor hanya menggambarkan isi gambar, karena belum jelas foto milik kantor mana.
 - [ ] Peta disederhanakan dengan `scripts/simplify-map.mjs` (270 KB → 52 KB; Jawa tetap sama secara visual).
 
+## Catatan Fase 2 — Motion (26 Nov 2026)
+- [ ] **Kedipan saat muat pertama.** AGENTS.md §6.4 mewajibkan state tersembunyi diset GSAP (bukan CSS), jadi teks yang dianimasikan (judul hero, paragraf About, slogan footer) tampil penuh di HTML server, lalu disembunyikan sesaat setelah hydration dan dianimasikan masuk. Di perangkat lambat ini bisa terlihat sebagai kedipan singkat. Navigasi antarhalaman tidak terkena. Alternatifnya (skrip inline + CSS) melanggar §6.4 — perlu keputusan pemilik bila ingin diubah.
+- [ ] Peta `/offices`: "garis penunjuk ke kartu" (DESIGN.md §9) belum dibuat; yang sudah ada: koordinat mono bertanda "approx.", dua cincin satu denyut, garis penghubung dari Head Office, ringkasan akhir, tombol kota, Skip map, tampilan reduced motion.
+- [ ] Grid tipis di peta memakai garis kolom halaman (pattern SVG ikut menebal saat zoom).
+- [ ] Animasi diuji di Chromium headless (360/768/1280/1920) dan dengan reduced motion. **Belum diuji di HP nyata** (Chrome Android, Safari iOS) — wajib sebelum Fase 2 dinyatakan "mulus di HP nyata".
+
 ## Sebelum rilis
 - [ ] Logo vektor (SVG/AI) dan kode warna resmi.
 - [ ] Foto asli resolusi tinggi **dan hak pakainya**. Beberapa gambar menampilkan merek lain (mis. "SHARP" pada foto panel surya, "Step Forward & Joy" pada foto laptop) sehingga mungkin foto stok atau milik pihak lain. Konfirmasi juga foto mana yang menunjukkan kantor mana.

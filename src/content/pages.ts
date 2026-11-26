@@ -48,6 +48,7 @@ export const aboutCopy = {
 export const servicesCopy = {
   title: "Services",
   listLabel: "Our services",
+  progressLabel: "Service",
   capabilitiesTitle: "Capabilities",
 } as const;
 
@@ -58,15 +59,22 @@ export const officesCopy = {
   openInMaps: "Open in Maps",
   approximateNote: "Map positions are approximate.",
   newTab: "opens in a new tab",
+  skipMap: "Skip map",
+  citiesLabel: "Jump to office",
+  summaryTitle: "Our offices",
+  approximate: "approx.",
 } as const;
 
 export const experienceCopy = {
   title: "Experience",
   sitesLabel: "Sites",
+  chooseSite: "Choose a site",
 } as const;
 
 export const partnersCopy = {
   title: "Technology Partners",
+  pause: "Pause logos",
+  play: "Play logos",
 } as const;
 
 export const contactCopy = {

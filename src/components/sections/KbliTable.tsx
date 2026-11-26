@@ -25,7 +25,7 @@ export function KbliTable({ caption, entries }: { caption: string; entries: Entr
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody data-reveal="batch">
           {entries.map((entry) => (
             <tr key={entry.kbli} data-kbli-row="" className="border-b border-line">
               <td className="py-4 pr-6 font-mono">{entry.kbli}</td>
@@ -37,7 +37,7 @@ export function KbliTable({ caption, entries }: { caption: string; entries: Entr
         </tbody>
       </table>
 
-      <ul className="mt-4 md:hidden">
+      <ul className="mt-4 md:hidden" data-reveal="batch">
         {entries.map((entry) => (
           <li key={entry.kbli} data-kbli-row="" className="border-b border-line py-4">
             <span className="label-mono block text-charcoal">

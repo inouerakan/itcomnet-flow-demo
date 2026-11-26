@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { primaryNav, staffLogin, ui } from "@/content/navigation";
+import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
 /**
  * Menu layar penuh (DESIGN.md §6). Memakai <dialog> modal native:
@@ -16,9 +17,29 @@ export function MenuOverlay() {
   const pathname = usePathname();
   const dialogId = useId();
 
+  const animateIn = useRef<() => void>(() => undefined);
+
+  // Tween dibuat lewat contextSafe agar ikut dibersihkan saat komponen dilepas (AGENTS.md §6.2).
+  useGSAP(
+    (_context, contextSafe) => {
+      if (!contextSafe) return;
+      animateIn.current = contextSafe(() => {
+        const dialog = dialogRef.current;
+        if (!dialog || !window.matchMedia(motionQueries.motionOK).matches) return;
+        gsap.fromTo(
+          dialog.querySelectorAll("[data-menu-item]"),
+          { yPercent: 60, autoAlpha: 0 },
+          { yPercent: 0, autoAlpha: 1, duration: duration.base, ease: ease.out, stagger: 0.05, overwrite: true },
+        );
+      });
+    },
+    { scope: dialogRef },
+  );
+
   const show = () => {
     dialogRef.current?.showModal();
     setOpen(true);
+    animateIn.current();
   };
   const close = () => dialogRef.current?.close();
 
@@ -67,7 +88,7 @@ export function MenuOverlay() {
               {primaryNav.map((item, index) => {
                 const current = pathname === item.href;
                 return (
-                  <li key={item.href} className="border-t border-paper/15 last:border-b">
+                  <li key={item.href} data-menu-item="" className="border-t border-paper/15 last:border-b">
                     <Link
                       href={item.href}
                       onClick={close}

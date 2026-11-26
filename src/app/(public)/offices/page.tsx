@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { OfficeMapJava } from "@/components/map/OfficeMapJava";
+import { OfficesMapExperience } from "@/components/map/OfficesMapExperience";
 import { OfficeCard } from "@/components/sections/OfficeCard";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { officesCopy } from "@/content/pages";
 import { company, offices } from "@/lib/content";
 
@@ -13,23 +12,19 @@ export const metadata: Metadata = {
 };
 
 export default function OfficesPage() {
-  const approximate = offices.some((office) => office.coordinatePrecision === "approximate-area");
-
   return (
     <>
-      <PageHeader title={officesCopy.title} />
-
-      {/* Fase 1: peta statis level Jawa. Fase 2: zoom kamera + tombol kota + Skip map. */}
-      <section aria-label={officesCopy.mapLabel} className="site-container">
-        <OfficeMapJava offices={offices} label={officesCopy.mapLabel} />
-        {approximate ? (
-          <p className="label-mono mt-3 text-muted">{officesCopy.approximateNote}</p>
-        ) : null}
-      </section>
+      {/* Peta zoom (judul h1 ada di dalamnya) */}
+      <OfficesMapExperience offices={offices} />
 
       {/* Daftar alamat sebagai HTML biasa: SEO, pembaca layar, tanpa JS */}
-      <section aria-labelledby="addresses" className="site-container py-section">
-        <h2 id="addresses" className="text-h2">
+      <section
+        id="addresses"
+        tabIndex={-1}
+        aria-labelledby="addresses-title"
+        className="site-container scroll-mt-24 py-section focus:outline-none"
+      >
+        <h2 id="addresses-title" className="text-h2">
           {officesCopy.listTitle}
         </h2>
         <ul className="mt-10 grid gap-4 md:grid-cols-3">

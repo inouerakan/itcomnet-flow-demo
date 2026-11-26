@@ -109,7 +109,9 @@ test("/experience: 35 logo klien dengan nama, PLN Nusantara Power 5 lokasi", asy
 
 test("/partners: 17 logo partner", async ({ page }) => {
   await page.goto("/partners");
-  await expect(page.locator("main img")).toHaveCount(17);
+  // Grid adalah sumber utama; marquee (dekoratif) disembunyikan pada reduced motion.
+  await expect(page.locator("main section[aria-label] img")).toHaveCount(17);
+  await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toBeHidden();
 });
 
 test("404: chevron, judul, tautan Home", async ({ page }) => {

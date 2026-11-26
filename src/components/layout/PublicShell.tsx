@@ -1,3 +1,4 @@
+import { MotionRoot } from "@/components/motion/MotionRoot";
 import { Footer } from "./Footer";
 import { GridLines } from "./GridLines";
 import { Header } from "./Header";
@@ -7,6 +8,7 @@ import { SkipLink } from "./SkipLink";
 export function PublicShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="grain flex min-h-svh flex-col">
+      <MotionRoot />
       <SkipLink />
       <GridLines />
       <Header />

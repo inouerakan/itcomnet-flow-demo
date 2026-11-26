@@ -1,0 +1,121 @@
+"use client";
+
+import { useRef } from "react";
+import { gsap, useGSAP } from "@/lib/gsap";
+import { imageReveal } from "./patterns";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
+const VERTICAL_MOTION = "(max-width: 1023px) and (prefers-reduced-motion: no-preference)";
+
+/**
+ * /services (BUILD_PLAN §2.3). Desktop: seksi di-pin, panel bergeser horizontal
+ * (x, ease none, end = lebar lintasan), reveal di dalam panel memakai containerAnimation,
+ * progres "03 / 08". Fokus keyboard ke panel menggeser halaman ke posisi panel.
+ * Mobile dan reduced motion: daftar vertikal biasa (layout ditentukan CSS, bukan JS).
+ */
+export function ServicesGallery({
+  total,
+  label,
+  children,
+}: {
+  total: number;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const scope = useRef<HTMLElement>(null);
+
+  useGSAP(
+    () => {
+      const root = scope.current;
+      if (!root) return;
+      const pinEl = root.querySelector<HTMLElement>("[data-services-pin]");
+      const track = root.querySelector<HTMLElement>("[data-services-track]");
+      const progress = root.querySelector<HTMLElement>("[data-services-progress]");
+      if (!pinEl || !track) return;
+      const panels = Array.from(track.querySelectorAll<HTMLElement>("[data-service-panel]"));
+      const mm = gsap.matchMedia();
+
+      mm.add(HORIZONTAL, () => {
+        // overflow: clip — tidak bisa digulir oleh fokus browser, sehingga posisi hanya dari GSAP.
+        gsap.set(pinEl, { overflow: "clip" });
+
+        const contentWidth = () => {
+          const style = getComputedStyle(pinEl);
+          return pinEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        };
+        const distance = () => Math.max(0, track.scrollWidth - contentWidth());
+
+        const tween = gsap.to(track, {
+          x: () => -distance(),
+          ease: "none",
+          scrollTrigger: {
+            trigger: pinEl,
+            pin: true,
+            start: "top top",
+            end: () => `+=${distance()}`,
+            scrub: true,
+            invalidateOnRefresh: true,
+            onUpdate(self) {
+              if (!progress) return;
+              const index = Math.min(total - 1, Math.round(self.progress * (total - 1)));
+              progress.textContent = `${pad(index + 1)} / ${pad(total)}`;
+            },
+          },
+        });
+
+        panels.forEach((panel) => {
+          const photo = panel.querySelector<HTMLElement>("[data-photo]");
+          if (photo) {
+            imageReveal(photo, {
+              scrollTrigger: { trigger: panel, containerAnimation: tween, start: "left 85%", once: true },
+            });
+          }
+        });
+
+        // Panel bisa difokus dengan keyboard; fokus menggulir halaman ke posisi panel.
+        const onFocus = (event: FocusEvent) => {
+          const panel = (event.target as Element).closest<HTMLElement>("[data-service-panel]");
+          const st = tween.scrollTrigger;
+          if (!panel || !st) return;
+          const ratio = distance() === 0 ? 0 : Math.min(1, panel.offsetLeft / distance());
+          window.scrollTo({ top: st.start + ratio * (st.end - st.start), behavior: "instant" });
+        };
+        panels.forEach((panel) => panel.setAttribute("tabindex", "0"));
+        track.addEventListener("focusin", onFocus);
+
+        return () => {
+          track.removeEventListener("focusin", onFocus);
+          panels.forEach((panel) => panel.removeAttribute("tabindex"));
+        };
+      });
+
+      mm.add(VERTICAL_MOTION, () => {
+        panels.forEach((panel) => {
+          const photo = panel.querySelector<HTMLElement>("[data-photo]");
+          if (photo) imageReveal(photo);
+        });
+      });
+    },
+    { scope },
+  );
+
+  return (
+    <section ref={scope} aria-label={label} data-motion-managed="" className="pb-section">
+      <div
+        data-services-pin=""
+        className="site-container lg:motion-safe:flex lg:motion-safe:h-svh lg:motion-safe:flex-col lg:motion-safe:justify-center lg:motion-safe:overflow-x-auto"
+      >
+        <p
+          data-services-progress=""
+          aria-hidden="true"
+          className="label-mono mb-6 hidden text-charcoal tabular-nums lg:motion-safe:block"
+        >
+          {pad(1)} / {pad(total)}
+        </p>
+        {children}
+      </div>
+    </section>
+  );
+}
