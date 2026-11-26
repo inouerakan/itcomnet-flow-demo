@@ -95,7 +95,11 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
               {[...row, ...row].map((item, i) => (
                 <li
                   key={`${item.name}-${i}`}
-                  className="mr-2 aspect-[3/2] w-40 shrink-0 border border-line bg-surface p-[16%] md:w-48"
+                  // Ukuran 3:2 eksplisit + padding tetap (≈16% lebar). Padding persen dihitung dari
+                  // lebar lintasan (w-max) yang bergantung pada isinya sendiri sehingga petak
+                  // membengkak; aspect-ratio pada item flex di Safari mengabaikan padding.
+                  data-marquee-item=""
+                  className="mr-2 h-28 w-42 shrink-0 border border-line bg-surface p-6 md:h-32 md:w-48 md:p-8"
                 >
                   <div className="relative h-full w-full">
                     <Image src={item.logo} alt="" fill sizes="12rem" className="object-contain" />

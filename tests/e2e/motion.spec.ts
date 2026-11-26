@@ -126,6 +126,26 @@ test.describe("motion aktif", () => {
     }
   });
 
+  test("Partners: petak marquee berukuran wajar dan logonya tergambar", async ({ page }) => {
+    await gotoSettled(page, "/");
+    await openSection(page, /Partners/);
+    const items = page.locator("[data-marquee-item]");
+    await expect(items.first()).toBeVisible();
+    const sizes = await items.evaluateAll((els) =>
+      els.slice(0, 6).map((el) => {
+        const box = el.getBoundingClientRect();
+        const img = el.querySelector("img")!.getBoundingClientRect();
+        return { w: box.width, h: box.height, imgW: img.width, imgH: img.height };
+      }),
+    );
+    for (const size of sizes) {
+      expect(size.w).toBeLessThanOrEqual(200);
+      expect(size.h).toBeLessThanOrEqual(140);
+      expect(size.imgW).toBeGreaterThan(40);
+      expect(size.imgH).toBeGreaterThan(20);
+    }
+  });
+
   test("Partners: marquee punya tombol jeda yang berfungsi", async ({ page }) => {
     await gotoSettled(page, "/");
     await openSection(page, /Partners/);
