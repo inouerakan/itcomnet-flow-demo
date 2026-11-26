@@ -1,7 +1,14 @@
 "use client";
 
 import { useRef } from "react";
+import type Lenis from "lenis";
 import { gsap, motionQueries, useGSAP } from "@/lib/gsap";
+import { getLenis, subscribeLenis } from "@/lib/lenis";
+
+const SNAP_IDLE_MS = 140;
+const SNAP_NATIVE_IDLE_MS = 180;
+const SNAP_DURATION_S = 0.55;
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 /** Event yang memutar intro hero (HeroIntro) saat hero sudah cukup masuk layar. */
 export const HERO_REVEAL_EVENT = "hero:reveal";
@@ -67,7 +74,7 @@ export function LogoTravel({ children }: { children: React.ReactNode }) {
             start: "top top",
             end: () => `+=${window.innerHeight}`,
             pin: true,
-            scrub: 0.6,
+            scrub: true,
             invalidateOnRefresh: true,
             onUpdate: (self) => maybeReveal(self.progress),
             onRefresh: (self) => maybeReveal(self.progress),
@@ -79,19 +86,127 @@ export function LogoTravel({ children }: { children: React.ReactNode }) {
           0,
         );
         if (name) tl.to(name, { opacity: 0, y: -40, duration: 0.35 }, 0);
-        // Scrub menghaluskan gerak setelah scroll berhenti; beri tahu header di tiap update.
+        // Scrub mengikuti smoothing Lenis 1:1; beri tahu header di tiap update.
         tl.eventCallback("onUpdate", () => window.dispatchEvent(new Event(HEADER_REMEASURE_EVENT)));
+
+        // Magnet dua arah Intro <-> Hero yang digerakkan langsung lewat Lenis agar tidak bentrok.
+        let snapTimer: number | null = null;
+        let gestureStartY: number | null = null;
+        let lastDirection = 0;
+        let detachLenis: (() => void) | null = null;
+
+        const clearSnapTimer = () => {
+          if (snapTimer !== null) {
+            window.clearTimeout(snapTimer);
+            snapTimer = null;
+          }
+        };
+
+        const attachLenis = (lenis: Lenis | null) => {
+          detachLenis?.();
+          detachLenis = null;
+          clearSnapTimer();
+          if (!lenis) return;
+
+          const runSnap = () => {
+            snapTimer = null;
+            const st = tl.scrollTrigger;
+            if (!st) return;
+
+            const initiator = lenis.userData?.initiator;
+            if (initiator === "programmatic" || initiator === "snap") {
+              gestureStartY = null;
+              return;
+            }
+
+            // Jangan menarik saat jari masih menempel di layar sentuh.
+            if (lenis.isTouching) {
+              snapTimer = window.setTimeout(runSnap, SNAP_IDLE_MS);
+              return;
+            }
+
+            const currentY = lenis.scroll;
+            const targetY = lenis.targetScroll;
+            const { start, end, progress } = st;
+
+            if (currentY <= start + 1 || currentY >= end - 1) {
+              gestureStartY = null;
+              return;
+            }
+
+            const dir = lastDirection || Math.sign(targetY - currentY) || lenis.direction;
+            let destination: number | null = null;
+
+            if (dir > 0) {
+              // Hanya tarik ke Hero jika niat scroll tidak meluncur melewati Hero ke seksi bawah.
+              if (targetY < end) destination = end;
+            } else if (dir < 0) {
+              const startedBelowHero = gestureStartY !== null && gestureStartY > end + 4;
+              if (startedBelowHero && progress >= 0.85) {
+                destination = end;
+              } else if (targetY > start) {
+                destination = start;
+              }
+            } else {
+              destination = progress >= 0.5 ? end : start;
+            }
+
+            gestureStartY = null;
+            if (destination === null) return;
+
+            lenis.scrollTo(destination, {
+              duration: SNAP_DURATION_S,
+              easing: easeOutCubic,
+              userData: { initiator: "snap" },
+            });
+          };
+
+          const scheduleSnap = (delayMs: number) => {
+            clearSnapTimer();
+            snapTimer = window.setTimeout(runSnap, delayMs);
+          };
+
+          const onVirtualScroll = (data: { deltaY: number }) => {
+            if (data.deltaY !== 0) lastDirection = Math.sign(data.deltaY);
+            if (gestureStartY === null) gestureStartY = lenis.scroll;
+            scheduleSnap(SNAP_IDLE_MS);
+          };
+
+          const onScroll = () => {
+            if (lenis.isScrolling !== "native") return;
+            if (gestureStartY === null) gestureStartY = lenis.scroll;
+            if (lenis.direction !== 0) lastDirection = lenis.direction;
+            scheduleSnap(SNAP_NATIVE_IDLE_MS);
+          };
+
+          const unsubVirtual = lenis.on("virtual-scroll", onVirtualScroll);
+          const unsubScroll = lenis.on("scroll", onScroll);
+          detachLenis = () => {
+            unsubVirtual();
+            unsubScroll();
+          };
+        };
+
+        const unsubscribeLenis = subscribeLenis(attachLenis);
 
         // Fokus keyboard ke hero (mis. tombol) saat hero masih di luar layar: gulir ke akhir
         // transisi agar hero terlihat. overflow: clip mencegah browser menggeser panggung sendiri.
         const onFocusIn = (event: FocusEvent) => {
           const st = tl.scrollTrigger;
           if (!st || !hero?.contains(event.target as Node) || st.progress >= 1) return;
-          window.scrollTo({ top: st.end, behavior: "instant" });
+          const lenis = getLenis();
+          if (lenis) {
+            lenis.scrollTo(st.end, { immediate: true, userData: { initiator: "programmatic" } });
+          } else {
+            window.scrollTo({ top: st.end, behavior: "instant" });
+          }
         };
         stage.addEventListener("focusin", onFocusIn);
 
         return () => {
+          unsubscribeLenis();
+          detachLenis?.();
+          clearSnapTimer();
           stage.removeEventListener("focusin", onFocusIn);
           delete stage.dataset.slide;
         };

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { ScrollTrigger } from "@/lib/gsap";
+import Lenis from "lenis";
+import { gsap, motionQueries, ScrollTrigger } from "@/lib/gsap";
+import { setLenis } from "@/lib/lenis";
 import { scrollToSection } from "@/lib/scroll-to-section";
 
 /**
@@ -36,8 +38,25 @@ export function MotionRoot() {
     document.fonts?.ready.then(refresh).catch(() => undefined);
     if (document.readyState === "complete") refresh();
     else window.addEventListener("load", refresh, { once: true });
+    let lenis: Lenis | null = null;
+    let tickerCallback: ((time: number) => void) | null = null;
+
+    if (window.matchMedia(motionQueries.motionOK).matches) {
+      lenis = new Lenis();
+      setLenis(lenis);
+      lenis.on("scroll", ScrollTrigger.update);
+      tickerCallback = (time: number) => {
+        lenis?.raf(time * 1000);
+      };
+      gsap.ticker.add(tickerCallback);
+      gsap.ticker.lagSmoothing(0);
+    }
+
     return () => {
       cancelled = true;
+      if (tickerCallback) gsap.ticker.remove(tickerCallback);
+      setLenis(null);
+      lenis?.destroy();
       window.removeEventListener("load", refresh);
       window.removeEventListener("wheel", markUser);
       window.removeEventListener("touchmove", markUser);

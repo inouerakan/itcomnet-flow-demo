@@ -1,6 +1,7 @@
 "use client";
 
 import { ScrollTrigger, motionQueries } from "@/lib/gsap";
+import { getLenis } from "@/lib/lenis";
 
 let pending: { onRefresh: () => void; timer: number } | null = null;
 
@@ -28,7 +29,18 @@ export function scrollToSection(id: string, options: { updateHash?: boolean; ins
   const target = document.getElementById(id);
   if (!target) return false;
   const smooth = !options.instant && window.matchMedia(motionQueries.motionOK).matches;
-  const go = (behavior: ScrollBehavior) => window.scrollTo({ top: documentTop(target), behavior });
+  const go = (behavior: ScrollBehavior) => {
+    const top = documentTop(target);
+    const lenis = getLenis();
+    if (lenis) {
+      lenis.scrollTo(top, {
+        immediate: behavior === "instant",
+        userData: { initiator: "programmatic" },
+      });
+      return;
+    }
+    window.scrollTo({ top, behavior });
+  };
 
   clearPending();
   const onRefresh = () => go("instant");

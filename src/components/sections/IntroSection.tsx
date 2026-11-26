@@ -33,7 +33,7 @@ export function IntroSection() {
       </div>
       <h1 id="intro-title" className="mt-10 text-h1" data-intro-name="">
         <span className="block text-orange">{first}</span>
-        <span className="block">{last}</span>
+        <span className="block text-h3">{last}</span>
       </h1>
     </section>
   );

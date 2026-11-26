@@ -1,13 +1,16 @@
 "use client";
 
 import { useRef } from "react";
-import { gsap, useGSAP } from "@/lib/gsap";
+import { ScrollTrigger, gsap, useGSAP } from "@/lib/gsap";
+import { getLenis } from "@/lib/lenis";
 import { PLAY_ONCE, imageReveal } from "./patterns";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
 const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
 const VERTICAL_MOTION = "(max-width: 1023px) and (prefers-reduced-motion: no-preference)";
+const PATH_ANGLE_DEG = 8;
+const PATH_SLOPE = Math.tan((PATH_ANGLE_DEG * Math.PI) / 180);
 
 /**
  * /services (BUILD_PLAN §2.3). Desktop: seksi di-pin, panel bergeser horizontal
@@ -47,8 +50,17 @@ export function ServicesGallery({
         };
         const distance = () => Math.max(0, track.scrollWidth - contentWidth());
 
+        const layoutPanels = () => {
+          panels.forEach((panel) => {
+            gsap.set(panel, { y: panel.offsetLeft * PATH_SLOPE });
+          });
+        };
+        layoutPanels();
+        ScrollTrigger.addEventListener("refreshInit", layoutPanels);
+
         const tween = gsap.to(track, {
           x: () => -distance(),
+          y: () => -distance() * PATH_SLOPE,
           ease: "none",
           scrollTrigger: {
             trigger: pinEl,
@@ -80,12 +92,19 @@ export function ServicesGallery({
           const st = tween.scrollTrigger;
           if (!panel || !st) return;
           const ratio = distance() === 0 ? 0 : Math.min(1, panel.offsetLeft / distance());
-          window.scrollTo({ top: st.start + ratio * (st.end - st.start), behavior: "instant" });
+          const targetY = st.start + ratio * (st.end - st.start);
+          const lenis = getLenis();
+          if (lenis) {
+            lenis.scrollTo(targetY, { immediate: true, userData: { initiator: "programmatic" } });
+          } else {
+            window.scrollTo({ top: targetY, behavior: "instant" });
+          }
         };
         panels.forEach((panel) => panel.setAttribute("tabindex", "0"));
         track.addEventListener("focusin", onFocus);
 
         return () => {
+          ScrollTrigger.removeEventListener("refreshInit", layoutPanels);
           track.removeEventListener("focusin", onFocus);
           panels.forEach((panel) => panel.removeAttribute("tabindex"));
         };
