@@ -11,7 +11,7 @@ export function KbliTable({ caption, entries }: { caption: string; entries: Entr
   const { codeHeader, titleHeader } = aboutCopy.legal;
   return (
     <div>
-      <h3 className="text-h3">{caption}</h3>
+      <h4 className="text-h3">{caption}</h4>
 
       <table className="mt-6 hidden w-full border-collapse text-left md:table">
         <caption className="sr-only">{caption}</caption>

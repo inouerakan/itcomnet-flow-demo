@@ -25,7 +25,7 @@ test.describe("kerangka situs (Fase 0)", () => {
     const page = await context.newPage();
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Integration");
-    await expect(page.getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute(
+    await expect(page.getByRole("contentinfo").getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute(
       "href",
       "tel:+6282120022242",
     );
@@ -83,8 +83,9 @@ test.describe("kerangka situs (Fase 0)", () => {
   test("status bar menampilkan jam WIB", async ({ page, viewport }) => {
     test.skip((viewport?.width ?? 0) < 768, "status bar hanya tampil ≥ 768px");
     await page.goto("/");
-    const time = page.locator("header time");
-    await expect(time).toHaveText(/^\d{2}:\d{2}$/);
-    await expect(page.locator("header")).toContainText("WIB");
+    // <header> juga dipakai sebagai kepala seksi; header situs = role "banner".
+    const banner = page.getByRole("banner");
+    await expect(banner.locator("time")).toHaveText(/^\d{2}:\d{2}$/);
+    await expect(banner).toContainText("WIB");
   });
 });

@@ -1,5 +1,7 @@
 import { ArrowRightIcon } from "@phosphor-icons/react/ssr";
 import Link from "next/link";
+import { SectionLink } from "@/components/layout/SectionLink";
+import type { SectionId } from "@/content/navigation";
 
 type Variant = "primary" | "secondary" | "on-dark";
 
@@ -22,25 +24,41 @@ const fill: Record<Variant, string> = {
   "on-dark": "bg-orange",
 };
 
+/** `section`: tautan ke seksi halaman tunggal (gulir halus). Selain itu memakai `href` biasa. */
 export function ButtonLink({
   href,
+  section,
   children,
   variant = "primary",
   className = "",
 }: {
-  href: string;
+  href?: string;
+  section?: SectionId;
   children: React.ReactNode;
   variant?: Variant;
   className?: string;
 }) {
-  return (
-    <Link href={href} className={`${base} ${variants[variant]} ${className}`}>
+  const classes = `${base} ${variants[variant]} ${className}`;
+  const content = (
+    <>
       <span
         aria-hidden="true"
         className={`absolute inset-0 -z-10 origin-bottom scale-y-0 transition-transform duration-(--dur-fast) group-hover:scale-y-100 motion-reduce:transition-none ${fill[variant]}`}
       />
       <span>{children}</span>
       <ArrowRightIcon size={20} aria-hidden="true" />
+    </>
+  );
+  if (section) {
+    return (
+      <SectionLink section={section} className={classes}>
+        {content}
+      </SectionLink>
+    );
+  }
+  return (
+    <Link href={href ?? "/"} className={classes}>
+      {content}
     </Link>
   );
 }

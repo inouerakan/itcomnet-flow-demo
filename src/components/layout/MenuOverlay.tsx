@@ -4,12 +4,14 @@ import { ListIcon, XIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
-import { primaryNav, staffLogin, ui } from "@/content/navigation";
+import { sections, staffLogin, ui } from "@/content/navigation";
 import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
+import { SectionLink } from "./SectionLink";
 
 /**
  * Menu layar penuh (DESIGN.md §6). Memakai <dialog> modal native:
  * fokus terkunci di dalam dialog, Esc menutup, dan fokus kembali ke tombol pembuka.
+ * Tautan seksi menutup menu lalu menggulir ke seksi; fokus pindah ke seksi tujuan.
  */
 export function MenuOverlay() {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -100,26 +102,18 @@ export function MenuOverlay() {
 
           <nav aria-label={ui.menuTitle} className="flex flex-1 flex-col justify-center py-8">
             <ol className="flex flex-col">
-              {primaryNav.map((item, index) => {
-                const current = pathname === item.href;
-                return (
-                  <li key={item.href} data-menu-item="" className="border-t border-paper/15 last:border-b">
-                    <Link
-                      href={item.href}
-                      onClick={closeForNavigation}
-                      aria-current={current ? "page" : undefined}
-                      className="group flex items-baseline gap-4 py-2 text-h1 md:gap-8"
-                    >
-                      <span className="label-mono w-8 shrink-0 text-orange">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-                      <span className="group-hover:text-orange group-aria-[current=page]:text-orange">
-                        {item.label}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
+              {sections.map((item) => (
+                <li key={item.id} data-menu-item="" className="border-t border-paper/15 last:border-b">
+                  <SectionLink
+                    section={item.id}
+                    onNavigate={closeForNavigation}
+                    className="group flex items-baseline gap-4 py-2 text-h1 md:gap-8"
+                  >
+                    <span className="label-mono w-8 shrink-0 text-orange">{item.number}</span>
+                    <span className="group-hover:text-orange">{item.label}</span>
+                  </SectionLink>
+                </li>
+              ))}
             </ol>
           </nav>
 

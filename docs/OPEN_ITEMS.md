@@ -42,6 +42,12 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 - [ ] **Uji di HP nyata** (Chrome Android, Safari iOS) belum dilakukan — emulasi WebKit bukan pengganti.
 - [ ] Catatan emulasi WebKit: tautan tidak masuk urutan Tab secara default (perilaku Safari, perlu Option+Tab); test skip link dilewati khusus WebKit.
 
+## Perubahan: situs satu halaman (permintaan pemilik, 26 Nov 2026)
+- [x] Semua seksi publik digabung di `/` (urutan: Hero, 01 About, 02 Services, 03 Offices, 04 Experience, 05 Partners, 06 Contact, footer). Menu dan footer menggulir ke seksi (`/#about`, dst.); route lama `/about` … `/contact` dialihkan permanen (308) ke `/#id`. Sitemap kini hanya `/`. Ini menggantikan peta situs multi-halaman di BUILD_PLAN §1–2.
+- [x] Ringkasan yang dulu ada di Home (12 logo klien pilihan, peta overview, daftar layanan dengan pratinjau kursor) dihapus agar konten tidak tampil dua kali; isi lengkap tiap seksi yang dipakai.
+- [x] Logo header memakai `assets/logos/ITCom_logos.jpeg` (dipotong ruang kosongnya oleh `scripts/crop-logo.mjs`, juga jadi favicon). Logo berupa tanda saja; nama resmi perusahaan ditampilkan sebagai teks di sebelahnya.
+- [ ] File logo ini berupa **foto JPEG** (bertekstur, latar putih), bukan vektor; masih dibutuhkan versi SVG/PNG transparan. Konfirmasi juga bentuk tandanya: di file ini chevron diikuti angka **"0"**, sedangkan di company profile PDF chevron diikuti **garis tegak**.
+
 ## Sebelum rilis
 - [ ] Logo vektor (SVG/AI) dan kode warna resmi.
 - [ ] Foto asli resolusi tinggi **dan hak pakainya**. Beberapa gambar menampilkan merek lain (mis. "SHARP" pada foto panel surya, "Step Forward & Joy" pada foto laptop) sehingga mungkin foto stok atau milik pihak lain. Konfirmasi juga foto mana yang menunjukkan kantor mana.

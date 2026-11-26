@@ -13,7 +13,7 @@ export function Header() {
     <HeaderShell>
       <div className="site-container grid h-header grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_auto_1fr]">
         <Link href="/" className="inline-flex min-h-touch items-center justify-self-start">
-          <BrandLogo eager className="h-9 w-auto md:h-10" />
+          <BrandLogo eager />
           <span className="sr-only"> — {ui.homeLabel}</span>
         </Link>
 

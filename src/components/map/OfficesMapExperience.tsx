@@ -32,8 +32,18 @@ function formatCoordinate(office: Office): string {
  * Tanpa JS dan reduced motion: peta statis level Jawa (nilai default CSS memakai unit cq
  * sehingga pin tetap tepat tanpa JS). Daftar alamat HTML ada di bawah komponen ini.
  */
-export function OfficesMapExperience({ offices }: { offices: Office[] }) {
-  const scope = useRef<HTMLElement>(null);
+export function OfficesMapExperience({
+  offices,
+  label,
+  titleId,
+}: {
+  offices: Office[];
+  /** Label seksi bernomor, mis. "03  Offices". */
+  label: string;
+  /** id judul h2 (dipakai aria-labelledby oleh seksi). */
+  titleId: string;
+}) {
+  const scope = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
   const goTo = useRef<((id: string) => void) | null>(null);
@@ -272,7 +282,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
   } as React.CSSProperties;
 
   return (
-    <section ref={scope} aria-labelledby="offices-title" data-motion-managed="" className="relative">
+    <div ref={scope} data-motion-managed="" className="relative">
       <div data-stage="" className="relative h-svh overflow-hidden" style={stageVars}>
         <svg
           data-map=""
@@ -325,9 +335,10 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
         {/* Judul + navigasi kota */}
         <div className="site-container pointer-events-none absolute inset-x-0 top-0 flex flex-col gap-4 pt-[calc(var(--spacing-header)+1rem)] md:flex-row md:items-start md:justify-between">
           <div className="pointer-events-auto self-start bg-paper/90 p-3 md:p-4">
-            <h1 id="offices-title" className="text-h1">
+            <p className="label-mono mb-3 text-charcoal">{label}</p>
+            <h2 id={titleId} className="text-h1">
               {officesCopy.title}
-            </h1>
+            </h2>
             <span aria-hidden="true" className="accent-rule mt-3" />
             <a
               href="#addresses"
@@ -389,7 +400,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
         </div>
       </div>
       <p className="site-container label-mono mt-3 text-muted">{officesCopy.approximateNote}</p>
-    </section>
+    </div>
   );
 }
 

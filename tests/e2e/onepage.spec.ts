@@ -1,0 +1,157 @@
+import { expect, test, type Page } from "@playwright/test";
+import { gotoSettled } from "./helpers";
+
+const SECTIONS = [
+  { id: "about", title: "About us" },
+  { id: "services", title: "Services" },
+  { id: "offices", title: "Our Office" },
+  { id: "experience", title: "Experience" },
+  { id: "partners", title: "Technology Partners" },
+  { id: "contact", title: "Contact us" },
+] as const;
+
+function trackErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", (r) => {
+    if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
+  });
+  return errors;
+}
+
+test.describe("halaman tunggal", () => {
+  test("satu h1, enam seksi berurutan dengan judul h2", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    const tops: number[] = [];
+    for (const section of SECTIONS) {
+      const el = page.locator(`section#${section.id}`);
+      await expect(el).toHaveCount(1);
+      await expect(el.getByRole("heading", { level: 2 }).first()).toHaveText(section.title);
+      tops.push(await el.evaluate((node) => node.getBoundingClientRect().top + window.scrollY));
+    }
+    expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+  });
+
+  test("tanpa error, tanpa scroll horizontal, semua gambar ber-alt", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.body.scrollHeight; y += 500) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    });
+    await page.waitForLoadState("networkidle");
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(await page.locator("img:not([alt])").count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("terbaca tanpa JavaScript, navigasi footer berupa tautan hash", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto("/");
+    for (const section of SECTIONS) {
+      await expect(page.locator(`#${section.id}`).getByRole("heading", { level: 2 }).first()).toHaveText(section.title);
+    }
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.getByRole("link", { name: "Offices" })).toHaveAttribute("href", "/#offices");
+    await expect(footer.getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute("href", "tel:+6282120022242");
+    await context.close();
+  });
+
+  test("logo perusahaan di header", async ({ page }) => {
+    await page.goto("/");
+    const home = page.getByRole("banner").getByRole("link", { name: /PT\. ITCOM NET INDOHADETAMA/ });
+    await expect(home).toBeVisible();
+    await expect(home.locator("img")).toHaveAttribute("src", /itcom-logo/);
+  });
+
+  test("menu menggulir ke seksi, memperbarui hash, dan memindah fokus", async ({ page }) => {
+    await gotoSettled(page, "/");
+    for (const id of ["experience", "about"] as const) {
+      await page.getByRole("button", { name: "Menu" }).click();
+      await page.getByRole("dialog").getByRole("link", { name: new RegExp(id, "i") }).click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`#${id}$`));
+      await expect(page.locator(`#${id}`)).toBeFocused();
+      await expect
+        .poll(() => page.locator(`#${id}`).evaluate((el) => Math.round(el.getBoundingClientRect().top)))
+        .toBeLessThanOrEqual(2);
+    }
+  });
+
+  test("route lama dialihkan ke seksinya", async ({ page, request }) => {
+    for (const section of SECTIONS) {
+      const response = await request.get(`/${section.id}`, { maxRedirects: 0 });
+      expect(response.status()).toBe(308);
+      expect(response.headers()["location"]).toBe(`/#${section.id}`);
+    }
+    await gotoSettled(page, "/offices");
+    await expect(page).toHaveURL(/\/#offices$/);
+    await expect(page.locator("#offices-title")).toBeInViewport();
+  });
+
+  test("About: 14 KBLI", async ({ page }) => {
+    await page.goto("/#legal");
+    await expect(page.locator("[data-kbli-row]:visible")).toHaveCount(14);
+    await expect(page.locator("#legal")).toContainText("Instalasi Telekomunikasi");
+  });
+
+  test("Services: 8 layanan dan 8 kapabilitas, tanpa deskripsi kosong", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("[data-service-panel]")).toHaveCount(8);
+    await expect(page.locator("[data-capability]")).toHaveCount(8);
+    await expect(page.locator("[data-service-panel] p:empty")).toHaveCount(0);
+  });
+
+  test("Offices: tiga alamat HTML, telepon, Open in Maps", async ({ page }) => {
+    await page.goto("/");
+    const cards = page.locator("#addresses article");
+    await expect(cards).toHaveCount(3);
+    await expect(page.locator("#addresses address")).toHaveCount(3);
+    const maps = page.getByRole("link", { name: /Open in Maps/ });
+    await expect(maps).toHaveCount(3);
+    await expect(maps.first()).toHaveAttribute("target", "_blank");
+    await expect(maps.first()).toHaveAttribute("rel", /noopener/);
+  });
+
+  test("Experience: 35 logo klien, PLN Nusantara Power 5 lokasi", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("#experience img")).toHaveCount(35);
+    await expect(page.locator("#experience").getByRole("img", { name: "Pertamina" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "UBP Saguling" })).toBeVisible();
+  });
+
+  test("Partners: 17 logo di grid; marquee disembunyikan pada reduced motion", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("[data-partner-grid] img")).toHaveCount(17);
+    await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toBeHidden();
+  });
+
+  test("Contact: telepon, email, telepon tiap kantor", async ({ page }) => {
+    await page.goto("/");
+    const contact = page.locator("#contact");
+    await expect(contact.getByRole("link", { name: /ardian@indohadetama\.co\.id/ })).toHaveAttribute(
+      "href",
+      "mailto:ardian@indohadetama.co.id",
+    );
+    await expect(contact.getByRole("link", { name: "+62 22 5441 8755" })).toHaveAttribute("href", "tel:+622254418755");
+  });
+
+  test("404: chevron, judul, tautan Home", async ({ page }) => {
+    const response = await page.goto("/tidak-ada");
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+    await gotoSettled(page, "/tidak-ada");
+    await page.getByRole("link", { name: "Back to Home" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+});

@@ -24,7 +24,7 @@ export function ServicesGallery({
   label: string;
   children: React.ReactNode;
 }) {
-  const scope = useRef<HTMLElement>(null);
+  const scope = useRef<HTMLDivElement>(null);
 
   useGSAP(
     () => {
@@ -102,7 +102,7 @@ export function ServicesGallery({
   );
 
   return (
-    <section ref={scope} aria-label={label} data-motion-managed="" className="pb-section">
+    <div ref={scope} role="group" aria-label={label} data-motion-managed="" className="pb-section">
       <div
         data-services-pin=""
         className="site-container lg:motion-safe:flex lg:motion-safe:h-svh lg:motion-safe:flex-col lg:motion-safe:justify-center lg:motion-safe:overflow-x-auto"
@@ -116,6 +116,6 @@ export function ServicesGallery({
         </p>
         {children}
       </div>
-    </section>
+    </div>
   );
 }

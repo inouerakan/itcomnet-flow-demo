@@ -1,8 +1,9 @@
 import { CaretRightIcon, EnvelopeSimpleIcon, PhoneIcon } from "@phosphor-icons/react/ssr";
 import Link from "next/link";
 import { MotionGroup } from "@/components/motion/MotionGroup";
-import { primaryNav, staffLogin, ui } from "@/content/navigation";
+import { sections, staffLogin, ui } from "@/content/navigation";
 import { company, toMailHref, toTelHref } from "@/lib/content";
+import { SectionLink } from "./SectionLink";
 
 const linkClass =
   "inline-flex min-h-touch items-center gap-2 underline-offset-4 hover:underline";
@@ -47,12 +48,12 @@ export function Footer() {
               {ui.footerNavTitle}
             </h2>
             <ul className="mt-3 grid grid-cols-2 gap-x-6">
-              {primaryNav.map((item) => (
-                <li key={item.href}>
-                  <Link href={item.href} className={linkClass}>
+              {sections.map((item) => (
+                <li key={item.id}>
+                  <SectionLink section={item.id} className={linkClass}>
                     <CaretRightIcon size={16} aria-hidden="true" />
                     <span>{item.label}</span>
-                  </Link>
+                  </SectionLink>
                 </li>
               ))}
               <li>

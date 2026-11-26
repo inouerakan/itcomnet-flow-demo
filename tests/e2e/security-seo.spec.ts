@@ -25,27 +25,22 @@ test.describe("header keamanan dan SEO", () => {
     expect(robots).toContain("Disallow: /portal");
     expect(robots).toMatch(/Sitemap: .*\/sitemap\.xml/);
 
+    // Situs satu halaman: sitemap hanya berisi "/".
     const sitemap = await (await request.get("/sitemap.xml")).text();
-    for (const path of ["/about", "/services", "/offices", "/experience", "/partners", "/contact"]) {
-      expect(sitemap).toContain(`${path}</loc>`);
-    }
+    expect((sitemap.match(/<loc>/g) ?? []).length).toBe(1);
+    expect(sitemap).toMatch(/<loc>https?:\/\/[^<]+\/<\/loc>/);
     expect(sitemap).not.toContain("/login");
     expect(sitemap).not.toContain("/portal");
   });
 
-  test("metadata per halaman: title, description, canonical, Open Graph", async ({ page }) => {
-    for (const [path, title] of [
-      ["/", /IT-Com Net/],
-      ["/about", /About us · IT-Com Net/],
-      ["/offices", /Our Office · IT-Com Net/],
-    ] as const) {
-      await page.goto(path);
-      await expect(page).toHaveTitle(title);
-      await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /.{20,}/);
-      const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");
-      expect(new URL(canonical ?? "").pathname).toBe(path);
-      await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute("content", /opengraph-image/);
-    }
+  test("metadata: title, description, canonical, Open Graph, favicon", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveTitle(/IT-Com Net/);
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /.{20,}/);
+    const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");
+    expect(new URL(canonical ?? "").pathname).toBe("/");
+    await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute("content", /opengraph-image/);
+    await expect(page.locator('link[rel="icon"][href*="icon"]').first()).toHaveAttribute("href", /icon/);
   });
 
   test("gambar Open Graph tersedia", async ({ request }) => {

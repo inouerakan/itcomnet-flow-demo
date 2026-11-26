@@ -1,30 +1,11 @@
 /**
- * Teks antarmuka per halaman: judul seksi, label tombol, deskripsi metadata.
+ * Teks antarmuka per seksi halaman tunggal: judul seksi dan label tombol.
  * Tidak berisi klaim baru tentang perusahaan — data dan kalimat perusahaan
  * tetap diambil dari company.json. Nada: DESIGN.md §11.
  */
-export const homeCopy = {
-  heroActions: {
-    primary: { href: "/services", label: "View services" },
-    secondary: { href: "/contact", label: "Contact us" },
-  },
-  sections: {
-    about: { number: "01", label: "About", action: { href: "/about", label: "About us" } },
-    services: { number: "02", label: "Services", action: { href: "/services", label: "View services" } },
-    offices: { number: "03", label: "Offices", action: { href: "/offices", label: "See our offices" } },
-    experience: {
-      number: "04",
-      label: "Experience",
-      action: { href: "/experience", label: "View all clients" },
-    },
-    partners: {
-      number: "05",
-      label: "Partners",
-      action: { href: "/partners", label: "View all partners" },
-    },
-  },
-  /** Jumlah logo klien pilihan di Home (BUILD_PLAN §2.1: 8–12). */
-  featuredClientCount: 12,
+export const heroCopy = {
+  primary: { section: "services", label: "View services" },
+  secondary: { section: "contact", label: "Contact us" },
 } as const;
 
 export const aboutCopy = {
@@ -48,13 +29,11 @@ export const aboutCopy = {
 export const servicesCopy = {
   title: "Services",
   listLabel: "Our services",
-  progressLabel: "Service",
   capabilitiesTitle: "Capabilities",
 } as const;
 
 export const officesCopy = {
   title: "Our Office",
-  mapLabel: "Map of our offices on Java, Indonesia",
   listTitle: "Addresses",
   openInMaps: "Open in Maps",
   approximateNote: "Map positions are approximate.",
@@ -68,7 +47,6 @@ export const officesCopy = {
 export const experienceCopy = {
   title: "Experience",
   sitesLabel: "Sites",
-  chooseSite: "Choose a site",
 } as const;
 
 export const partnersCopy = {
@@ -81,7 +59,7 @@ export const contactCopy = {
   title: "Contact us",
   phoneLabel: "Phone",
   emailLabel: "Email",
-  officesTitle: "Offices",
+  officesTitle: "Office phones",
 } as const;
 
 export const notFoundCopy = {

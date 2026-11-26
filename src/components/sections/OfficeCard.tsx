@@ -13,7 +13,7 @@ export function OfficeCard({
   headingLevel = "h3",
 }: {
   office: Office;
-  headingLevel?: "h2" | "h3";
+  headingLevel?: "h2" | "h3" | "h4";
 }) {
   const Heading = headingLevel;
   return (
