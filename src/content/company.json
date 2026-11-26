@@ -1,0 +1,404 @@
+{
+  "source": "Company_Profile_PT_ITComNet_Q3.pdf (10 pages)",
+  "company": {
+    "brand": "IT-Com Net.",
+    "legalName": "PT. ITCOM NET INDOHADETAMA",
+    "tagline": "ICT Solutions & Systems Integration",
+    "established": 2009,
+    "about": [
+      "PT. ITCOM NET INDOHADETAMA is a company engaged in telecommunications services and Information & Technology consulting, established in 2009.",
+      "Supported by a highly competent team, PT. ITCOM NET INDOHADETAMA provides a variety of telecommunications and information technology services based on the principle of partnership, where partner satisfaction comes before the business activity itself (Value for Money).",
+      "With a wide network, professionalism and commitment to each service, we believe that we can provide quality, consistent and value-added services to achieve common goals."
+    ],
+    "closing": {
+      "headline": "We create benefit and benefit is yours...",
+      "subline": "Together we will find new possibilities"
+    },
+    "contact": {
+      "phone": "+62 821 200 222 42",
+      "email": "ardian@indohadetama.co.id"
+    }
+  },
+  "offices": [
+    {
+      "id": "bandung",
+      "city": "Bandung",
+      "type": "Head Office",
+      "lat": -6.953,
+      "lon": 107.593,
+      "address": "Jl. Situ Tarate I No. 1, Cibaduyut, Bandung, Jawa Barat 40239",
+      "phone": "+62 22 5441 8755",
+      "zoomWidth": 90,
+      "x": 565.44,
+      "y": 585.29,
+      "coordinatePrecision": "approximate-area"
+    },
+    {
+      "id": "cirebon",
+      "city": "Cirebon",
+      "type": "Branch Office",
+      "lat": -6.69,
+      "lon": 108.54,
+      "address": "Jl. Perumahan Pilang Perdana Blok A2 No. 9 RT 01/06, Ds. Adi Dharma, Kec. Gunung Jati, Cirebon 45151",
+      "phone": "+62 821 1945 9136",
+      "zoomWidth": 90,
+      "x": 604.99,
+      "y": 574.22,
+      "coordinatePrecision": "approximate-area"
+    },
+    {
+      "id": "yogyakarta",
+      "city": "Yogyakarta",
+      "type": "Branch Office",
+      "lat": -7.801,
+      "lon": 110.34,
+      "address": "Jl. Madumurti No. 284, Sanggrahan, Ngestiharjo, Yogyakarta 55181",
+      "phone": "+62 896 8711 3109",
+      "zoomWidth": 90,
+      "x": 680.18,
+      "y": 621.01,
+      "coordinatePrecision": "approximate-area"
+    }
+  ],
+  "capabilities": [
+    "Network & Connectivity",
+    "Security & Surveillance",
+    "Access & Building Security",
+    "Communication System",
+    "Safety System",
+    "Smart Building / IoT",
+    "Implementation & Maintenance",
+    "Systems Integration"
+  ],
+  "services": [
+    {
+      "slug": "perimeter-protection",
+      "name": "Perimeter Protection",
+      "image": "/photos/service-perimeter-protection.jpg",
+      "description": null
+    },
+    {
+      "slug": "solar-power",
+      "name": "Solar Power Solution",
+      "image": "/photos/service-solar-power.jpg",
+      "description": null
+    },
+    {
+      "slug": "technical-survey",
+      "name": "Technical Survey",
+      "image": "/photos/service-technical-survey.jpg",
+      "description": null
+    },
+    {
+      "slug": "procurement-materials",
+      "name": "Procurement Materials",
+      "image": "/photos/service-procurement-materials.jpg",
+      "description": null
+    },
+    {
+      "slug": "fiber-optic",
+      "name": "Fiber Optic",
+      "image": "/photos/service-fiber-optic.jpg",
+      "description": null
+    },
+    {
+      "slug": "it-infrastructure",
+      "name": "IT Infrastructure Solution",
+      "image": "/photos/service-it-infrastructure.jpg",
+      "description": null
+    },
+    {
+      "slug": "telecom-infrastructure",
+      "name": "Telecom Infrastructure",
+      "image": "/photos/service-telecom-infrastructure.jpg",
+      "description": null
+    },
+    {
+      "slug": "network-security",
+      "name": "Network & Security",
+      "image": "/photos/service-network-security.jpg",
+      "description": null
+    }
+  ],
+  "clients": [
+    {
+      "name": "PLN Nusantara Power",
+      "logo": "/logos/clients/pln-nusantara-power.png",
+      "sites": [
+        "Jatigede",
+        "UBP Saguling",
+        "Brantas Malang",
+        "PLTGU Grati",
+        "Tanjung Awar Awar"
+      ]
+    },
+    {
+      "name": "PLN Icon Plus",
+      "logo": "/logos/clients/pln-icon-plus.png"
+    },
+    {
+      "name": "PT PJB UP Cirata",
+      "logo": "/logos/clients/pjb-up-cirata.png"
+    },
+    {
+      "name": "SPKLU PLN",
+      "logo": "/logos/clients/spklu-pln.png"
+    },
+    {
+      "name": "Geo Dipa Energi",
+      "logo": "/logos/clients/geo-dipa-energi.png"
+    },
+    {
+      "name": "Pertamina",
+      "logo": "/logos/clients/pertamina.png"
+    },
+    {
+      "name": "Perhubungan",
+      "logo": "/logos/clients/kementerian-perhubungan.png"
+    },
+    {
+      "name": "Perum Jasa Tirta II",
+      "logo": "/logos/clients/jasa-tirta-2.png"
+    },
+    {
+      "name": "PT Len Industri (Persero)",
+      "logo": "/logos/clients/len-industri.png"
+    },
+    {
+      "name": "Pindad",
+      "logo": "/logos/clients/pindad.png"
+    },
+    {
+      "name": "KAI",
+      "logo": "/logos/clients/kai.png"
+    },
+    {
+      "name": "BPS Jabar",
+      "logo": "/logos/clients/bps-jabar.png"
+    },
+    {
+      "name": "Telkomsel",
+      "logo": "/logos/clients/telkomsel.png"
+    },
+    {
+      "name": "Telkom Akses",
+      "logo": "/logos/clients/telkom-akses.png"
+    },
+    {
+      "name": "ICONNET",
+      "logo": "/logos/clients/iconnet.png"
+    },
+    {
+      "name": "Braga Citywalk",
+      "logo": "/logos/clients/braga-citywalk.png"
+    },
+    {
+      "name": "HARRIS Hotels",
+      "logo": "/logos/clients/harris-hotels.png"
+    },
+    {
+      "name": "Festival Citylink",
+      "logo": "/logos/clients/festival-citylink.png"
+    },
+    {
+      "name": "Sari Ater Kamboti Bandung",
+      "logo": "/logos/clients/sari-ater.png"
+    },
+    {
+      "name": "Yogya Group",
+      "logo": "/logos/clients/yogya-group.png"
+    },
+    {
+      "name": "Metro Indah Mall",
+      "logo": "/logos/clients/metro-indah-mall.png"
+    },
+    {
+      "name": "Ceragon",
+      "logo": "/logos/clients/ceragon.png"
+    },
+    {
+      "name": "Agung Podomoro Land",
+      "logo": "/logos/clients/agung-podomoro-land.png"
+    },
+    {
+      "name": "RSUD Oto Iskandar Di Nata",
+      "logo": "/logos/clients/rsud-oto-iskandar-di-nata.png"
+    },
+    {
+      "name": "Smartfren",
+      "logo": "/logos/clients/smartfren.png"
+    },
+    {
+      "name": "Emerald",
+      "logo": "/logos/clients/emerald.png"
+    },
+    {
+      "name": "Santosa Hospital",
+      "logo": "/logos/clients/santosa-hospital.png"
+    },
+    {
+      "name": "Tower Bersama Group",
+      "logo": "/logos/clients/tower-bersama-group.png"
+    },
+    {
+      "name": "Borma Toserba",
+      "logo": "/logos/clients/borma.png"
+    },
+    {
+      "name": "Centratama Group",
+      "logo": "/logos/clients/centratama-group.png"
+    },
+    {
+      "name": "Huawei",
+      "logo": "/logos/clients/huawei.png"
+    },
+    {
+      "name": "ZTE",
+      "logo": "/logos/clients/zte.png"
+    },
+    {
+      "name": "PT LAPI ITB",
+      "logo": "/logos/clients/lapi-itb.png"
+    },
+    {
+      "name": "Pullman Hotels and Resorts",
+      "logo": "/logos/clients/pullman.png"
+    },
+    {
+      "name": "Indomobil",
+      "logo": "/logos/clients/indomobil.png"
+    }
+  ],
+  "technologyPartners": [
+    {
+      "name": "Hikvision",
+      "logo": "/logos/partners/hikvision.png"
+    },
+    {
+      "name": "Dahua",
+      "logo": "/logos/partners/dahua.png"
+    },
+    {
+      "name": "HiLook",
+      "logo": "/logos/partners/hilook.png"
+    },
+    {
+      "name": "EZVIZ",
+      "logo": "/logos/partners/ezviz.png"
+    },
+    {
+      "name": "Imou",
+      "logo": "/logos/partners/imou.png"
+    },
+    {
+      "name": "Tiandy",
+      "logo": "/logos/partners/tiandy.png"
+    },
+    {
+      "name": "UNV",
+      "logo": "/logos/partners/unv.png"
+    },
+    {
+      "name": "Ruijie",
+      "logo": "/logos/partners/ruijie.png"
+    },
+    {
+      "name": "TP-Link",
+      "logo": "/logos/partners/tp-link.png"
+    },
+    {
+      "name": "Tenda",
+      "logo": "/logos/partners/tenda.png"
+    },
+    {
+      "name": "Ubiquiti",
+      "logo": "/logos/partners/ubiquiti.png"
+    },
+    {
+      "name": "Belden",
+      "logo": "/logos/partners/belden.png"
+    },
+    {
+      "name": "Supreme",
+      "logo": "/logos/partners/supreme.png"
+    },
+    {
+      "name": "ZKTeco",
+      "logo": "/logos/partners/zkteco.png"
+    },
+    {
+      "name": "Bardi",
+      "logo": "/logos/partners/bardi.png"
+    },
+    {
+      "name": "Seagate",
+      "logo": "/logos/partners/seagate.png"
+    },
+    {
+      "name": "Kingston",
+      "logo": "/logos/partners/kingston.png"
+    }
+  ],
+  "legal": {
+    "beforeJobCreationLaw": [
+      {
+        "kbli": "46523",
+        "title": "Perdagangan Besar Peralatan Telekomunikasi"
+      },
+      {
+        "kbli": "46100",
+        "title": "Perdagangan Besar Atas Dasar Balas Jasa (Fee) atau Kontrak"
+      }
+    ],
+    "riskBased": [
+      {
+        "kbli": "46512",
+        "title": "Perdagangan Besar Piranti Lunak"
+      },
+      {
+        "kbli": "58200",
+        "title": "Penerbitan Piranti Lunak (Software)"
+      },
+      {
+        "kbli": "46511",
+        "title": "Perdagangan Besar Komputer dan Perlengkapan Komputer"
+      },
+      {
+        "kbli": "63112",
+        "title": "Aktivitas Hosting dan Ybdi"
+      },
+      {
+        "kbli": "43212",
+        "title": "Instalasi Telekomunikasi"
+      },
+      {
+        "kbli": "43214",
+        "title": "Instalasi Konstruksi Navigasi Laut, Sungai, dan Udara"
+      },
+      {
+        "kbli": "43216",
+        "title": "Instalasi Sinyal dan Rambu-rambu Jalan Raya"
+      },
+      {
+        "kbli": "43215",
+        "title": "Instalasi Sinyal dan Telekomunikasi Kereta Api"
+      },
+      {
+        "kbli": "43213",
+        "title": "Instalasi Elektronika"
+      },
+      {
+        "kbli": "43211",
+        "title": "Instalasi Listrik"
+      },
+      {
+        "kbli": "61200",
+        "title": "Aktivitas Telekomunikasi Tanpa Kabel"
+      },
+      {
+        "kbli": "61100",
+        "title": "Aktivitas Telekomunikasi Dengan Kabel"
+      }
+    ]
+  }
+}

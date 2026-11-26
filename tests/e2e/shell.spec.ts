@@ -1,0 +1,87 @@
+import { expect, test, type ConsoleMessage } from "@playwright/test";
+
+test.describe("kerangka situs (Fase 0)", () => {
+  test("home tampil tanpa error console dan tanpa scroll horizontal", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (message: ConsoleMessage) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("ICT Solutions");
+    await expect(page.getByRole("contentinfo")).toBeVisible();
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("konten terbaca tanpa JavaScript", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Integration");
+    await expect(page.getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute(
+      "href",
+      "tel:+6282120022242",
+    );
+    await context.close();
+  });
+
+  test("tab pertama memfokuskan skip link", async ({ page }) => {
+    await page.goto("/");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+  });
+
+  test("menu: buka, Esc menutup, fokus kembali ke tombol", async ({ page }) => {
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Menu" });
+    await trigger.click();
+
+    const dialog = page.getByRole("dialog", { name: "Site navigation" });
+    await expect(dialog).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await expect(dialog.getByRole("link", { name: /About/ })).toBeVisible();
+
+    // Semua isi menu terjangkau (dialog bisa digulir bila layar pendek).
+    const login = dialog.getByRole("link", { name: "Staff Login" });
+    await login.scrollIntoViewIfNeeded();
+    await expect(login).toBeInViewport();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("menu bisa dioperasikan hanya dengan keyboard", async ({ page }) => {
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Menu" });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Site navigation" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Enter"); // tombol Close sedang fokus
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test("reduced motion: konten langsung tampil", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  test("status bar menampilkan jam WIB", async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) < 768, "status bar hanya tampil ≥ 768px");
+    await page.goto("/");
+    const time = page.locator("header time");
+    await expect(time).toHaveText(/^\d{2}:\d{2}$/);
+    await expect(page.locator("header")).toContainText("WIB");
+  });
+});

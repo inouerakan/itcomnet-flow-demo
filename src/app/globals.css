@@ -1,0 +1,161 @@
+@import "tailwindcss";
+
+/*
+ * Token desain — sumber: DESIGN.md. Hanya nilai di sini yang boleh dipakai komponen.
+ * Palet bawaan Tailwind dimatikan agar tidak ada warna di luar token.
+ */
+@theme {
+  --color-*: initial;
+  --color-paper: #f5f5f4;
+  --color-surface: #ffffff;
+  --color-ink: #1d1c1a;
+  --color-charcoal: #535353;
+  --color-muted: #6b6a66;
+  --color-line: #1d1c1a1f;
+  --color-line-strong: #85837e;
+  --color-orange: #e39121;
+  --color-orange-ink: #9a5b0a;
+  --color-pin: #c21827;
+  --color-danger: #b42318;
+
+  --font-*: initial;
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+
+  /* Skala tipografi DESIGN.md §3 */
+  --text-*: initial;
+  --text-display: clamp(2.75rem, 9vw, 9rem);
+  --text-display--line-height: 0.95;
+  --text-display--letter-spacing: -0.035em;
+  --text-display--font-weight: 600;
+  --text-h1: clamp(2.25rem, 6vw, 5rem);
+  --text-h1--line-height: 1;
+  --text-h1--letter-spacing: -0.03em;
+  --text-h1--font-weight: 600;
+  --text-h2: clamp(1.75rem, 3.6vw, 3rem);
+  --text-h2--line-height: 1.08;
+  --text-h2--letter-spacing: -0.02em;
+  --text-h2--font-weight: 600;
+  --text-h3: clamp(1.25rem, 2vw, 1.75rem);
+  --text-h3--line-height: 1.2;
+  --text-h3--letter-spacing: -0.01em;
+  --text-h3--font-weight: 600;
+  --text-lead: clamp(1.125rem, 1.6vw, 1.5rem);
+  --text-lead--line-height: 1.4;
+  --text-lead--letter-spacing: -0.005em;
+  --text-lead--font-weight: 400;
+  --text-body: clamp(1rem, 0.98rem + 0.1vw, 1.0625rem);
+  --text-body--line-height: 1.6;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1.4;
+  --text-label--letter-spacing: 0.08em;
+  --text-label--font-weight: 500;
+
+  /* Grid DESIGN.md §4: 4 / 8 / 12 kolom, lebar maksimum 1600px */
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --container-site: 1600px;
+  --container-prose: 65ch;
+  --spacing-section: clamp(5rem, 14vh, 12rem);
+  --spacing-gutter: 1rem;
+  --spacing-gutter-md: 1.5rem;
+  --spacing-header: 4.5rem;
+  --spacing-touch: 2.75rem;
+  --spacing-control: 3rem;
+
+  --radius-*: initial;
+  --radius-control: 2px;
+
+  --shadow-*: initial;
+  --drop-shadow-*: initial;
+  --inset-shadow-*: initial;
+
+  /* Motion DESIGN.md §8 (padanan CSS dari lib/gsap/tokens.ts) */
+  --ease-*: initial;
+  --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1); /* power3.out */
+  --ease-move: cubic-bezier(0.455, 0.03, 0.515, 0.955); /* power2.inOut */
+  --dur-fast: 180ms;
+  --dur-base: 450ms;
+  --dur-slow: 900ms;
+  --default-transition-duration: var(--dur-fast);
+  --default-transition-timing-function: var(--ease-out);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100svh;
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Halaman tidak bisa digulir saat menu (dialog modal) terbuka */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  [data-surface="dark"] :focus-visible,
+  [data-surface="dark"]:focus-visible {
+    outline-color: var(--color-orange);
+  }
+
+  ::selection {
+    background-color: var(--color-orange);
+    color: var(--color-ink);
+  }
+}
+
+/* Label seksi monospace: "01  ABOUT" */
+@utility label-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--text-label--letter-spacing);
+  font-weight: var(--text-label--font-weight);
+  text-transform: uppercase;
+}
+
+@utility site-container {
+  width: 100%;
+  max-width: var(--container-site);
+  margin-inline: auto;
+  padding-inline: var(--spacing-gutter);
+  @variant md {
+    padding-inline: var(--spacing-gutter-md);
+  }
+}
+
+/* Garis aksen 64×3px di bawah judul halaman */
+@utility accent-rule {
+  display: block;
+  width: 4rem;
+  height: 3px;
+  background-color: var(--color-orange);
+}
+
+/* Grain statis, opacity ≤ 0.04, tidak dianimasikan. Hanya halaman publik. */
+@utility grain {
+  position: relative;
+  &::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}

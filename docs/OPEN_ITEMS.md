@@ -1,0 +1,25 @@
+# Yang perlu dikonfirmasi perusahaan
+
+## Sebelum Fase 0
+- [ ] Asumsi A1–A5 di PROJECT_CONTEXT.md, terutama A1 (cakupan login).
+- [ ] Fitur apa yang staf butuhkan di portal setelah login?
+
+## Catatan dari Fase 0 (26 Nov 2026)
+- [ ] Header memakai `public/brand/logo-lockup-from-pdf.png` sebagai **pengganti sementara** (masih membawa latar abu PDF, disamarkan dengan `mix-blend-multiply`). Ganti dengan SVG resmi begitu tersedia.
+- [ ] `office_lokasi.md` memuat koordinat baru (Bandung −6.964722, 107.589722; Cirebon −6.700806, 108.549222; Yogyakarta −7.810917, 110.341833), masih bertanda "perkiraan". Belum diterapkan ke `company.json` karena `x`/`y` peta harus diproyeksikan ulang dengan `fitExtent([[40,40],[1960,760]], indonesia)` — dikerjakan bersama peta di Fase 2. Konfirmasi apakah titik ini sudah dari Google Maps perusahaan.
+- [ ] Folder `PKL/Project ITComnet/logos/logos` berisi logo partner/klien yang dibuat ulang oleh AI (nama file `Gemini_Generated_Image_*`). **Tidak dipakai**: AGENTS.md §8 melarang logo diubah/digambar ulang. Situs tetap memakai `assets/logos/`.
+- [ ] Tautan navigasi ke `/about`, `/services`, dst. dan `/login` masih 404 sampai Fase 1 dan Fase 3.
+
+## Sebelum rilis
+- [ ] Logo vektor (SVG/AI) dan kode warna resmi.
+- [ ] Foto asli resolusi tinggi **dan hak pakainya**. Beberapa gambar menampilkan merek lain (mis. "SHARP" pada foto panel surya, "Step Forward & Joy" pada foto laptop) sehingga mungkin foto stok atau milik pihak lain. Konfirmasi juga foto mana yang menunjukkan kantor mana.
+- [ ] Izin menampilkan logo klien dan partner di web publik.
+- [ ] Titik koordinat tiga kantor dari Google Maps.
+- [ ] Nomor telepon: kontak umum `+62 821 200 222 42` dan telepon Bandung `+62 22 5441 8755` sudah benar?
+- [ ] Email publik: tetap `ardian@indohadetama.co.id` atau alamat umum (info@…)?
+- [ ] Persetujuan perbaikan teks (PROJECT_CONTEXT.md).
+- [ ] Deskripsi singkat tiap layanan.
+- [ ] Hubungan 8 kapabilitas dengan Perimeter Protection.
+- [ ] Ejaan nama klien yang dibaca dari logo (mis. Emerald, Sari Ater Kamboti).
+- [ ] Judul KBLI dicocokkan dengan NIB terbaru.
+- [ ] Domain dan hosting.
