@@ -7,7 +7,7 @@
  *   data-reveal="draw"    scaleX 0 → 1, origin kiri
  *   data-reveal="batch"   anak langsung masuk bertahap (ScrollTrigger.batch)
  *   data-reveal="words"   kata redup → penuh mengikuti scroll (opacity, bukan warna)
- *   data-reveal="drift"   geser horizontal ringan mengikuti scroll
+ *   data-reveal="drift"   masuk dari tepi kanan ke posisinya mengikuti scroll (Value for Money)
  *   data-reveal="pins"    pin peta [data-map-pin] muncul berurutan
  *   data-parallax         gambar di dalam wadah bergerak ±8%
  *
@@ -154,14 +154,21 @@ export function wordsScrub(el: HTMLElement, scrub: boolean) {
   });
 }
 
+/**
+ * Teks besar masuk dari kanan: mulai dengan tepi kirinya di ±70% lebar wadah (sebagian besar
+ * masih di luar tepi kanan blok, yang overflow-hidden), lalu bergeser ke posisi aslinya dan
+ * berhenti saat blok berada di tengah layar.
+ */
 export function drift(el: HTMLElement) {
+  const box = el.parentElement ?? el;
+  const block = el.closest<HTMLElement>('[data-surface="dark"]') ?? box;
   return gsap.fromTo(
     el,
-    { xPercent: 6 },
+    { x: () => box.clientWidth * 0.7 },
     {
-      xPercent: -6,
+      x: 0,
       ease: ease.scrub,
-      scrollTrigger: { trigger: el, start: "top bottom", end: "bottom top", scrub: true },
+      scrollTrigger: { trigger: block, start: "top bottom", end: "center center", scrub: true, invalidateOnRefresh: true },
     },
   );
 }
@@ -189,8 +196,8 @@ export function runRevealPatterns(scope: HTMLElement, options: { isMobile: boole
   select(scope, '[data-reveal="batch"]').forEach((el) => batchReveal(el));
   select(scope, '[data-reveal="pins"]').forEach((el) => pinsReveal(el));
   select(scope, '[data-reveal="words"]').forEach((el) => wordsScrub(el, !options.isMobile));
+  select(scope, '[data-reveal="drift"]').forEach((el) => drift(el));
   if (!options.isMobile) {
-    select(scope, '[data-reveal="drift"]').forEach((el) => drift(el));
     select(scope, "[data-parallax]").forEach((el) => parallax(el));
   }
 }

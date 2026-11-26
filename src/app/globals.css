@@ -52,8 +52,8 @@
   --text-label--font-weight: 500;
 
   /* Grid DESIGN.md §4: 4 / 8 / 12 kolom, lebar maksimum 1600px */
-  --breakpoint-md: 768px;
-  --breakpoint-lg: 1024px;
+  /* Breakpoint memakai bawaan Tailwind (sm 40rem, md 48rem = 768px, lg 64rem = 1024px).
+     Jangan didefinisikan ulang dalam px: satuan campuran membuat urutan media query salah. */
   --container-site: 1600px;
   --container-prose: 65ch;
   --spacing-section: clamp(5rem, 14vh, 12rem);
@@ -158,4 +158,24 @@
     opacity: 0.035;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
+}
+
+/*
+ * Header situs: warna mengikuti layar di bawahnya. data-tone diset HeaderShell; sebelum JS
+ * berjalan, halaman yang punya layar pembuka (latar hitam) langsung memakai teks terang.
+ */
+[data-site-header] {
+  color: var(--color-ink);
+}
+html:has([data-intro]) [data-site-header]:not([data-tone]),
+[data-site-header][data-tone="dark"] {
+  color: var(--color-paper);
+}
+[data-site-header][data-scrolled="true"]:not([data-tone="dark"]) {
+  background-color: var(--color-paper);
+  border-bottom-color: var(--color-line);
+}
+html:has([data-intro]) [data-site-header]:not([data-tone]) :focus-visible,
+[data-site-header][data-tone="dark"] :focus-visible {
+  outline-color: var(--color-orange);
 }

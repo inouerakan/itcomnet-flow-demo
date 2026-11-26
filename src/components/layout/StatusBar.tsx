@@ -31,7 +31,7 @@ export function StatusBar({ city }: { city: string }) {
   const time = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   return (
-    <p className="label-mono text-charcoal tabular-nums">
+    <p className="label-mono tabular-nums opacity-80">
       <span>{city}</span>
       <span aria-hidden="true"> · </span>
       <span className="sr-only">, local time </span>

@@ -20,3 +20,13 @@ export function slugify(value: string): string {
     .replace(/[\s_]+/g, "-")
     .replace(/-+/g, "-");
 }
+
+/**
+ * Memecah nama resmi untuk layar pembuka: kata terakhir di baris kedua.
+ * "PT. ITCOM NET INDOHADETAMA" -> ["PT. ITCOM NET", "INDOHADETAMA"].
+ */
+export function splitLegalName(name: string): [string, string] {
+  const words = name.trim().split(/\s+/);
+  if (words.length < 2) return [name.trim(), ""];
+  return [words.slice(0, -1).join(" "), words[words.length - 1] ?? ""];
+}

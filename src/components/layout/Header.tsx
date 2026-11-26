@@ -25,7 +25,7 @@ export function Header() {
           <Link
             href={staffLogin.href}
             prefetch={false}
-            className="label-mono hidden min-h-touch items-center px-2 text-charcoal underline-offset-4 hover:text-ink hover:underline sm:inline-flex"
+            className="label-mono hidden min-h-touch items-center px-2 underline-offset-4 opacity-80 hover:underline hover:opacity-100 sm:inline-flex"
           >
             {staffLogin.label}
           </Link>

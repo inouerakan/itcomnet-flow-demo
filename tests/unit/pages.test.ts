@@ -57,3 +57,11 @@ describe("slugify", () => {
     expect(slugify("PT Len Industri (Persero)")).toBe("pt-len-industri-persero");
   });
 });
+
+describe("splitLegalName", () => {
+  it("kata terakhir di baris kedua", async () => {
+    const { splitLegalName } = await import("@/lib/content/text");
+    expect(splitLegalName("PT. ITCOM NET INDOHADETAMA")).toEqual(["PT. ITCOM NET", "INDOHADETAMA"]);
+    expect(splitLegalName("ITCOM")).toEqual(["ITCOM", ""]);
+  });
+});

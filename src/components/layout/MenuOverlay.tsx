@@ -73,7 +73,7 @@ export function MenuOverlay() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={dialogId}
-        className="label-mono inline-flex min-h-touch min-w-touch items-center justify-center gap-2 rounded-control px-3 text-ink hover:bg-ink hover:text-paper"
+        className="label-mono inline-flex min-h-touch min-w-touch items-center justify-center gap-2 rounded-control px-3 hover:bg-ink hover:text-paper group-data-[tone=dark]/header:hover:bg-paper group-data-[tone=dark]/header:hover:text-ink"
       >
         <ListIcon size={20} aria-hidden="true" />
         <span>{ui.menuOpen}</span>

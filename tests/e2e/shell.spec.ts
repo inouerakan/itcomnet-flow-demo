@@ -10,7 +10,8 @@ test.describe("kerangka situs (Fase 0)", () => {
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("ICT Solutions");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("INDOHADETAMA");
+    await expect(page.locator("#hero-title")).toContainText("ICT Solutions");
     await expect(page.getByRole("contentinfo")).toBeVisible();
 
     const overflow = await page.evaluate(
@@ -24,7 +25,8 @@ test.describe("kerangka situs (Fase 0)", () => {
     const context = await browser.newContext({ javaScriptEnabled: false });
     const page = await context.newPage();
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Integration");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("PT. ITCOM NET");
+    await expect(page.locator("#hero-title")).toContainText("Integration");
     await expect(page.getByRole("contentinfo").getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute(
       "href",
       "tel:+6282120022242",

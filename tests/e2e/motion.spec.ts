@@ -54,9 +54,16 @@ test.describe("motion aktif", () => {
     const response = await page.request.get("/");
     expect(await response.text()).toContain("ICT Solutions");
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/ICT Solutions & Systems Integration/);
+    const hero = page.locator("#hero-title");
+    await expect(hero).toHaveAccessibleName(/ICT Solutions & Systems Integration/);
+    // Hero adalah layar kedua: intronya diputar saat hero masuk layar.
+    await hero.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1800); // timeline ≤ 1.6s
-    await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
+    await expect(hero).toBeInViewport();
+    const hidden = await hero.evaluate((el) =>
+      Array.from(el.querySelectorAll("*")).some((child) => Number(getComputedStyle(child).opacity) < 1),
+    );
+    expect(hidden).toBe(false);
   });
 
   test("header sembunyi saat scroll turun, muncul saat naik", async ({ page }) => {
@@ -164,6 +171,71 @@ test.describe("motion aktif", () => {
     await expect(page.getByText("PLN Nusantara Power — PLTGU Grati")).toBeVisible();
   });
 
+  test("layar pembuka: logo berpindah mulus ke slot logo hero saat digulir", async ({ page }) => {
+    await gotoSettled(page, "/");
+    const travel = page.locator("[data-logo-travel]");
+    const slot = page.locator("[data-logo-end]");
+    const intro = page.locator("[data-intro]");
+
+    // Awal: logo di tengah layar pembuka.
+    const start = (await travel.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(Math.abs(start.x + start.width / 2 - viewport.width / 2)).toBeLessThan(4);
+
+    // Setengah jalan: logo berada di antara titik awal dan slot.
+    const introHeight = await intro.evaluate((el) => (el as HTMLElement).offsetHeight);
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(introHeight / 2));
+    await page.waitForTimeout(1200);
+    const mid = (await travel.boundingBox())!;
+    const slotMid = (await slot.boundingBox())!;
+    expect(mid.x).toBeGreaterThan(start.x);
+    expect(mid.x).toBeLessThan(slotMid.x + 1);
+
+    // Akhir: logo tepat di atas slot (posisi dan ukuran).
+    await page.evaluate((y) => window.scrollTo(0, y), introHeight);
+    await expect
+      .poll(async () => {
+        const a = (await travel.boundingBox())!;
+        const b = (await slot.boundingBox())!;
+        return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width));
+      })
+      .toBeLessThanOrEqual(2);
+
+    // Scroll mundur: logo kembali ke tengah.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect
+      .poll(async () => {
+        const a = (await travel.boundingBox())!;
+        return Math.abs(a.x + a.width / 2 - viewport.width / 2);
+      })
+      .toBeLessThan(4);
+  });
+
+  test("header bertema gelap di atas layar pembuka, terang setelahnya", async ({ page }) => {
+    await gotoSettled(page, "/");
+    const header = page.locator("[data-site-header]");
+    await expect(header).toHaveAttribute("data-tone", "dark");
+    await page.locator("#about").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
+    await expect(header).toHaveAttribute("data-tone", "light");
+  });
+
+  test("Value for Money masuk dari kanan dan berhenti di posisinya", async ({ page }) => {
+    await gotoSettled(page, "/");
+    const text = page.getByRole("heading", { name: "Value for Money" });
+    const block = text.locator("xpath=ancestor::*[@data-surface='dark'][1]");
+    const top = await block.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    const vh = page.viewportSize()!.height;
+    // Blok baru masuk dari bawah layar: teks masih jauh di kanan.
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(top - vh * 0.9));
+    await page.waitForTimeout(600);
+    const early = await text.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+    expect(early).toBeGreaterThan(50);
+    // Blok di tengah layar: teks sudah di posisi aslinya.
+    const height = await block.evaluate((el) => (el as HTMLElement).offsetHeight);
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(top + height / 2 - vh / 2 + 40));
+    await expect.poll(() => text.evaluate((el) => Math.round(new DOMMatrix(getComputedStyle(el).transform).m41))).toBe(0);
+  });
+
   test("tautan lama /offices mendarat di peta", async ({ page }) => {
     await gotoSettled(page, "/offices");
     await expect(page).toHaveURL(/#offices$/);
@@ -185,6 +257,15 @@ test.describe("reduced motion", () => {
         }).length,
     );
     expect(hidden).toBe(0);
+  });
+
+  test("layar pembuka: tanpa perpindahan; logo tampil di pembuka dan di hero", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("[data-logo-travel]")).toBeVisible();
+    await page.locator("#hero-title").scrollIntoViewIfNeeded();
+    await expect(page.locator("[data-logo-end]")).toBeVisible();
+    const moved = await page.locator("[data-logo-travel]").evaluate((el) => getComputedStyle(el).transform);
+    expect(moved === "none" || moved === "matrix(1, 0, 0, 1, 0, 0)").toBe(true);
   });
 
   test("menu melompat langsung ke seksi", async ({ page }) => {
