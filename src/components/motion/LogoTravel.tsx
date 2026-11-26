@@ -3,38 +3,46 @@
 import { useRef } from "react";
 import { gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
+/** Event yang memutar intro hero (HeroIntro) saat hero sudah cukup masuk layar. */
+export const HERO_REVEAL_EVENT = "hero:reveal";
+/** Minta header mengukur ulang permukaan di bawahnya (lintasan bergeser tanpa event scroll). */
+export const HEADER_REMEASURE_EVENT = "header:remeasure";
+/** Judul hero muncul setelah logo hampir tiba, agar keduanya tidak bersilangan saat geser. */
+const HERO_REVEAL_AT = 0.85;
+
 /**
- * Logo layar pembuka berpindah mulus ke slot logo di hero, mengikuti scroll (scrub, bisa mundur).
- *
- * - Awal: wadah [data-logo-start] (tidak dianimasikan); yang bergerak adalah anaknya
- *   [data-logo-travel] — transform/scale saja (AGENTS.md §6.5).
- * - Tujuan: [data-logo-end] di hero; disembunyikan GSAP selama motion aktif karena logo yang
- *   berpindah mendarat tepat di atasnya.
- * - Posisi diukur ulang setiap refresh (invalidateOnRefresh), jadi tetap tepat saat resize.
- * - Nama perusahaan memudar dan naik di paruh awal agar logo melintas di ruang yang bersih
- *   (opacity saja — teks tetap ada untuk pembaca layar).
- * - Reduced motion / tanpa JS: tidak ada perpindahan; kedua logo tampil di tempatnya.
+ * Transisi layar pembuka → hero berupa GESER HORIZONTAL (motion aktif):
+ * - Panggung [data-slide-stage] di-pin selama satu tinggi layar; lintasan [data-slide-track]
+ *   (layar pembuka | hero, berdampingan) bergeser ke kiri. Elemen yang di-pin tidak
+ *   dianimasikan — yang bergerak lintasannya (AGENTS.md §6.6).
+ * - Logo [data-logo-travel] bergerak dari tengah layar pembuka ke slot [data-logo-end] di hero.
+ *   Karena lintasan ikut bergeser, di layar logo tampak MAJU KE KANAN menuju slotnya.
+ *   Selisih posisi diukur dari wadah awal & slot yang sama-sama berada di lintasan, sehingga
+ *   tidak terpengaruh posisi lintasan saat refresh.
+ * - Nama perusahaan memudar di awal (opacity saja; tetap terbaca pembaca layar).
+ * - Reduced motion / tanpa JS: tidak ada pin; layar pembuka dan hero tersusun vertikal.
  */
 export function LogoTravel({ children }: { children: React.ReactNode }) {
   const scope = useRef<HTMLDivElement>(null);
 
   useGSAP(
     () => {
-      const root = scope.current;
-      if (!root) return;
-      const intro = root.querySelector<HTMLElement>("[data-intro]");
-      const start = root.querySelector<HTMLElement>("[data-logo-start]");
-      const travel = root.querySelector<HTMLElement>("[data-logo-travel]");
-      const end = root.querySelector<HTMLElement>("[data-logo-end]");
-      const name = root.querySelector<HTMLElement>("[data-intro-name]");
-      if (!intro || !start || !travel || !end) return;
+      const stage = scope.current;
+      if (!stage) return;
+      const track = stage.querySelector<HTMLElement>("[data-slide-track]");
+      const start = stage.querySelector<HTMLElement>("[data-logo-start]");
+      const travel = stage.querySelector<HTMLElement>("[data-logo-travel]");
+      const end = stage.querySelector<HTMLElement>("[data-logo-end]");
+      const name = stage.querySelector<HTMLElement>("[data-intro-name]");
+      const hero = stage.querySelector<HTMLElement>("[data-hero]");
+      if (!track || !start || !travel || !end) return;
 
       const mm = gsap.matchMedia();
       mm.add(motionQueries.motionOK, () => {
+        // Tata letak berdampingan hanya saat motion aktif (lihat kelas group-data-[slide=on]).
+        stage.dataset.slide = "on";
         gsap.set(end, { autoAlpha: 0 });
 
-        // Selisih pusat kedua kotak. Keduanya ada di alur dokumen dan ikut tergulir bersama,
-        // sehingga selisih di viewport = selisih di dokumen, di posisi scroll mana pun.
         const geometry = () => {
           const a = start.getBoundingClientRect();
           const b = end.getBoundingClientRect();
@@ -45,36 +53,65 @@ export function LogoTravel({ children }: { children: React.ReactNode }) {
           };
         };
 
-        gsap.to(travel, {
-          x: () => geometry().x,
-          y: () => geometry().y,
-          scale: () => geometry().scale,
-          ease: "none",
+        let revealed = false;
+        const maybeReveal = (progress: number) => {
+          if (revealed || progress < HERO_REVEAL_AT) return;
+          revealed = true;
+          hero?.dispatchEvent(new CustomEvent(HERO_REVEAL_EVENT));
+        };
+
+        const tl = gsap.timeline({
+          defaults: { ease: "none" },
           scrollTrigger: {
-            trigger: intro,
+            trigger: stage,
             start: "top top",
-            end: "bottom top",
+            end: () => `+=${window.innerHeight}`,
+            pin: true,
             scrub: 0.6,
             invalidateOnRefresh: true,
+            onUpdate: (self) => maybeReveal(self.progress),
+            onRefresh: (self) => maybeReveal(self.progress),
           },
         });
+        tl.to(track, { xPercent: -50, duration: 1 }, 0).to(
+          travel,
+          { x: () => geometry().x, y: () => geometry().y, scale: () => geometry().scale, duration: 1 },
+          0,
+        );
+        if (name) tl.to(name, { opacity: 0, y: -40, duration: 0.35 }, 0);
+        // Scrub menghaluskan gerak setelah scroll berhenti; beri tahu header di tiap update.
+        tl.eventCallback("onUpdate", () => window.dispatchEvent(new Event(HEADER_REMEASURE_EVENT)));
 
-        if (name) {
-          gsap.to(name, {
-            opacity: 0,
-            y: -40,
-            ease: "none",
-            scrollTrigger: { trigger: intro, start: "top top", end: "35% top", scrub: 0.6 },
-          });
-        }
+        // Fokus keyboard ke hero (mis. tombol) saat hero masih di luar layar: gulir ke akhir
+        // transisi agar hero terlihat. overflow: clip mencegah browser menggeser panggung sendiri.
+        const onFocusIn = (event: FocusEvent) => {
+          const st = tl.scrollTrigger;
+          if (!st || !hero?.contains(event.target as Node) || st.progress >= 1) return;
+          window.scrollTo({ top: st.end, behavior: "instant" });
+        };
+        stage.addEventListener("focusin", onFocusIn);
+
+        return () => {
+          stage.removeEventListener("focusin", onFocusIn);
+          delete stage.dataset.slide;
+        };
       });
     },
     { scope },
   );
 
   return (
-    <div ref={scope}>
-      {children}
+    <div
+      ref={scope}
+      data-slide-stage=""
+      className="group/slide relative -mt-header data-[slide=on]:overflow-clip"
+    >
+      <div
+        data-slide-track=""
+        className="group-data-[slide=on]/slide:flex group-data-[slide=on]/slide:w-[200%] group-data-[slide=on]/slide:items-stretch"
+      >
+        {children}
+      </div>
     </div>
   );
 }

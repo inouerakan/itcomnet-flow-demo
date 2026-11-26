@@ -14,7 +14,8 @@ import { splitHeroLines } from "@/lib/content/text";
 export function HeroSection() {
   const lines = splitHeroLines(company.tagline);
   return (
-    <HeroIntro className="site-container relative flex min-h-svh flex-col justify-end pt-16 pb-16 md:pb-24">
+    <HeroIntro className="relative w-full group-data-[slide=on]/slide:w-1/2 group-data-[slide=on]/slide:shrink-0">
+      <div className="site-container relative flex min-h-svh flex-col justify-end pt-16 pb-16 md:pb-24">
       <span
         aria-hidden="true"
         data-logo-end=""
@@ -46,6 +47,7 @@ export function HeroSection() {
         <ButtonLink section={heroCopy.secondary.section} variant="secondary">
           {heroCopy.secondary.label}
         </ButtonLink>
+      </div>
       </div>
     </HeroIntro>
   );

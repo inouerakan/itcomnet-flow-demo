@@ -2,10 +2,12 @@
 
 import { useRef } from "react";
 import { SplitText, duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
+import { HERO_REVEAL_EVENT } from "./LogoTravel";
 import { PLAY_ONCE } from "./patterns";
 
 /**
- * Hero (layar kedua, setelah layar pembuka). Diputar saat hero masuk layar:
+ * Hero (layar kedua, setelah layar pembuka). Diputar saat hero masuk layar — di dalam panggung
+ * geser horizontal (LogoTravel) lewat event HERO_REVEAL_EVENT, selain itu lewat ScrollTrigger:
  * line reveal judul → garis aksen → teks & tombol. Logonya datang dari layar pembuka
  * (LogoTravel). Reduced motion: tampil langsung.
  *
@@ -26,10 +28,16 @@ export function HeroIntro({ children, className }: { children: React.ReactNode; 
         const title = root.querySelector<HTMLElement>("[data-hero-title]");
         const rule = root.querySelector<HTMLElement>("[data-hero-rule]");
         const after = root.querySelectorAll<HTMLElement>("[data-hero-after]");
+        // Di panggung geser, hero masuk dari samping: posisi vertikalnya tidak berubah,
+        // jadi waktunya ditentukan progres geser (event dari LogoTravel).
+        const inSlide = root.closest("[data-slide-stage]") !== null;
         const tl = gsap.timeline({
           defaults: { ease: ease.out },
-          scrollTrigger: { trigger: root, start: "top 65%", ...PLAY_ONCE },
+          paused: inSlide,
+          scrollTrigger: inSlide ? undefined : { trigger: root, start: "top 65%", ...PLAY_ONCE },
         });
+        const play = () => tl.play();
+        if (inSlide) root.addEventListener(HERO_REVEAL_EVENT, play, { once: true });
 
         if (title) {
           let played = false;
@@ -59,15 +67,18 @@ export function HeroIntro({ children, className }: { children: React.ReactNode; 
           tl.from(rule, { scaleX: 0, transformOrigin: "left center", duration: duration.base }, "-=0.45");
         }
         if (after.length) {
-          tl.from(after, { autoAlpha: 0, y: 12, duration: duration.base, stagger: 0.06 }, "<0.1");
+          // opacity (bukan autoAlpha/visibility): tombol hero tetap bisa difokus keyboard sebelum
+          // hero tampil; fokus itu menggulir transisi sampai hero terlihat (LogoTravel).
+          tl.from(after, { opacity: 0, y: 12, duration: duration.base, stagger: 0.06 }, "<0.1");
         }
+        return () => root.removeEventListener(HERO_REVEAL_EVENT, play);
       });
     },
     { scope },
   );
 
   return (
-    <section ref={scope} aria-labelledby="hero-title" className={className}>
+    <section ref={scope} data-hero="" aria-labelledby="hero-title" className={className}>
       {children}
     </section>
   );

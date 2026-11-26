@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { HEADER_REMEASURE_EVENT } from "@/components/motion/LogoTravel";
 import { ScrollTrigger, duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
 /**
  * Pembungkus header (DESIGN.md §6, BUILD_PLAN §2.8):
  * - latar paper solid setelah halaman digulir (sentinel + IntersectionObserver);
- * - teks terang (data-tone="dark") selama berada di atas layar pembuka berlatar hitam;
+ * - teks terang (data-tone="dark") selama berada di atas permukaan gelap (layar pembuka, dll.);
  * - sembunyi saat scroll turun, muncul saat scroll naik; tidak sembunyi bila fokus ada di
  *   dalam header (termasuk menu terbuka). Reduced motion: header selalu terlihat.
  */
@@ -24,25 +25,37 @@ export function HeaderShell({ children }: { children: React.ReactNode }) {
     });
     observer.observe(sentinel);
 
-    // Teks header terang selama layar pembuka (latar hitam) berada di pita atas viewport.
-    const intro = document.querySelector("[data-intro]");
-    let toneObserver: IntersectionObserver | null = null;
-    const setTone = (dark: boolean) => {
-      header.dataset.tone = dark ? "dark" : "light";
-      if (dark) header.dataset.surface = "dark";
+    // Teks header terang bila permukaan tepat di bawah tengah header berlatar gelap
+    // ([data-surface="dark"]: layar pembuka, blok Value for Money, …). Diukur dari elemen yang
+    // benar-benar ada di titik itu, sehingga benar juga saat layar pembuka bergeser horizontal.
+    let frame = 0;
+    let tone: "dark" | "light" | null = null;
+    const measure = () => {
+      frame = 0;
+      const y = header.offsetHeight / 2;
+      const under = document
+        .elementsFromPoint(window.innerWidth / 2, y)
+        .find((el) => !header.contains(el));
+      const next = under?.closest('[data-surface="dark"]') ? "dark" : "light";
+      if (next === tone) return;
+      tone = next;
+      header.dataset.tone = next;
+      if (next === "dark") header.dataset.surface = "dark";
       else delete header.dataset.surface;
     };
-    if (intro) {
-      toneObserver = new IntersectionObserver(([entry]) => setTone(Boolean(entry?.isIntersecting)), {
-        rootMargin: "0px 0px -90% 0px",
-      });
-      toneObserver.observe(intro);
-    } else {
-      setTone(false);
-    }
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    window.addEventListener(HEADER_REMEASURE_EVENT, schedule);
     return () => {
       observer.disconnect();
-      toneObserver?.disconnect();
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener(HEADER_REMEASURE_EVENT, schedule);
     };
   }, []);
 

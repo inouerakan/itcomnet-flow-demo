@@ -5,7 +5,8 @@ import { splitLegalName } from "@/lib/content/text";
 
 /**
  * Layar pembuka: latar hitam, logo di tengah, nama resmi perusahaan rata tengah.
- * Saat digulir, logo berpindah mulus ke slot logo di hero (LogoTravel). Tanpa JS / reduced
+ * Saat digulir, layar ini bergeser keluar ke kiri, hero masuk dari kanan, dan logo maju ke kanan
+ * menuju slot logo di hero (LogoTravel). Tanpa JS / reduced
  * motion: logo tetap di sini dan hero menampilkan logonya sendiri.
  * Bagian atas berada di bawah header (header transparan, teks terang saat di atas layar ini).
  */
@@ -16,7 +17,7 @@ export function IntroSection() {
       data-intro=""
       data-surface="dark"
       aria-labelledby="intro-title"
-      className="relative z-10 -mt-header flex min-h-svh flex-col items-center justify-center bg-ink px-gutter pt-header pb-16 text-center text-paper"
+      className="relative z-10 flex min-h-svh w-full flex-col items-center justify-center bg-ink px-gutter pt-header pb-16 text-center text-paper group-data-[slide=on]/slide:w-1/2 group-data-[slide=on]/slide:shrink-0"
     >
       <div data-logo-start="" className="w-[clamp(7rem,16vw,13rem)]">
         <Image

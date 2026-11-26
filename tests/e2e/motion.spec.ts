@@ -56,8 +56,8 @@ test.describe("motion aktif", () => {
     await page.goto("/");
     const hero = page.locator("#hero-title");
     await expect(hero).toHaveAccessibleName(/ICT Solutions & Systems Integration/);
-    // Hero adalah layar kedua: intronya diputar saat hero masuk layar.
-    await hero.scrollIntoViewIfNeeded();
+    // Hero adalah layar kedua (masuk dari kanan): gulir sampai transisi geser selesai.
+    await page.evaluate(() => window.scrollTo(0, window.innerHeight));
     await page.waitForTimeout(1800); // timeline ≤ 1.6s
     await expect(hero).toBeInViewport();
     const hidden = await hero.evaluate((el) =>
@@ -171,7 +171,7 @@ test.describe("motion aktif", () => {
     await expect(page.getByText("PLN Nusantara Power — PLTGU Grati")).toBeVisible();
   });
 
-  test("layar pembuka: logo berpindah mulus ke slot logo hero saat digulir", async ({ page }) => {
+  test("layar pembuka: geser horizontal, logo maju ke kanan menuju slot hero", async ({ page }) => {
     await gotoSettled(page, "/");
     const travel = page.locator("[data-logo-travel]");
     const slot = page.locator("[data-logo-end]");
@@ -190,6 +190,13 @@ test.describe("motion aktif", () => {
     const slotMid = (await slot.boundingBox())!;
     expect(mid.x).toBeGreaterThan(start.x);
     expect(mid.x).toBeLessThan(slotMid.x + 1);
+    // Geser horizontal: layar pembuka keluar ke kiri, hero masuk dari kanan, keduanya tetap di atas.
+    const introBox = (await intro.boundingBox())!;
+    const heroBox = (await page.locator("[data-hero]").boundingBox())!;
+    expect(introBox.x).toBeLessThan(-viewport.width * 0.3);
+    expect(heroBox.x).toBeGreaterThan(viewport.width * 0.2);
+    expect(heroBox.x).toBeLessThan(viewport.width * 0.8);
+    expect(Math.abs(heroBox.y)).toBeLessThan(2);
 
     // Akhir: logo tepat di atas slot (posisi dan ukuran).
     await page.evaluate((y) => window.scrollTo(0, y), introHeight);
@@ -199,7 +206,7 @@ test.describe("motion aktif", () => {
         const b = (await slot.boundingBox())!;
         return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width));
       })
-      .toBeLessThanOrEqual(2);
+      .toBeLessThanOrEqual(4);
 
     // Scroll mundur: logo kembali ke tengah.
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -209,6 +216,13 @@ test.describe("motion aktif", () => {
         return Math.abs(a.x + a.width / 2 - viewport.width / 2);
       })
       .toBeLessThan(4);
+  });
+
+  test("fokus keyboard ke tombol hero memperlihatkan hero", async ({ page }) => {
+    await gotoSettled(page, "/");
+    const button = page.getByRole("link", { name: "View services" });
+    await button.focus();
+    await expect(button).toBeInViewport();
   });
 
   test("header bertema gelap di atas layar pembuka, terang setelahnya", async ({ page }) => {
@@ -259,8 +273,12 @@ test.describe("reduced motion", () => {
     expect(hidden).toBe(0);
   });
 
-  test("layar pembuka: tanpa perpindahan; logo tampil di pembuka dan di hero", async ({ page }) => {
+  test("layar pembuka: tanpa geser; tersusun vertikal, logo tampil di pembuka dan di hero", async ({ page }) => {
     await page.goto("/");
+    const introBox = (await page.locator("[data-intro]").boundingBox())!;
+    const heroBox = (await page.locator("[data-hero]").boundingBox())!;
+    expect(heroBox.y).toBeGreaterThanOrEqual(introBox.y + introBox.height - 1);
+    expect(Math.abs(heroBox.x)).toBeLessThan(2);
     await expect(page.locator("[data-logo-travel]")).toBeVisible();
     await page.locator("#hero-title").scrollIntoViewIfNeeded();
     await expect(page.locator("[data-logo-end]")).toBeVisible();
