@@ -9,3 +9,14 @@ export function splitHeroLines(tagline: string): string[] {
     .split(/\s+(?=&)|\s+(?=\S+$)/)
     .filter((line) => line.length > 0);
 }
+
+/** "PLN Nusantara Power" -> "pln-nusantara-power" (untuk id elemen). */
+export function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-");
+}

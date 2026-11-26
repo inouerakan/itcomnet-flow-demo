@@ -8,7 +8,15 @@
 - [ ] Header memakai `public/brand/logo-lockup-from-pdf.png` sebagai **pengganti sementara** (masih membawa latar abu PDF, disamarkan dengan `mix-blend-multiply`). Ganti dengan SVG resmi begitu tersedia.
 - [ ] `office_lokasi.md` memuat koordinat baru (Bandung −6.964722, 107.589722; Cirebon −6.700806, 108.549222; Yogyakarta −7.810917, 110.341833), masih bertanda "perkiraan". Belum diterapkan ke `company.json` karena `x`/`y` peta harus diproyeksikan ulang dengan `fitExtent([[40,40],[1960,760]], indonesia)` — dikerjakan bersama peta di Fase 2. Konfirmasi apakah titik ini sudah dari Google Maps perusahaan.
 - [ ] Folder `PKL/Project ITComnet/logos/logos` berisi logo partner/klien yang dibuat ulang oleh AI (nama file `Gemini_Generated_Image_*`). **Tidak dipakai**: AGENTS.md §8 melarang logo diubah/digambar ulang. Situs tetap memakai `assets/logos/`.
-- [ ] Tautan navigasi ke `/about`, `/services`, dst. dan `/login` masih 404 sampai Fase 1 dan Fase 3.
+- [ ] Tautan "Staff Login" (`/login`) masih 404 sampai Fase 3.
+
+## Keputusan Fase 1 yang perlu dikonfirmasi (26 Nov 2026)
+- [ ] Home menampilkan **12 logo klien pertama** sesuai urutan di `company.json` (urutan PDF). Pilih sendiri bila ingin logo tertentu.
+- [ ] Halaman Contact tidak mengulang blok orange "We create benefit…" karena footer (blok yang sama) langsung mengikuti kontennya.
+- [ ] Label kecil "Principle" di atas "Value for Money" (About) adalah teks UI, bukan dari PDF. Ganti/hapus bila tidak sesuai.
+- [ ] Foto layanan dari PDF bersudut membulat; dipotong ±4% (skala 1.08) agar sudut tidak terlihat. File asli tanpa sudut membulat lebih baik.
+- [ ] Teks alt foto kantor hanya menggambarkan isi gambar, karena belum jelas foto milik kantor mana.
+- [ ] Peta disederhanakan dengan `scripts/simplify-map.mjs` (270 KB → 52 KB; Jawa tetap sama secara visual).
 
 ## Sebelum rilis
 - [ ] Logo vektor (SVG/AI) dan kode warna resmi.
