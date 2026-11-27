@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { HEADER_REMEASURE_EVENT } from "@/components/motion/LogoTravel";
 import { ScrollTrigger, duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
 /**
@@ -49,13 +48,11 @@ export function HeaderShell({ children }: { children: React.ReactNode }) {
     measure();
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
-    window.addEventListener(HEADER_REMEASURE_EVENT, schedule);
     return () => {
       observer.disconnect();
       window.cancelAnimationFrame(frame);
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
-      window.removeEventListener(HEADER_REMEASURE_EVENT, schedule);
     };
   }, []);
 

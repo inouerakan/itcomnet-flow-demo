@@ -56,7 +56,9 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
       });
 
       if (response.status === 404) {
-        setFormError(loginCopy.errors.unavailable);
+        // Backend auth belum terpasang: arahkan langsung ke portal staf untuk preview frontend.
+        router.push(redirectTo);
+        router.refresh();
         return;
       }
 

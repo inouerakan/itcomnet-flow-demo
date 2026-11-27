@@ -56,8 +56,11 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 - [ ] Nomor telepon: kontak umum `+62 821 200 222 42` dan telepon Bandung `+62 22 5441 8755` sudah benar?
 - [ ] Email publik: tetap `ardian@indohadetama.co.id` atau alamat umum (info@…)?
 - [ ] Persetujuan perbaikan teks (PROJECT_CONTEXT.md).
-- [ ] Deskripsi singkat tiap layanan.
+- [ ] Deskripsi singkat tiap layanan (saat ini memakai draf penjelasan umum di `src/content/company.json` atas persetujuan sementara; perlu konfirmasi final dari klien).
 - [ ] Hubungan 8 kapabilitas dengan Perimeter Protection.
+
+## Catatan Portal Sales Recap (27 Nov 2026)
+- [ ] Komponen **Cash Out** pada `/portal` saat ini baru bersumber dari biaya operasional Armada & Pajak (`Sheet5` di `ITCOM_-_SALES_RECAP_11_november.xlsx`, Rp 97.048.374 Jan–Jul 2026, lintas-regional belum dipetakan per divisi). Rekap pengeluaran operasional umum (OPEX, gaji, pengadaan/COGS proyek) perlu dilengkapi dari keuangan internal.
 - [ ] Ejaan nama klien yang dibaca dari logo (mis. Emerald, Sari Ater Kamboti).
 - [ ] Judul KBLI dicocokkan dengan NIB terbaru.
 - [ ] Domain dan hosting.

@@ -99,12 +99,6 @@ test.describe("halaman tunggal", () => {
     await expect(page.locator("#offices-title")).toBeInViewport();
   });
 
-  test("About: 14 KBLI", async ({ page }) => {
-    await page.goto("/#legal");
-    await expect(page.locator("[data-kbli-row]:visible")).toHaveCount(14);
-    await expect(page.locator("#legal")).toContainText("Instalasi Telekomunikasi");
-  });
-
   test("Services: 8 layanan dan 8 kapabilitas, tanpa deskripsi kosong", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("[data-service-panel]")).toHaveCount(8);

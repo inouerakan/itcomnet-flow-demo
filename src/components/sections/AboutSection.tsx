@@ -3,10 +3,9 @@ import { SectionHeader } from "@/components/ui/SectionHeader";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { officePhotos } from "@/content/media";
 import { aboutCopy } from "@/content/pages";
-import { company, legal } from "@/lib/content";
-import { KbliTable } from "./KbliTable";
+import { company } from "@/lib/content";
 
-/** 01 About: profil, Value for Money, foto ruang kerja, legalitas KBLI (#legal). */
+/** 01 About: profil, Value for Money, foto ruang kerja. */
 export function AboutSection() {
   return (
     <section id="about" aria-labelledby="about-title" className="scroll-mt-header pt-section focus:outline-none">
@@ -53,19 +52,6 @@ export function AboutSection() {
             </li>
           ))}
         </ul>
-      </div>
-
-      <div id={aboutCopy.legal.id} className="site-container scroll-mt-header pb-section">
-        <SectionLabel>{aboutCopy.legal.label}</SectionLabel>
-        <h3 className="mt-6 text-h2">{aboutCopy.legal.title}</h3>
-        <div className="mt-12 grid gap-16 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <KbliTable caption={aboutCopy.legal.groups.beforeJobCreationLaw} entries={legal.beforeJobCreationLaw} />
-          </div>
-          <div className="lg:col-span-7">
-            <KbliTable caption={aboutCopy.legal.groups.riskBased} entries={legal.riskBased} />
-          </div>
-        </div>
       </div>
     </section>
   );

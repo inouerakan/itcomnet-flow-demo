@@ -1,139 +1,124 @@
 "use client";
 
 import { useRef } from "react";
-import { ScrollTrigger, gsap, useGSAP } from "@/lib/gsap";
-import { getLenis } from "@/lib/lenis";
-import { PLAY_ONCE, imageReveal } from "./patterns";
+import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
+import { imageReveal } from "./patterns";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
-const VERTICAL_MOTION = "(max-width: 1023px) and (prefers-reduced-motion: no-preference)";
-const PATH_ANGLE_DEG = 8;
-const PATH_SLOPE = Math.tan((PATH_ANGLE_DEG * Math.PI) / 180);
+const HOVER_QUERY = "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)";
+const CURSOR_OFFSET = 18;
+const VIEWPORT_MARGIN = 16;
 
 /**
- * /services (BUILD_PLAN §2.3). Desktop: seksi di-pin, panel bergeser horizontal
- * (x, ease none, end = lebar lintasan), reveal di dalam panel memakai containerAnimation,
- * progres "03 / 08". Fokus keyboard ke panel menggeser halaman ke posisi panel.
- * Mobile dan reduced motion: daftar vertikal biasa (layout ditentukan CSS, bukan JS).
+ * Pembungkus galeri layanan:
+ * - Reveal ringan pada gambar tiap kartu saat masuk layar (tanpa pin / horizontal scroll).
+ * - Di desktop dengan pointer presisi, menampilkan kartu penjelasan melayang yang mengikuti
+ *   kursor saat mengarahkan mouse ke tiap layanan (membaca `description` dari company.json).
  */
-export function ServicesGallery({
-  total,
-  label,
-  children,
-}: {
-  total: number;
-  label: string;
-  children: React.ReactNode;
-}) {
+export function ServicesGallery({ label, children }: { label: string; children: React.ReactNode }) {
   const scope = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
 
   useGSAP(
     () => {
       const root = scope.current;
       if (!root) return;
-      const pinEl = root.querySelector<HTMLElement>("[data-services-pin]");
-      const track = root.querySelector<HTMLElement>("[data-services-track]");
-      const progress = root.querySelector<HTMLElement>("[data-services-progress]");
-      if (!pinEl || !track) return;
-      const panels = Array.from(track.querySelectorAll<HTMLElement>("[data-service-panel]"));
+      const photos = root.querySelectorAll<HTMLElement>("[data-service-panel] [data-photo]");
+      const panels = Array.from(root.querySelectorAll<HTMLElement>("[data-service-panel]"));
+
       const mm = gsap.matchMedia();
-
-      mm.add(HORIZONTAL, () => {
-        // overflow: clip — tidak bisa digulir oleh fokus browser, sehingga posisi hanya dari GSAP.
-        gsap.set(pinEl, { overflow: "clip" });
-
-        const contentWidth = () => {
-          const style = getComputedStyle(pinEl);
-          return pinEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        };
-        const distance = () => Math.max(0, track.scrollWidth - contentWidth());
-
-        const layoutPanels = () => {
-          panels.forEach((panel) => {
-            gsap.set(panel, { y: panel.offsetLeft * PATH_SLOPE });
-          });
-        };
-        layoutPanels();
-        ScrollTrigger.addEventListener("refreshInit", layoutPanels);
-
-        const tween = gsap.to(track, {
-          x: () => -distance(),
-          y: () => -distance() * PATH_SLOPE,
-          ease: "none",
-          scrollTrigger: {
-            trigger: pinEl,
-            pin: true,
-            start: "top top",
-            end: () => `+=${distance()}`,
-            scrub: true,
-            invalidateOnRefresh: true,
-            onUpdate(self) {
-              if (!progress) return;
-              const index = Math.min(total - 1, Math.round(self.progress * (total - 1)));
-              progress.textContent = `${pad(index + 1)} / ${pad(total)}`;
-            },
-          },
+      if (photos.length) {
+        mm.add(motionQueries.motionOK, () => {
+          photos.forEach((photo) => imageReveal(photo));
         });
+      }
 
-        panels.forEach((panel) => {
-          const photo = panel.querySelector<HTMLElement>("[data-photo]");
-          if (photo) {
-            imageReveal(photo, {
-              scrollTrigger: { trigger: panel, containerAnimation: tween, start: "left 85%", ...PLAY_ONCE },
-            });
-          }
-        });
+      mm.add(HOVER_QUERY, () => {
+        const card = tooltipRef.current;
+        if (!card || !panels.length) return;
+        const descEl = card.querySelector<HTMLElement>("[data-tooltip-desc]");
+        if (!descEl) return;
 
-        // Panel bisa difokus dengan keyboard; fokus menggulir halaman ke posisi panel.
-        const onFocus = (event: FocusEvent) => {
-          const panel = (event.target as Element).closest<HTMLElement>("[data-service-panel]");
-          const st = tween.scrollTrigger;
-          if (!panel || !st) return;
-          const ratio = distance() === 0 ? 0 : Math.min(1, panel.offsetLeft / distance());
-          const targetY = st.start + ratio * (st.end - st.start);
-          const lenis = getLenis();
-          if (lenis) {
-            lenis.scrollTo(targetY, { immediate: true, userData: { initiator: "programmatic" } });
+        gsap.set(card, { display: "block", autoAlpha: 0, scale: 0.96 });
+        const xTo = gsap.quickTo(card, "x", { duration: 0.22, ease: ease.out });
+        const yTo = gsap.quickTo(card, "y", { duration: 0.22, ease: ease.out });
+
+        const clampPosition = (clientX: number, clientY: number) => {
+          const maxX = Math.max(VIEWPORT_MARGIN, window.innerWidth - card.offsetWidth - VIEWPORT_MARGIN);
+          const maxY = Math.max(VIEWPORT_MARGIN, window.innerHeight - card.offsetHeight - VIEWPORT_MARGIN);
+          return {
+            x: Math.min(Math.max(VIEWPORT_MARGIN, clientX + CURSOR_OFFSET), maxX),
+            y: Math.min(Math.max(VIEWPORT_MARGIN, clientY + CURSOR_OFFSET), maxY),
+          };
+        };
+
+        let activePanel: HTMLElement | null = null;
+
+        const showForPanel = (panel: HTMLElement, clientX: number, clientY: number) => {
+          const desc = panel.dataset.serviceDescription ?? "";
+          if (!desc) return;
+          descEl.textContent = desc;
+
+          const { x, y } = clampPosition(clientX, clientY);
+          if (activePanel === null) {
+            gsap.set(card, { x, y });
           } else {
-            window.scrollTo({ top: targetY, behavior: "instant" });
+            xTo(x);
+            yTo(y);
           }
+          activePanel = panel;
+          gsap.to(card, { autoAlpha: 1, scale: 1, duration: duration.fast, ease: ease.out, overwrite: "auto" });
         };
-        panels.forEach((panel) => panel.setAttribute("tabindex", "0"));
-        track.addEventListener("focusin", onFocus);
 
-        return () => {
-          ScrollTrigger.removeEventListener("refreshInit", layoutPanels);
-          track.removeEventListener("focusin", onFocus);
-          panels.forEach((panel) => panel.removeAttribute("tabindex"));
+        const hide = () => {
+          if (!activePanel) return;
+          activePanel = null;
+          gsap.to(card, { autoAlpha: 0, scale: 0.96, duration: duration.fast, ease: ease.out, overwrite: "auto" });
         };
-      });
 
-      mm.add(VERTICAL_MOTION, () => {
-        panels.forEach((panel) => {
-          const photo = panel.querySelector<HTMLElement>("[data-photo]");
-          if (photo) imageReveal(photo);
+        const cleanups = panels.map((panel) => {
+          const onEnter = (event: PointerEvent) => showForPanel(panel, event.clientX, event.clientY);
+          const onMove = (event: PointerEvent) => {
+            if (activePanel !== panel) {
+              showForPanel(panel, event.clientX, event.clientY);
+              return;
+            }
+            const { x, y } = clampPosition(event.clientX, event.clientY);
+            xTo(x);
+            yTo(y);
+          };
+          const onLeave = () => {
+            if (activePanel === panel) hide();
+          };
+          panel.addEventListener("pointerenter", onEnter);
+          panel.addEventListener("pointermove", onMove);
+          panel.addEventListener("pointerleave", onLeave);
+          return () => {
+            panel.removeEventListener("pointerenter", onEnter);
+            panel.removeEventListener("pointermove", onMove);
+            panel.removeEventListener("pointerleave", onLeave);
+          };
         });
+
+        root.addEventListener("pointerleave", hide);
+        return () => {
+          root.removeEventListener("pointerleave", hide);
+          cleanups.forEach((fn) => fn());
+          gsap.set(card, { clearProps: "all" });
+        };
       });
     },
     { scope },
   );
 
   return (
-    <div ref={scope} role="group" aria-label={label} data-motion-managed="" className="pb-section">
+    <div ref={scope} role="group" aria-label={label} data-motion-managed="" className="site-container pb-section">
+      {children}
       <div
-        data-services-pin=""
-        className="site-container lg:motion-safe:flex lg:motion-safe:h-svh lg:motion-safe:flex-col lg:motion-safe:justify-center lg:motion-safe:overflow-x-auto"
+        ref={tooltipRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed top-0 left-0 z-30 hidden max-w-[36ch] border border-ink bg-surface px-4 py-3 text-ink"
       >
-        <p
-          data-services-progress=""
-          aria-hidden="true"
-          className="label-mono mb-6 hidden text-charcoal tabular-nums lg:motion-safe:block"
-        >
-          {pad(1)} / {pad(total)}
-        </p>
-        {children}
+        <p data-tooltip-desc="" className="text-sm leading-relaxed text-charcoal" />
       </div>
     </div>
   );
