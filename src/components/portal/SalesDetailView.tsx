@@ -1,0 +1,389 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  Briefcase,
+  CheckCircle,
+  Receipt,
+  Target,
+} from "@phosphor-icons/react";
+import {
+  computeSalesPersonDetail,
+  formatCompactIdr,
+  formatIdr,
+  formatPercent,
+  type PortalData,
+} from "@/lib/portal/data";
+import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
+import { SalesActivityChart } from "./SalesCharts";
+
+interface SalesDetailViewProps {
+  data: PortalData;
+  salesPerson: string;
+  onOpenInvoicesForSales: (salesPerson: string) => void;
+}
+
+export function SalesDetailView({
+  data,
+  salesPerson,
+  onOpenInvoicesForSales,
+}: SalesDetailViewProps) {
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+
+  const detail = useMemo(
+    () => computeSalesPersonDetail(data, salesPerson, selectedMonth),
+    [data, salesPerson, selectedMonth]
+  );
+
+  const ringRadius = 38;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringClamped = Math.min(1, Math.max(0, detail.ytdProgress));
+  const ringOffset = ringCircumference * (1 - ringClamped);
+
+  const nettCompact = formatCompactIdr(detail.totalNettSales);
+  const targetCompact = formatCompactIdr(detail.targetForScope);
+  const cashInCompact = formatCompactIdr(detail.totalCashIn);
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Left/Center Main Area */}
+        <div className="space-y-4 lg:col-span-8">
+          {/* Upper Row: Profile Card (5 cols) + 2 Metric Cards & Project Strip (7 cols) */}
+          <m.div
+            variants={PORTAL_STAGGER_CONTAINER}
+            initial="hidden"
+            animate="visible"
+            className="grid grid-cols-1 gap-4 md:grid-cols-12"
+          >
+            {/* Profile Card */}
+            <m.section
+              variants={PORTAL_STAGGER_ITEM}
+              aria-label="Profil sales"
+              className="p-card-mesh flex flex-col items-center justify-between p-5 text-center md:col-span-5"
+            >
+              <div className="flex w-full items-center justify-between">
+                <span className="p-t13 p-ink font-semibold">Profile</span>
+                <span
+                  className="p-chip"
+                  style={{ backgroundColor: "var(--p-surface)" }}
+                >
+                  {detail.division}
+                </span>
+              </div>
+
+              {/* Avatar with circular target progress ring */}
+              <div className="my-4 flex flex-col items-center">
+                <div className="relative flex h-24 w-24 items-center justify-center">
+                  <svg
+                    viewBox="0 0 92 92"
+                    className="h-full w-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="46"
+                      cy="46"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--p-bg)"
+                      strokeWidth="5"
+                    />
+                    <m.circle
+                      cx="46"
+                      cy="46"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--p-accent)"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      initial={{ strokeDashoffset: ringCircumference }}
+                      animate={{ strokeDashoffset: ringOffset }}
+                      transition={{ duration: 0.45, ease: PORTAL_EASE }}
+                    />
+                  </svg>
+                  <div
+                    className="p-t18 p-ink absolute flex h-16 w-16 items-center justify-center font-bold"
+                    style={{
+                      borderRadius: "9999px",
+                      backgroundColor: "var(--p-surface)",
+                      border: "1px solid var(--p-border)",
+                    }}
+                  >
+                    {detail.initials}
+                  </div>
+                </div>
+                <p className="p-t14 p-ink mt-2.5 font-semibold">
+                  {detail.salesPerson}
+                </p>
+                <p className="p-t11 p-muted">Sales · Divisi {detail.division}</p>
+              </div>
+
+              {/* 3 compact stat chips */}
+              <div className="grid w-full grid-cols-3 gap-2">
+                <div className="p-stat-frosted py-2 text-center">
+                  <p className="p-t12 p-ink font-bold tabular-nums">
+                    {detail.invoiceCount}
+                  </p>
+                  <p className="p-t10 p-muted">Invoice</p>
+                </div>
+                <div className="p-stat-frosted py-2 text-center">
+                  <p className="p-t12 p-ink font-bold tabular-nums">
+                    {detail.activeMonthsCount}
+                  </p>
+                  <p className="p-t10 p-muted">Bln Aktif</p>
+                </div>
+                <div className="p-stat-frosted py-2 text-center">
+                  <p className="p-t12 p-ink font-bold tabular-nums">
+                    {detail.uniqueClientsCount}
+                  </p>
+                  <p className="p-t10 p-muted">Klien</p>
+                </div>
+              </div>
+
+              <div
+                className="mt-3 flex w-full items-center justify-between border-t pt-3"
+                style={{ borderColor: "var(--p-border)" }}
+              >
+                <span className="p-t11 p-muted">Target / Bulan</span>
+                <span className="p-t12 p-ink font-semibold tabular-nums">
+                  {detail.monthlyTarget > 0 ? formatIdr(detail.monthlyTarget) : "—"}
+                </span>
+              </div>
+            </m.section>
+
+            {/* Right 2 Percentage Cards + Tracked Projects Strip */}
+            <m.div
+              variants={PORTAL_STAGGER_ITEM}
+              className="flex flex-col justify-between gap-4 md:col-span-7"
+            >
+              <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
+                {/* Metric A: Target Progress */}
+                <article className="p-card flex flex-col justify-between p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="p-t13 p-ink font-medium">
+                      Realisasi Target{" "}
+                      {detail.activeMonthLabel ? detail.activeMonthLabel : "YTD"}
+                    </p>
+                    <span
+                      className="flex h-8 w-8 shrink-0 items-center justify-center"
+                      style={{
+                        borderRadius: "10px",
+                        backgroundColor: "var(--p-heat-1)",
+                        color: "var(--p-accent-hover)",
+                      }}
+                      aria-hidden="true"
+                    >
+                      <Target size={16} weight="bold" />
+                    </span>
+                  </div>
+
+                  <div className="mt-4">
+                    <p className="p-t32 p-ink font-bold tabular-nums">
+                      {formatPercent(detail.ytdProgress)}
+                    </p>
+                    <p className="p-t11 p-muted mt-1.5 tabular-nums">
+                      {nettCompact.prefix}
+                      {nettCompact.main}
+                      {nettCompact.suffix} dari {targetCompact.prefix}
+                      {targetCompact.main}
+                      {targetCompact.suffix}
+                    </p>
+                  </div>
+                </article>
+
+                {/* Metric B: Cash In Ratio */}
+                <article className="p-card flex flex-col justify-between p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="p-t13 p-ink font-medium">Cash In (Diterima)</p>
+                    <span
+                      className="flex h-8 w-8 shrink-0 items-center justify-center"
+                      style={{
+                        borderRadius: "10px",
+                        backgroundColor: "var(--p-status-ok-bg)",
+                        color: "var(--p-status-ok-text)",
+                      }}
+                      aria-hidden="true"
+                    >
+                      <CheckCircle size={16} weight="bold" />
+                    </span>
+                  </div>
+
+                  <div className="mt-4">
+                    <p className="p-t32 p-ink font-bold tabular-nums">
+                      {formatPercent(detail.collectionRate)}
+                    </p>
+                    <p className="p-t11 p-muted mt-1.5 tabular-nums">
+                      {cashInCompact.prefix}
+                      {cashInCompact.main}
+                      {cashInCompact.suffix} diterima dari piutang
+                    </p>
+                  </div>
+                </article>
+              </div>
+
+              {/* Trackers/Projects Horizontal Strip */}
+              <div className="p-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <Briefcase
+                    size={16}
+                    style={{ color: "var(--p-muted)" }}
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="p-t12 p-ink font-semibold">Proyek Ditangani</p>
+                    <p className="p-t10 p-muted">
+                      {detail.projects.length} kategori proyek tercatat
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {detail.projects.slice(0, 4).map((proj) => (
+                    <span key={proj.projectName} className="p-chip">
+                      {proj.projectName}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </m.div>
+          </m.div>
+
+          {/* Bottom Full-Width Graph using SalesActivityChart (Image 5 style!) */}
+          <SalesActivityChart
+            bars={detail.monthlyBars}
+            avgMonthlySales={detail.avgMonthlySales}
+            totalNettSales={detail.totalNettSales}
+            peakMonthLabel={detail.peakMonthLabel}
+            selectedMonth={selectedMonth}
+            activeMonthLabel={detail.activeMonthLabel}
+            onSelectMonth={setSelectedMonth}
+            compact
+          />
+        </div>
+
+        {/* Right Column (4 cols): Recent Invoices + Project/Client Progress Bars */}
+        <div className="space-y-4 lg:col-span-4">
+          {/* Top Right Card: Recent Invoices (mirrors My meetings) */}
+          <section
+            aria-label="Transaksi terbaru sales"
+            className="p-card p-5"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="p-t14 p-ink font-semibold">Transaksi Terbaru</h3>
+              <span className="p-chip">{detail.invoiceCount} Inv</span>
+            </div>
+
+            <div className="divide-y" style={{ borderColor: "var(--p-border)" }}>
+              {detail.recentInvoices.slice(0, 5).map((inv, idx) => (
+                <div
+                  key={`${inv.invNo}-${idx}`}
+                  className="p-list-row flex items-center justify-between gap-2.5 py-2.5"
+                  style={{ borderColor: "var(--p-border)" }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center"
+                      style={{
+                        borderRadius: "9999px",
+                        backgroundColor: "var(--p-bg)",
+                        color: "var(--p-charcoal)",
+                      }}
+                      aria-hidden="true"
+                    >
+                      <Receipt size={13} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="p-t12 p-ink truncate font-medium">
+                        {inv.clientName}
+                      </p>
+                      <p className="p-t10 p-muted truncate tabular-nums">
+                        {inv.invDate} · {inv.projectName || "Umum"}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
+                    {formatIdr(inv.nettSales)}
+                  </span>
+                </div>
+              ))}
+              {detail.recentInvoices.length === 0 && (
+                <p className="p-t12 p-muted py-6 text-center">
+                  Tidak ada transaksi pada bulan ini.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenInvoicesForSales(detail.salesPerson)}
+              className="p-t12 p-charcoal mt-3 inline-flex w-full items-center justify-center gap-1 border-t pt-3 font-medium hover:underline"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <span>Lihat semua transaksi</span>
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </button>
+          </section>
+
+          {/* Bottom Right Card: Top Clients / Projects (mirrors Developed areas) */}
+          <section
+            aria-label="Klien teratas sales"
+            className="p-card p-5"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="p-t14 p-ink font-semibold">Top Klien</h3>
+                <p className="p-t11 p-muted mt-0.5">
+                  Kontribusi omzet per entitas klien
+                </p>
+              </div>
+              <span className="p-chip">{detail.uniqueClientsCount} Klien</span>
+            </div>
+
+            <div className="space-y-3">
+              {detail.topClients.map((client, idx) => {
+                const share =
+                  detail.totalNettSales > 0
+                    ? client.totalNettSales / detail.totalNettSales
+                    : 0;
+                const widthPct = Math.min(100, Math.max(4, Math.round(share * 100)));
+                return (
+                  <div key={client.clientName} className="space-y-1.5">
+                    <div className="p-t12 flex items-center justify-between gap-2">
+                      <span className="p-ink truncate font-medium">
+                        {client.clientName}
+                      </span>
+                      <span className="p-ink shrink-0 font-semibold tabular-nums">
+                        {formatPercent(share)}
+                      </span>
+                    </div>
+                    <div
+                      className="h-2 w-full overflow-hidden"
+                      style={{
+                        backgroundColor: "var(--p-bar-bg)",
+                        borderRadius: "9999px",
+                      }}
+                    >
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${widthPct}%`,
+                          borderRadius: "9999px",
+                          backgroundColor:
+                            idx === 0 ? "var(--p-accent)" : "var(--p-heat-3)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {detail.topClients.length === 0 && (
+                <p className="p-t12 p-muted py-6 text-center">
+                  Belum ada data klien pada periode ini.
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+  );
+}

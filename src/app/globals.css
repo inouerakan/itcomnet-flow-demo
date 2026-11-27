@@ -46,7 +46,7 @@
   --text-lead--font-weight: 400;
   --text-body: clamp(1rem, 0.98rem + 0.1vw, 1.0625rem);
   --text-body--line-height: 1.6;
-  --text-label: 0.75rem;
+  --text-label: 0.875rem;
   --text-label--line-height: 1.4;
   --text-label--letter-spacing: 0.08em;
   --text-label--font-weight: 500;
@@ -116,6 +116,19 @@
     background-color: var(--color-orange);
     color: var(--color-ink);
   }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
 }
 
 /* Label seksi monospace: "01  ABOUT" */
@@ -161,13 +174,11 @@
 }
 
 /*
- * Header situs: warna mengikuti layar di bawahnya. data-tone diset HeaderShell; sebelum JS
- * berjalan, halaman yang punya layar pembuka (latar hitam) langsung memakai teks terang.
+ * Header situs: warna mengikuti layar di bawahnya. data-tone diset HeaderShell.
  */
 [data-site-header] {
   color: var(--color-ink);
 }
-html:has([data-intro]) [data-site-header]:not([data-tone]),
 [data-site-header][data-tone="dark"] {
   color: var(--color-paper);
 }
@@ -175,7 +186,6 @@ html:has([data-intro]) [data-site-header]:not([data-tone]),
   background-color: var(--color-paper);
   border-bottom-color: var(--color-line);
 }
-html:has([data-intro]) [data-site-header]:not([data-tone]) :focus-visible,
 [data-site-header][data-tone="dark"] :focus-visible {
   outline-color: var(--color-orange);
 }

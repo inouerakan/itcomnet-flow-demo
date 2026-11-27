@@ -15,12 +15,15 @@ export function Photo({
   className = "",
   eager = false,
   motion,
+  cover = false,
 }: {
   media: Media;
   sizes: string;
   className?: string;
   eager?: boolean;
   motion?: "reveal" | "parallax";
+  /** Isi penuh wadah (untuk rasio seragam seperti `aspect-video` di grid). */
+  cover?: boolean;
 }) {
   const baseScale = media.roundedCorners ? ROUNDED_CROP_SCALE : 1;
   return (
@@ -39,7 +42,7 @@ export function Photo({
         alt={media.alt}
         sizes={sizes}
         loading={eager ? "eager" : "lazy"}
-        className="block h-auto w-full"
+        className={cover ? "block h-full w-full object-cover" : "block h-auto w-full"}
         style={baseScale === 1 ? undefined : { transform: `scale(${baseScale})` }}
       />
     </div>

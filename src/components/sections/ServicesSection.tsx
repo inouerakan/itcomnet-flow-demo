@@ -9,8 +9,8 @@ import { capabilities, services } from "@/lib/content";
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /*
- * 02 Services. Kelas "lg:motion-safe:*" = galeri horizontal ter-pin (desktop, motion OK).
- * Tanpa kelas itu (mobile / reduced motion) panel tersusun vertikal. Urutan DOM = urutan visual.
+ * 02 Services: seluruh 8 layanan ditampilkan sekaligus dalam grid responsif
+ * (1 kolom mobile, 2 kolom tablet, 4 kolom desktop), diikuti daftar kapabilitas.
  */
 export function ServicesSection() {
   const total = pad(services.length);
@@ -18,30 +18,36 @@ export function ServicesSection() {
     <section id="services" aria-labelledby="services-title" className="scroll-mt-header pt-section focus:outline-none">
       <SectionHeader section="services" title={servicesCopy.title} titleId="services-title" />
 
-      <ServicesGallery total={services.length} label={servicesCopy.listLabel}>
+      <ServicesGallery label={servicesCopy.listLabel}>
         <ol
           data-services-track=""
-          className="border-t border-ink lg:motion-safe:flex lg:motion-safe:w-max lg:motion-safe:border-t-0"
+          className="grid grid-cols-1 gap-x-6 gap-y-10 border-t border-ink pt-8 md:grid-cols-2 lg:grid-cols-4"
         >
           {services.map((service, index) => (
             <li
               key={service.slug}
               id={service.slug}
               data-service-panel=""
+              data-service-index={`${pad(index + 1)} / ${total}`}
+              data-service-name={service.name}
+              data-service-description={service.description ?? ""}
               aria-label={`${pad(index + 1)} / ${total} ${service.name}`}
-              className="grid scroll-mt-header gap-6 border-b border-line py-10 md:grid-cols-8 lg:grid-cols-12 lg:motion-safe:flex lg:motion-safe:w-[min(38.75rem,42vw)] lg:motion-safe:shrink-0 lg:motion-safe:flex-col lg:motion-safe:border-b-0 lg:motion-safe:border-l lg:motion-safe:py-0 lg:motion-safe:pr-8 lg:motion-safe:pl-6"
+              className="flex scroll-mt-header flex-col border-b border-line pb-8"
             >
-              <p className="label-mono text-charcoal md:col-span-2" aria-hidden="true">
+              <p className="label-mono text-charcoal" aria-hidden="true">
                 {pad(index + 1)} / {total}
               </p>
-              <h3 className="text-h2 md:col-span-6 lg:col-span-4">{service.name}</h3>
+              <h3 className="mt-3 mb-6 text-h3">{service.name}</h3>
               {service.description ? (
-                <p className="max-w-prose md:col-span-6 md:col-start-3">{service.description}</p>
+                <p className="mb-6 max-w-prose text-charcoal [@media(hover:hover)_and_(pointer:fine)]:sr-only">
+                  {service.description}
+                </p>
               ) : null}
               <Photo
                 media={getMedia(service.image)}
-                sizes="(min-width: 1024px) 40vw, (min-width: 768px) 75vw, 100vw"
-                className="w-full md:col-span-6 md:col-start-3 lg:col-span-6 lg:col-start-7"
+                sizes="(min-width: 1024px) 25vw, (min-width: 768px) 50vw, 100vw"
+                cover
+                className="mt-auto aspect-video w-full"
               />
             </li>
           ))}

@@ -75,49 +75,49 @@
       "slug": "perimeter-protection",
       "name": "Perimeter Protection",
       "image": "/photos/service-perimeter-protection.jpg",
-      "description": null
+      "description": "Physical and electronic boundary security systems to monitor, detect, and protect facility perimeters."
     },
     {
       "slug": "solar-power",
       "name": "Solar Power Solution",
       "image": "/photos/service-solar-power.jpg",
-      "description": null
+      "description": "Design, supply, and installation of solar power systems for reliable, energy-efficient site operations."
     },
     {
       "slug": "technical-survey",
       "name": "Technical Survey",
       "image": "/photos/service-technical-survey.jpg",
-      "description": null
+      "description": "On-site engineering assessments, measurements, and feasibility checks prior to system deployment."
     },
     {
       "slug": "procurement-materials",
       "name": "Procurement Materials",
       "image": "/photos/service-procurement-materials.jpg",
-      "description": null
+      "description": "Sourcing, supply, and logistics of certified hardware, cabling, and supporting infrastructure materials."
     },
     {
       "slug": "fiber-optic",
       "name": "Fiber Optic",
       "image": "/photos/service-fiber-optic.jpg",
-      "description": null
+      "description": "Fiber optic cabling installation, splicing, termination, and testing for high-capacity connectivity."
     },
     {
       "slug": "it-infrastructure",
       "name": "IT Infrastructure Solution",
       "image": "/photos/service-it-infrastructure.jpg",
-      "description": null
+      "description": "End-to-end planning and deployment of enterprise servers, structured cabling, and core IT environments."
     },
     {
       "slug": "telecom-infrastructure",
       "name": "Telecom Infrastructure",
       "image": "/photos/service-telecom-infrastructure.jpg",
-      "description": null
+      "description": "Construction, integration, and maintenance of telecommunication towers, transmission links, and site facilities."
     },
     {
       "slug": "network-security",
       "name": "Network & Security",
       "image": "/photos/service-network-security.jpg",
-      "description": null
+      "description": "Implementation of enterprise networking, access control, and security protection across connected systems."
     }
   ],
   "clients": [

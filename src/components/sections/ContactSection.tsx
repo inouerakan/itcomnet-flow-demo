@@ -48,14 +48,14 @@ export function ContactSection() {
         <h3 className="mt-16 text-h3">{contactCopy.officesTitle}</h3>
         <ul className="mt-6 grid border-t border-line md:grid-cols-3">
           {offices.map((office) => (
-            <li key={office.id} className="border-b border-line py-4 md:pr-6">
+            <li key={office.id} className="border-b border-line py-5 md:pr-6">
               <p className="label-mono text-charcoal">{office.type}</p>
-              <p className="mt-1 font-semibold">{office.city}</p>
+              <p className="mt-1.5 text-lead font-semibold">{office.city}</p>
               <a
                 href={toTelHref(office.phone)}
-                className="mt-1 inline-flex min-h-touch items-center gap-2 underline-offset-4 hover:underline"
+                className="mt-1.5 inline-flex min-h-touch items-center gap-2 text-[1.125rem] underline-offset-4 hover:underline"
               >
-                <PhoneIcon size={20} aria-hidden="true" />
+                <PhoneIcon size={22} aria-hidden="true" />
                 <span>{office.phone}</span>
               </a>
             </li>

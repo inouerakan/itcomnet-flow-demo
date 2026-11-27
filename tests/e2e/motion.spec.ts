@@ -50,14 +50,12 @@ test.describe("motion aktif", () => {
     expect(errors).toEqual([]);
   });
 
-  test("hero: judul ada di HTML server dan terlihat setelah intro", async ({ page }) => {
+  test("hero: judul ada di HTML server dan langsung terlihat", async ({ page }) => {
     const response = await page.request.get("/");
     expect(await response.text()).toContain("ICT Solutions");
     await page.goto("/");
     const hero = page.locator("#hero-title");
     await expect(hero).toHaveAccessibleName(/ICT Solutions & Systems Integration/);
-    // Hero adalah layar kedua (masuk dari kanan): gulir sampai transisi geser selesai.
-    await page.evaluate(() => window.scrollTo(0, window.innerHeight));
     await page.waitForTimeout(1800); // timeline ≤ 1.6s
     await expect(hero).toBeInViewport();
     const hidden = await hero.evaluate((el) =>
@@ -97,36 +95,31 @@ test.describe("motion aktif", () => {
     }
   });
 
-  test("Offices: tombol kota memindahkan scroll ke kota dan menandai aria-current", async ({ page }) => {
-    await gotoSettled(page, "/");
-    const nav = page.getByRole("navigation", { name: "Jump to office" });
-    await nav.getByRole("link", { name: "Yogyakarta" }).click();
-    await expect(nav.getByRole("link", { name: "Yogyakarta" })).toHaveAttribute("aria-current", "true", {
-      timeout: 8000,
-    });
-    await expect(page.locator('[data-card="yogyakarta"]')).toBeVisible();
+  test("Offices: peta level Jawa dan popup ketiga kantor langsung tampil tanpa pin", async ({ page }) => {
+    await gotoSettled(page, "/#offices");
+    await expect(page.locator("#offices .pin-spacer")).toHaveCount(0);
+    if (isDesktop(page)) {
+      for (const city of ["bandung", "cirebon", "yogyakarta"]) {
+        await expect(page.locator(`[data-card="${city}"]`)).toBeVisible();
+      }
+    } else {
+      await expect(page.locator("#addresses article")).toHaveCount(3);
+    }
   });
 
-  test("Offices: kartu mengikuti playhead saat scroll mundur", async ({ page }) => {
-    await gotoSettled(page, "/");
-    const nav = page.getByRole("navigation", { name: "Jump to office" });
-    await nav.getByRole("link", { name: "Cirebon" }).click();
-    await expect(page.locator('[data-card="cirebon"]')).toBeVisible({ timeout: 8000 });
-    await nav.getByRole("link", { name: "Bandung" }).click();
-    await expect(page.locator('[data-card="bandung"]')).toBeVisible({ timeout: 8000 });
-    await expect(page.locator('[data-card="cirebon"]')).toBeHidden();
-  });
-
-  test("Services: desktop horizontal + fokus panel, mobile vertikal", async ({ page }) => {
+  test("Services: seluruh 8 layanan tampil sekaligus di grid desktop, vertikal di mobile", async ({ page }) => {
     await gotoSettled(page, "/");
     const panels = page.locator("[data-service-panel]");
+    await expect(panels).toHaveCount(8);
     if (isDesktop(page)) {
-      await expect(panels.first()).toHaveAttribute("tabindex", "0");
-      await panels.nth(6).focus();
-      await expect(panels.nth(6)).toBeInViewport();
-      await expect(page.locator("[data-services-progress]")).not.toHaveText("01 / 08");
+      const first = await panels.nth(0).boundingBox();
+      const fourth = await panels.nth(3).boundingBox();
+      const fifth = await panels.nth(4).boundingBox();
+      // Baris pertama (4 kolom sejajar) dan baris kedua di bawahnya.
+      expect(Math.abs(fourth!.y - first!.y)).toBeLessThan(8);
+      expect(fourth!.x).toBeGreaterThan(first!.x);
+      expect(fifth!.y).toBeGreaterThan(first!.y);
     } else {
-      await expect(panels.first()).not.toHaveAttribute("tabindex", /.*/);
       const first = await panels.nth(0).boundingBox();
       const second = await panels.nth(1).boundingBox();
       expect(second!.y).toBeGreaterThan(first!.y);
@@ -171,66 +164,20 @@ test.describe("motion aktif", () => {
     await expect(page.getByText("PLN Nusantara Power — PLTGU Grati")).toBeVisible();
   });
 
-  test("layar pembuka: geser horizontal, logo maju ke kanan menuju slot hero", async ({ page }) => {
-    await gotoSettled(page, "/");
-    const travel = page.locator("[data-logo-travel]");
-    const slot = page.locator("[data-logo-end]");
-    const intro = page.locator("[data-intro]");
-
-    // Awal: logo di tengah layar pembuka.
-    const start = (await travel.boundingBox())!;
-    const viewport = page.viewportSize()!;
-    expect(Math.abs(start.x + start.width / 2 - viewport.width / 2)).toBeLessThan(4);
-
-    // Setengah jalan: logo berada di antara titik awal dan slot.
-    const introHeight = await intro.evaluate((el) => (el as HTMLElement).offsetHeight);
-    await page.evaluate((y) => window.scrollTo(0, y), Math.round(introHeight / 2));
-    await page.waitForTimeout(1200);
-    const mid = (await travel.boundingBox())!;
-    const slotMid = (await slot.boundingBox())!;
-    expect(mid.x).toBeGreaterThan(start.x);
-    expect(mid.x).toBeLessThan(slotMid.x + 1);
-    // Geser horizontal: layar pembuka keluar ke kiri, hero masuk dari kanan, keduanya tetap di atas.
-    const introBox = (await intro.boundingBox())!;
-    const heroBox = (await page.locator("[data-hero]").boundingBox())!;
-    expect(introBox.x).toBeLessThan(-viewport.width * 0.3);
-    expect(heroBox.x).toBeGreaterThan(viewport.width * 0.2);
-    expect(heroBox.x).toBeLessThan(viewport.width * 0.8);
-    expect(Math.abs(heroBox.y)).toBeLessThan(2);
-
-    // Akhir: logo tepat di atas slot (posisi dan ukuran).
-    await page.evaluate((y) => window.scrollTo(0, y), introHeight);
-    await expect
-      .poll(async () => {
-        const a = (await travel.boundingBox())!;
-        const b = (await slot.boundingBox())!;
-        return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width));
-      })
-      .toBeLessThanOrEqual(4);
-
-    // Scroll mundur: logo kembali ke tengah.
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await expect
-      .poll(async () => {
-        const a = (await travel.boundingBox())!;
-        return Math.abs(a.x + a.width / 2 - viewport.width / 2);
-      })
-      .toBeLessThan(4);
-  });
-
-  test("fokus keyboard ke tombol hero memperlihatkan hero", async ({ page }) => {
+  test("fokus keyboard ke tombol hero tetap di viewport", async ({ page }) => {
     await gotoSettled(page, "/");
     const button = page.getByRole("link", { name: "View services" });
     await button.focus();
     await expect(button).toBeInViewport();
   });
 
-  test("header bertema gelap di atas layar pembuka, terang setelahnya", async ({ page }) => {
+  test("header bertema terang di atas hero, gelap di atas blok Value for Money", async ({ page }) => {
     await gotoSettled(page, "/");
     const header = page.locator("[data-site-header]");
-    await expect(header).toHaveAttribute("data-tone", "dark");
-    await page.locator("#about").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
     await expect(header).toHaveAttribute("data-tone", "light");
+    const darkBlock = page.locator('#about [data-surface="dark"]');
+    await darkBlock.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
+    await expect(header).toHaveAttribute("data-tone", "dark");
   });
 
   test("Value for Money masuk dari kanan dan berhenti di posisinya", async ({ page }) => {
@@ -273,17 +220,10 @@ test.describe("reduced motion", () => {
     expect(hidden).toBe(0);
   });
 
-  test("layar pembuka: tanpa geser; tersusun vertikal, logo tampil di pembuka dan di hero", async ({ page }) => {
+  test("hero: tanpa geser; logo dan judul langsung tampil", async ({ page }) => {
     await page.goto("/");
-    const introBox = (await page.locator("[data-intro]").boundingBox())!;
-    const heroBox = (await page.locator("[data-hero]").boundingBox())!;
-    expect(heroBox.y).toBeGreaterThanOrEqual(introBox.y + introBox.height - 1);
-    expect(Math.abs(heroBox.x)).toBeLessThan(2);
-    await expect(page.locator("[data-logo-travel]")).toBeVisible();
-    await page.locator("#hero-title").scrollIntoViewIfNeeded();
+    await expect(page.locator("#hero-title")).toBeVisible();
     await expect(page.locator("[data-logo-end]")).toBeVisible();
-    const moved = await page.locator("[data-logo-travel]").evaluate((el) => getComputedStyle(el).transform);
-    expect(moved === "none" || moved === "matrix(1, 0, 0, 1, 0, 0)").toBe(true);
   });
 
   test("menu melompat langsung ke seksi", async ({ page }) => {
@@ -294,12 +234,14 @@ test.describe("reduced motion", () => {
       .toBeLessThanOrEqual(2);
   });
 
-  test("Offices: tanpa pin; tombol kota mengganti tampilan", async ({ page }) => {
+  test("Offices: tanpa pin; ketiga kantor tampil langsung", async ({ page }) => {
     await gotoSettled(page, "/");
-    const nav = page.getByRole("navigation", { name: "Jump to office" });
-    await nav.getByRole("link", { name: "Cirebon" }).click();
-    await expect(nav.getByRole("link", { name: "Cirebon" })).toHaveAttribute("aria-current", "true");
-    await expect(page.locator('[data-card="cirebon"]')).toBeVisible();
-    await expect(page.locator('[data-card="bandung"]')).toBeHidden();
+    if (isDesktop(page)) {
+      await expect(page.locator('[data-card="cirebon"]')).toBeVisible();
+      await expect(page.locator('[data-card="bandung"]')).toBeVisible();
+      await expect(page.locator('[data-card="yogyakarta"]')).toBeVisible();
+    } else {
+      await expect(page.locator("#addresses article")).toHaveCount(3);
+    }
   });
 });

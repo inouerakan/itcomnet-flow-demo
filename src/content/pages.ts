@@ -67,3 +67,25 @@ export const notFoundCopy = {
   title: "Page not found",
   action: { href: "/", label: "Back to Home" },
 } as const;
+
+export const loginCopy = {
+  sectionNumber: "STAFF",
+  sectionLabel: "Portal",
+  title: "Staff Login",
+  subtitle: "Sign in with your internal staff credentials.",
+  backHome: "Back to Home",
+  emailLabel: "Email",
+  emailPlaceholder: "name@company.co.id",
+  passwordLabel: "Password",
+  showPassword: "Show password",
+  hidePassword: "Hide password",
+  submit: "Sign in",
+  submitting: "Signing in...",
+  provisionNote: "Access is restricted to authorized staff. Accounts are provisioned by an administrator.",
+  errors: {
+    invalidEmail: "Enter a valid email address.",
+    passwordRequired: "Enter your password.",
+    invalidCredentials: "Invalid email or password.",
+    unavailable: "Authentication service is not available yet.",
+  },
+} as const;

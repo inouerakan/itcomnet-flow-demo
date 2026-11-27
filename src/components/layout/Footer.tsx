@@ -6,7 +6,7 @@ import { company, toMailHref, toTelHref } from "@/lib/content";
 import { SectionLink } from "./SectionLink";
 
 const linkClass =
-  "inline-flex min-h-touch items-center gap-2 underline-offset-4 hover:underline";
+  "inline-flex min-h-touch items-center gap-2 text-[1.125rem] underline-offset-4 hover:underline";
 
 export function Footer() {
   const year = new Date().getFullYear();
@@ -16,7 +16,7 @@ export function Footer() {
       <div className="site-container pt-section pb-8">
         {/* Slogan bertumpuk; baris naik bergantian saat masuk layar */}
         <MotionGroup>
-          <p className="max-w-[13ch] text-display" data-reveal="lines">
+          <p className="max-w-[13ch] text-h1" data-reveal="lines">
             {company.closing.headline}
           </p>
         </MotionGroup>
