@@ -1,9 +1,7 @@
 "use client";
 
-import { PauseIcon, PlayIcon } from "@phosphor-icons/react";
 import Image from "next/image";
-import { useRef, useState } from "react";
-import { partnersCopy } from "@/content/pages";
+import { useRef } from "react";
 import { gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
 type Logo = { name: string; logo: string };
@@ -12,15 +10,12 @@ type Logo = { name: string; logo: string };
 const SPEED = 40;
 
 /**
- * Marquee logo (BUILD_PLAN §2.6 dan §2.1 seksi 05). Selalu dekoratif (aria-hidden):
- * daftar logo yang dapat dibaca tetap berupa grid di halaman.
- * Tombol jeda selalu terlihat; berhenti saat hover atau fokus. Disembunyikan pada
- * reduced motion (CSS) karena halaman menampilkan grid.
+ * Marquee logo (seksi 05 Partners): dua baris berlawanan arah; berhenti saat hover atau fokus.
+ * Salinan kedua di tiap baris ditandai aria-hidden dan disembunyikan pada reduced motion agar
+ * seluruh 17 logo tetap terbaca rapi tanpa gerak.
  */
 export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; className?: string }) {
   const scope = useRef<HTMLDivElement>(null);
-  const [paused, setPaused] = useState(false);
-  const pausedRef = useRef(false);
   const tweens = useRef<gsap.core.Tween[]>([]);
 
   useGSAP(
@@ -39,25 +34,21 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
             { x: reverse ? 0 : -half, duration: half / SPEED, ease: "none", repeat: -1 },
           );
         });
-        if (pausedRef.current) tweens.current.forEach((t) => t.pause());
 
         const hold = () => tweens.current.forEach((t) => t.pause());
         const release = () => {
-          if (!pausedRef.current && !root.matches(":hover") && !root.querySelector(":focus-visible:not([data-marquee-toggle])")) {
+          if (!root.matches(":hover") && !root.querySelector(":focus-visible")) {
             tweens.current.forEach((t) => t.resume());
           }
         };
         root.addEventListener("pointerenter", hold);
         root.addEventListener("pointerleave", release);
-        const onFocusIn = (event: FocusEvent) => {
-          if (!(event.target as Element).closest("[data-marquee-toggle]")) hold();
-        };
-        root.addEventListener("focusin", onFocusIn);
+        root.addEventListener("focusin", hold);
         root.addEventListener("focusout", release);
         return () => {
           root.removeEventListener("pointerenter", hold);
           root.removeEventListener("pointerleave", release);
-          root.removeEventListener("focusin", onFocusIn);
+          root.removeEventListener("focusin", hold);
           root.removeEventListener("focusout", release);
           tweens.current = [];
         };
@@ -66,46 +57,32 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
     { scope },
   );
 
-  // Hanya pause/resume tween yang sudah ada di context; tidak membuat tween baru.
-  const toggle = () => {
-    const next = !pausedRef.current;
-    pausedRef.current = next;
-    setPaused(next);
-    tweens.current.forEach((t) => (next ? t.pause() : t.resume()));
-  };
-
   return (
-    <div ref={scope} className={`motion-reduce:hidden ${className}`} data-motion-managed="">
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={toggle}
-          data-marquee-toggle=""
-          aria-pressed={paused}
-          className="label-mono inline-flex min-h-touch items-center gap-2 rounded-control border border-line-strong px-3 text-ink hover:bg-ink hover:text-paper"
-        >
-          {paused ? <PlayIcon size={20} aria-hidden="true" /> : <PauseIcon size={20} aria-hidden="true" />}
-          <span>{paused ? partnersCopy.play : partnersCopy.pause}</span>
-        </button>
-      </div>
-      <div aria-hidden="true" className="mt-4 flex flex-col gap-2 overflow-hidden">
+    <div ref={scope} className={className} data-motion-managed="">
+      <div className="flex flex-col gap-2 overflow-hidden">
         {rows.map((row, index) => (
           <div key={index} className="overflow-hidden">
-            <ul data-marquee-track="" className="flex w-max">
-              {[...row, ...row].map((item, i) => (
-                <li
-                  key={`${item.name}-${i}`}
-                  // Ukuran 3:2 eksplisit + padding tetap (≈16% lebar). Padding persen dihitung dari
-                  // lebar lintasan (w-max) yang bergantung pada isinya sendiri sehingga petak
-                  // membengkak; aspect-ratio pada item flex di Safari mengabaikan padding.
-                  data-marquee-item=""
-                  className="mr-2 h-28 w-42 shrink-0 border border-line bg-surface p-6 md:h-32 md:w-48 md:p-8"
-                >
-                  <div className="relative h-full w-full">
-                    <Image src={item.logo} alt="" fill sizes="12rem" className="object-contain" />
-                  </div>
-                </li>
-              ))}
+            <ul data-marquee-track="" className="flex w-max motion-reduce:w-full motion-reduce:flex-wrap motion-reduce:gap-2">
+              {[...row, ...row].map((item, i) => {
+                const isClone = i >= row.length;
+                return (
+                  <li
+                    key={`${item.name}-${i}`}
+                    aria-hidden={isClone || undefined}
+                    // Ukuran 3:2 eksplisit + padding tetap (≈16% lebar). Padding persen dihitung dari
+                    // lebar lintasan (w-max) yang bergantung pada isinya sendiri sehingga petak
+                    // membengkak; aspect-ratio pada item flex di Safari mengabaikan padding.
+                    data-marquee-item=""
+                    className={`mr-2 h-28 w-42 shrink-0 border border-line bg-surface p-6 md:h-32 md:w-48 md:p-8 motion-reduce:mr-0 ${
+                      isClone ? "motion-reduce:hidden" : ""
+                    }`}
+                  >
+                    <div className="relative h-full w-full">
+                      <Image src={item.logo} alt={isClone ? "" : item.name} fill sizes="12rem" className="object-contain" />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}

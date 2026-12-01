@@ -13,8 +13,7 @@ function trackErrors(page: Page) {
 }
 
 /**
- * Gulir ke seksi lewat menu. Setelah menggulir turun, header (dan tombol Menu) tersembunyi
- * sesuai desain; fokus keyboard memunculkannya kembali (focusin), lalu Enter membuka menu.
+ * Gulir ke seksi lewat menu. Header selalu sticky; fokus keyboard ke tombol Menu lalu Enter membuka menu.
  */
 async function openSection(page: Page, label: RegExp) {
   const menu = page.getByRole("button", { name: "Menu" });
@@ -62,25 +61,38 @@ test.describe("motion aktif", () => {
       Array.from(el.querySelectorAll("*")).some((child) => Number(getComputedStyle(child).opacity) < 1),
     );
     expect(hidden).toBe(false);
+    const clippedMask = await hero.evaluate((el) =>
+      Array.from(el.querySelectorAll("*")).some((child) => {
+        const overflow = getComputedStyle(child).overflow;
+        return overflow === "clip" || overflow === "hidden";
+      }),
+    );
+    expect(clippedMask).toBe(false);
+    if (isDesktop(page)) {
+      const fontSize = await hero.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(fontSize).toBeGreaterThanOrEqual(64);
+      expect(fontSize).toBeLessThanOrEqual(94);
+    }
   });
 
-  test("header sembunyi saat scroll turun, muncul saat naik", async ({ page }) => {
+  test("header sticky dan menyusut menjadi floating pill saat digulir", async ({ page }) => {
     await page.goto("/");
-    const header = page.locator("header").first();
+    const header = page.locator("[data-site-header]");
+    const pill = page.locator("[data-header-pill]");
+    const initialWidth = (await pill.boundingBox())?.width ?? 0;
+
     await page.evaluate(async () => {
       for (let i = 0; i < 12; i++) {
         window.scrollBy(0, 100);
         await new Promise((r) => setTimeout(r, 30));
       }
     });
-    await expect.poll(async () => (await header.boundingBox())?.y ?? 0).toBeLessThan(-10);
-    await page.evaluate(async () => {
-      for (let i = 0; i < 4; i++) {
-        window.scrollBy(0, -80);
-        await new Promise((r) => setTimeout(r, 30));
-      }
-    });
-    await expect.poll(async () => (await header.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(-1);
+
+    await expect(header).toHaveAttribute("data-scrolled", "true");
+    await expect.poll(async () => (await header.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(0);
+    if (isDesktop(page)) {
+      await expect.poll(async () => (await pill.boundingBox())?.width ?? 9999).toBeLessThan(initialWidth);
+    }
   });
 
   test("menu: gulir halus ke tiap seksi dan mendarat di atasnya", async ({ page }) => {
@@ -95,12 +107,32 @@ test.describe("motion aktif", () => {
     }
   });
 
-  test("Offices: peta level Jawa dan popup ketiga kantor langsung tampil tanpa pin", async ({ page }) => {
+  test("Offices: peta level Jawa dan popup ketiga kantor tampil utuh tanpa terpotong", async ({ page }) => {
     await gotoSettled(page, "/#offices");
     await expect(page.locator("#offices .pin-spacer")).toHaveCount(0);
-    if (isDesktop(page)) {
+    const viewportWidth = page.viewportSize()?.width ?? 0;
+    for (const city of ["bandung", "cirebon", "yogyakarta"]) {
+      const pinLink = page.locator(`[data-pin-link="${city}"]`);
+      await expect(pinLink).toHaveAttribute("href", /https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/);
+      await expect(pinLink).toHaveAttribute("target", "_blank");
+    }
+    if (viewportWidth >= 768) {
+      const stageBox = await page.locator("[data-stage]").boundingBox();
+      expect(stageBox).not.toBeNull();
       for (const city of ["bandung", "cirebon", "yogyakarta"]) {
-        await expect(page.locator(`[data-card="${city}"]`)).toBeVisible();
+        const card = page.locator(`[data-card="${city}"]`);
+        await expect(card).toBeVisible();
+        const cardMapLink = card.getByRole("link", { name: /Open in Maps/ });
+        await expect(cardMapLink).toBeVisible();
+        await expect(cardMapLink).toHaveAttribute("href", /https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/);
+        await expect(cardMapLink).toHaveAttribute("target", "_blank");
+        await expect(cardMapLink).toHaveAttribute("rel", /noopener/);
+        const cardBox = await card.boundingBox();
+        expect(cardBox).not.toBeNull();
+        expect(cardBox!.x).toBeGreaterThanOrEqual(stageBox!.x - 1);
+        expect(cardBox!.y).toBeGreaterThanOrEqual(stageBox!.y - 1);
+        expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(stageBox!.x + stageBox!.width + 1);
+        expect(cardBox!.y + cardBox!.height).toBeLessThanOrEqual(stageBox!.y + stageBox!.height + 1);
       }
     } else {
       await expect(page.locator("#addresses article")).toHaveCount(3);
@@ -146,13 +178,11 @@ test.describe("motion aktif", () => {
     }
   });
 
-  test("Partners: marquee punya tombol jeda yang berfungsi", async ({ page }) => {
+  test("Partners: tanpa tombol pause logos dan tanpa grid statis di bawah marquee", async ({ page }) => {
     await gotoSettled(page, "/");
     await openSection(page, /Partners/);
-    const toggle = page.getByRole("button", { name: "Pause logos" });
-    await expect(toggle).toBeVisible();
-    await toggle.click();
-    await expect(page.getByRole("button", { name: "Play logos" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toHaveCount(0);
+    await expect(page.locator("[data-partner-grid]")).toHaveCount(0);
   });
 
   test("Experience: memilih chip memperbarui keterangan", async ({ page }) => {

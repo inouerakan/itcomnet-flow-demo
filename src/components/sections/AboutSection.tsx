@@ -34,10 +34,10 @@ export function AboutSection() {
       </div>
 
       {/* Value for Money — selebar layar, latar ink */}
-      <div data-surface="dark" className="relative z-[1] overflow-hidden bg-ink py-section text-paper">
+      <div data-surface="dark" className="relative z-[1] overflow-hidden bg-ink py-16 text-paper md:py-24">
         <div className="site-container">
           <p className="label-mono text-orange">{aboutCopy.valueLabel}</p>
-          <h3 className="mt-6 text-display" data-reveal="drift">
+          <h3 className="mt-4 text-h1" data-reveal="drift">
             {aboutCopy.valueStatement}
           </h3>
         </div>

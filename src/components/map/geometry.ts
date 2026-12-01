@@ -7,8 +7,8 @@ export const MAP_SIZE = { width: 2000, height: 800 } as const;
 /** SVG daratan hasil scripts/simplify-map.mjs (path ber-id "land"). */
 export const MAP_SRC = "/map/indonesia.svg";
 
-/** Kamera level Jawa: pusat kluster tiga kantor. */
-export const JAVA_CLUSTER = { cx: 622.81, cy: 597.62, width: 220 } as const;
+/** Kamera level Jawa: pusat kluster tiga kantor (dinaikkan sedikit agar popup Cirebon lega di atas). */
+export const JAVA_CLUSTER = { cx: 622.81, cy: 582, width: 220 } as const;
 
 /** Rasio tampilan statis level Jawa (16:9) agar pin HTML bisa diposisikan dengan persen. */
 export const JAVA_ASPECT = 16 / 9;

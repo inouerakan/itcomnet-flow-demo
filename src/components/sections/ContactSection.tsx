@@ -53,7 +53,7 @@ export function ContactSection() {
               <p className="mt-1.5 text-lead font-semibold">{office.city}</p>
               <a
                 href={toTelHref(office.phone)}
-                className="mt-1.5 inline-flex min-h-touch items-center gap-2 text-[1.125rem] underline-offset-4 hover:underline"
+                className="mt-1.5 inline-flex min-h-touch items-center gap-2 text-body underline-offset-4 hover:underline"
               >
                 <PhoneIcon size={22} aria-hidden="true" />
                 <span>{office.phone}</span>

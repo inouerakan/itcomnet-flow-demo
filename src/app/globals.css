@@ -22,31 +22,35 @@
   --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 
-  /* Skala tipografi DESIGN.md §3 */
+  /* Skala tipografi (sedikit diperkecil dari DESIGN.md; display 64–94px di desktop) */
   --text-*: initial;
-  --text-display: clamp(2.75rem, 9vw, 9rem);
-  --text-display--line-height: 0.95;
-  --text-display--letter-spacing: -0.035em;
+  --text-display: clamp(2.75rem, 6.5vw, 5.875rem);
+  --text-display--line-height: 1.08;
+  --text-display--letter-spacing: -0.03em;
   --text-display--font-weight: 600;
-  --text-h1: clamp(2.25rem, 6vw, 5rem);
-  --text-h1--line-height: 1;
-  --text-h1--letter-spacing: -0.03em;
+  --text-h1: clamp(2rem, 4.8vw, 4rem);
+  --text-h1--line-height: 1.1;
+  --text-h1--letter-spacing: -0.025em;
   --text-h1--font-weight: 600;
-  --text-h2: clamp(1.75rem, 3.6vw, 3rem);
-  --text-h2--line-height: 1.08;
+  --text-h2: clamp(1.5rem, 3vw, 2.5rem);
+  --text-h2--line-height: 1.12;
   --text-h2--letter-spacing: -0.02em;
   --text-h2--font-weight: 600;
-  --text-h3: clamp(1.25rem, 2vw, 1.75rem);
-  --text-h3--line-height: 1.2;
+  --text-h3: clamp(1.1875rem, 1.75vw, 1.5rem);
+  --text-h3--line-height: 1.25;
   --text-h3--letter-spacing: -0.01em;
   --text-h3--font-weight: 600;
-  --text-lead: clamp(1.125rem, 1.6vw, 1.5rem);
-  --text-lead--line-height: 1.4;
+  --text-lead: clamp(1.0625rem, 1.4vw, 1.3125rem);
+  --text-lead--line-height: 1.45;
   --text-lead--letter-spacing: -0.005em;
   --text-lead--font-weight: 400;
-  --text-body: clamp(1rem, 0.98rem + 0.1vw, 1.0625rem);
+  --text-body: clamp(0.9375rem, 0.95rem + 0.08vw, 1.03125rem);
   --text-body--line-height: 1.6;
-  --text-label: 0.875rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.4;
+  --text-label: 0.75rem;
   --text-label--line-height: 1.4;
   --text-label--letter-spacing: 0.08em;
   --text-label--font-weight: 500;
@@ -65,6 +69,7 @@
 
   --radius-*: initial;
   --radius-control: 2px;
+  --radius-pill: 9999px;
 
   --shadow-*: initial;
   --drop-shadow-*: initial;
@@ -175,6 +180,7 @@
 
 /*
  * Header situs: warna mengikuti layar di bawahnya. data-tone diset HeaderShell.
+ * Saat digulir (data-scrolled="true"), menyusut halus menjadi floating pill beropasitas rendah.
  */
 [data-site-header] {
   color: var(--color-ink);
@@ -182,9 +188,29 @@
 [data-site-header][data-tone="dark"] {
   color: var(--color-paper);
 }
-[data-site-header][data-scrolled="true"]:not([data-tone="dark"]) {
-  background-color: var(--color-paper);
-  border-bottom-color: var(--color-line);
+[data-site-header] [data-header-pill] {
+  border-radius: 0px;
+  background-color: color-mix(in srgb, var(--color-paper) 0%, transparent);
+  border-color: color-mix(in srgb, var(--color-ink) 0%, transparent);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+}
+[data-site-header][data-tone="dark"] [data-header-pill] {
+  background-color: color-mix(in srgb, var(--color-ink) 0%, transparent);
+  border-color: color-mix(in srgb, var(--color-paper) 0%, transparent);
+}
+[data-site-header][data-scrolled="true"] [data-header-pill] {
+  border-radius: 1.75rem;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+[data-site-header][data-scrolled="true"]:not([data-tone="dark"]) [data-header-pill] {
+  background-color: color-mix(in srgb, var(--color-paper) 40%, transparent);
+  border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+[data-site-header][data-scrolled="true"][data-tone="dark"] [data-header-pill] {
+  background-color: color-mix(in srgb, var(--color-ink) 45%, transparent);
+  border-color: color-mix(in srgb, var(--color-paper) 16%, transparent);
 }
 [data-site-header][data-tone="dark"] :focus-visible {
   outline-color: var(--color-orange);

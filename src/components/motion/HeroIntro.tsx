@@ -26,14 +26,23 @@ export function HeroIntro({ children, className }: { children: React.ReactNode; 
 
         if (title) {
           let played = false;
+          const releaseMasks = (self: SplitText) => {
+            self.masks.forEach((mask) => {
+              (mask as HTMLElement).style.overflow = "visible";
+            });
+          };
           SplitText.create(title, {
             type: "lines",
             mask: "lines",
             aria: "auto",
             autoSplit: true,
             onSplit(self) {
-              // Split ulang (resize/font) setelah intro selesai tidak menyembunyikan judul lagi.
-              if (played) return;
+              // Split ulang (resize/font) setelah intro selesai tidak menyembunyikan judul lagi,
+              // dan melepas clip masker agar descender huruf (mis. "g") tidak terpotong.
+              if (played) {
+                releaseMasks(self);
+                return;
+              }
               const tween = gsap.from(self.lines, {
                 yPercent: 110,
                 duration: duration.slow,
@@ -41,6 +50,7 @@ export function HeroIntro({ children, className }: { children: React.ReactNode; 
                 stagger: 0.08,
                 onComplete: () => {
                   played = true;
+                  releaseMasks(self);
                 },
               });
               tl.add(tween, 0);

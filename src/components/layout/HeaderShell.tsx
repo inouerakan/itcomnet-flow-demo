@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ScrollTrigger, duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
 /**
- * Pembungkus header (DESIGN.md §6, BUILD_PLAN §2.8):
- * - latar paper solid setelah halaman digulir (sentinel + IntersectionObserver);
- * - teks terang (data-tone="dark") selama berada di atas permukaan gelap (layar pembuka, dll.);
- * - sembunyi saat scroll turun, muncul saat scroll naik; tidak sembunyi bila fokus ada di
- *   dalam header (termasuk menu terbuka). Reduced motion: header selalu terlihat.
+ * Pembungkus header:
+ * - selalu sticky di atas layar dan menyusut menjadi floating pill beropasitas rendah setelah
+ *   halaman digulir (sentinel + IntersectionObserver);
+ * - teks terang (data-tone="dark") selama berada di atas permukaan gelap (blok Value for Money, dll.).
  */
 export function HeaderShell({ children }: { children: React.ReactNode }) {
   const headerRef = useRef<HTMLElement>(null);
@@ -24,14 +22,13 @@ export function HeaderShell({ children }: { children: React.ReactNode }) {
     });
     observer.observe(sentinel);
 
-    // Teks header terang bila permukaan tepat di bawah tengah header berlatar gelap
-    // ([data-surface="dark"]: layar pembuka, blok Value for Money, …). Diukur dari elemen yang
-    // benar-benar ada di titik itu, sehingga benar juga saat layar pembuka bergeser horizontal.
+    // Teks header terang bila permukaan tepat di bawah tengah header berlatar gelap.
     let frame = 0;
     let tone: "dark" | "light" | null = null;
     const measure = () => {
       frame = 0;
-      const y = header.offsetHeight / 2;
+      const rect = header.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
       const under = document
         .elementsFromPoint(window.innerWidth / 2, y)
         .find((el) => !header.contains(el));
@@ -56,53 +53,16 @@ export function HeaderShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  useGSAP(
-    () => {
-      const header = headerRef.current;
-      if (!header) return;
-      const mm = gsap.matchMedia();
-      mm.add(motionQueries.motionOK, () => {
-        let hidden = false;
-        const setHidden = (value: boolean) => {
-          if (value === hidden) return;
-          hidden = value;
-          gsap.to(header, {
-            yPercent: value ? -100 : 0,
-            duration: duration.base,
-            ease: ease.out,
-            overwrite: true,
-          });
-        };
-        const locked = () => header.matches(":focus-within") || header.querySelector("dialog[open]") !== null;
-
-        const trigger = ScrollTrigger.create({
-          start: 0,
-          end: "max",
-          onUpdate(self) {
-            if (locked() || self.scroll() < header.offsetHeight) setHidden(false);
-            else setHidden(self.direction === 1);
-          },
-        });
-        const onFocusIn = () => setHidden(false);
-        header.addEventListener("focusin", onFocusIn);
-        return () => {
-          trigger.kill();
-          header.removeEventListener("focusin", onFocusIn);
-        };
-      });
-    },
-    { scope: headerRef },
-  );
-
   return (
     <>
-      <span ref={sentinelRef} aria-hidden="true" className="absolute top-0 left-0 h-px w-px" />
+      <span ref={sentinelRef} aria-hidden="true" className="absolute top-0 left-0 h-6 w-px" />
       <header
         ref={headerRef}
         data-scrolled="false"
         data-site-header=""
-        // Warna & latar diatur di globals.css berdasarkan data-tone / data-scrolled.
-        className="group/header sticky top-0 z-40 border-b border-transparent transition-colors"
+        // Warna & latar pill diatur di globals.css berdasarkan data-tone / data-scrolled.
+        // Tinggi luar selalu h-header agar tidak ada pergeseran layout saat menyusut menjadi pill.
+        className="group/header sticky top-0 z-40 mx-auto flex h-header w-full max-w-site items-center px-0 transition-[padding] duration-[700ms] ease-[cubic-bezier(0.22,1,0.36,1)] data-[scrolled=true]:pointer-events-none data-[scrolled=true]:px-3 data-[scrolled=true]:pt-2 md:data-[scrolled=true]:px-6 motion-reduce:transition-none"
       >
         {children}
       </header>

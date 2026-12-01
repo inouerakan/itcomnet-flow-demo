@@ -38,6 +38,11 @@ export function select(scope: Element, selector: string): HTMLElement[] {
 /** Line reveal. Mengembalikan SplitText agar bisa direvert oleh context. */
 export function lineReveal(el: HTMLElement, options: { delay?: number; trigger?: boolean } = {}) {
   let played = false;
+  const releaseMasks = (self: SplitText) => {
+    self.masks.forEach((mask) => {
+      (mask as HTMLElement).style.overflow = "visible";
+    });
+  };
   return SplitText.create(el, {
     type: "lines",
     mask: "lines",
@@ -45,7 +50,10 @@ export function lineReveal(el: HTMLElement, options: { delay?: number; trigger?:
     aria: "auto",
     onSplit(self) {
       // Saat split ulang (resize/font) setelah animasi selesai, jangan sembunyikan lagi.
-      if (played) return;
+      if (played) {
+        releaseMasks(self);
+        return;
+      }
       return gsap.from(self.lines, {
         yPercent: 110,
         duration: duration.slow,
@@ -54,6 +62,7 @@ export function lineReveal(el: HTMLElement, options: { delay?: number; trigger?:
         delay: options.delay ?? 0,
         onComplete: () => {
           played = true;
+          releaseMasks(self);
         },
         scrollTrigger: options.trigger === false ? undefined : { trigger: el, start: ENTER, ...PLAY_ONCE },
       });

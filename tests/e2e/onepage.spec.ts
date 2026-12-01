@@ -111,7 +111,7 @@ test.describe("halaman tunggal", () => {
     const cards = page.locator("#addresses article");
     await expect(cards).toHaveCount(3);
     await expect(page.locator("#addresses address")).toHaveCount(3);
-    const maps = page.getByRole("link", { name: /Open in Maps/ });
+    const maps = page.locator("#addresses").getByRole("link", { name: /Open in Maps/ });
     await expect(maps).toHaveCount(3);
     await expect(maps.first()).toHaveAttribute("target", "_blank");
     await expect(maps.first()).toHaveAttribute("rel", /noopener/);
@@ -124,10 +124,12 @@ test.describe("halaman tunggal", () => {
     await expect(page.getByRole("button", { name: "UBP Saguling" })).toBeVisible();
   });
 
-  test("Partners: 17 logo di grid; marquee disembunyikan pada reduced motion", async ({ page }) => {
+  test("Partners: 17 logo terakses di marquee; salinan animasi disembunyikan pada reduced motion", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("[data-partner-grid] img")).toHaveCount(17);
-    await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toBeHidden();
+    await expect(page.locator("#partners img")).toHaveCount(34);
+    await expect(page.locator('#partners img:not([alt=""])')).toHaveCount(17);
+    await expect(page.locator("[data-partner-grid]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toHaveCount(0);
   });
 
   test("Contact: telepon, email, telepon tiap kantor", async ({ page }) => {

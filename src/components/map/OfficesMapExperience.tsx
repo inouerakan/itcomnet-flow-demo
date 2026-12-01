@@ -1,8 +1,9 @@
 "use client";
 
-import { PhoneIcon } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon, PhoneIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 import { PLAY_ONCE } from "@/components/motion/patterns";
+import { mapsHref } from "@/components/sections/OfficeCard";
 import { officesCopy } from "@/content/pages";
 import { toTelHref, type Office } from "@/lib/content";
 import { duration, ease, gsap, motionQueries, useGSAP } from "@/lib/gsap";
@@ -46,7 +47,10 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
       if (!stage || !svg) return;
 
       const render = () => {
-        const w = stage.clientWidth < 768 ? 145 : 240;
+        const w =
+          stage.clientWidth < 768
+            ? 145
+            : Math.max(230, Math.round((stage.clientWidth / Math.max(stage.clientHeight, 1)) * 155));
         const h = w * (stage.clientHeight / Math.max(stage.clientWidth, 1));
         svg.setAttribute("viewBox", `${JAVA_CLUSTER.cx - w / 2} ${JAVA_CLUSTER.cy - h / 2} ${w} ${h}`);
         stage.style.setProperty("--cam-cx", String(JAVA_CLUSTER.cx));
@@ -91,7 +95,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
     <div ref={scope} data-motion-managed="" className="relative pb-section">
       <div
         data-stage=""
-        className="relative h-[24rem] overflow-hidden border-y border-line md:h-[38rem] lg:h-[42rem]"
+        className="relative h-[24rem] overflow-hidden border-y border-line md:h-[41rem] lg:h-[42rem]"
         style={stageVars}
       >
         <svg
@@ -121,38 +125,65 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
                 } as React.CSSProperties
               }
             >
-              <span className="absolute -translate-x-1/2 -translate-y-1/2">
-                <span data-pin-dot="" className="block size-3.5 rounded-full border-2 border-surface bg-pin" />
-              </span>
+              <a
+                href={mapsHref(office)}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-pin-link={office.id}
+                aria-label={`${office.city} — ${officesCopy.openInMaps} (${officesCopy.newTab})`}
+                className="group/pin pointer-events-auto absolute inline-flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-pill"
+              >
+                <span
+                  data-pin-dot=""
+                  className="block size-3.5 rounded-pill border-2 border-surface bg-pin transition-transform duration-(--dur-fast) group-hover/pin:scale-125 motion-reduce:transition-none"
+                />
+              </a>
 
               {/* Label ringkas di mobile (<768px) */}
-              <span
-                aria-hidden="true"
+              <a
+                href={mapsHref(office)}
+                target="_blank"
+                rel="noopener noreferrer"
                 data-pin-label=""
-                className={`absolute flex flex-col whitespace-nowrap md:hidden ${mobileLabelPlacement[office.id] ?? "left-full ml-3"}`}
+                className={`pointer-events-auto absolute flex flex-col whitespace-nowrap underline-offset-4 hover:underline md:hidden ${mobileLabelPlacement[office.id] ?? "left-full ml-3"}`}
               >
-                <span className="rounded-control bg-paper/90 px-1.5 font-semibold text-ink">{office.city}</span>
-              </span>
+                <span className="inline-flex items-center gap-1 rounded-control bg-paper/90 px-1.5 py-0.5 font-semibold text-ink">
+                  <span>{office.city}</span>
+                  <ArrowSquareOutIcon size={14} aria-hidden="true" className="text-orange-ink" />
+                </span>
+              </a>
 
               {/* Popup informasi lengkap langsung tampil di masing-masing titik (tablet & desktop) */}
               <div
                 data-card={office.id}
-                className={`pointer-events-auto absolute hidden w-[13.5rem] border border-line border-l-[6px] border-l-orange bg-surface p-4 text-ink md:block lg:w-[16rem] ${popupPlacement[office.id] ?? "left-4 -translate-y-1/2"}`}
+                className={`pointer-events-auto absolute z-10 hidden w-[14.5rem] border border-line border-l-[6px] border-l-orange bg-surface p-3.5 text-ink md:block lg:w-[15.5rem] ${popupPlacement[office.id] ?? "left-4 -translate-y-1/2"}`}
               >
                 <p className="label-mono text-charcoal">{office.type}</p>
                 <p className="mt-1 text-h3">{office.city}</p>
-                <p className="mt-2 text-sm leading-relaxed text-charcoal">{office.address}</p>
+                <p className="mt-1.5 text-xs leading-relaxed text-charcoal">{office.address}</p>
                 <a
                   href={toTelHref(office.phone)}
-                  className="mt-2 inline-flex min-h-touch items-center gap-2 text-sm font-medium underline-offset-4 hover:underline"
+                  className="mt-1 inline-flex min-h-touch items-center gap-2 text-xs font-medium underline-offset-4 hover:underline"
                 >
-                  <PhoneIcon size={18} aria-hidden="true" className="shrink-0" />
+                  <PhoneIcon size={16} aria-hidden="true" className="shrink-0" />
                   <span>{office.phone}</span>
                 </a>
-                <p className="label-mono mt-1 text-muted">
+                <p className="label-mono text-muted">
                   {formatCoordinate(office)}
                   {office.coordinatePrecision === "approximate-area" ? ` · ${officesCopy.approximate}` : ""}
                 </p>
+                <a
+                  href={mapsHref(office)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="-mb-1.5 mt-0.5 inline-flex min-h-touch items-center gap-1.5 text-xs font-medium text-orange-ink underline-offset-4 hover:underline"
+                >
+                  <span>
+                    {officesCopy.openInMaps}
+                    <span className="sr-only"> — {office.city} ({officesCopy.newTab})</span>
+                  </span>
+                  <ArrowSquareOutIcon size={16} aria-hidden="true" className="shrink-0" />
+                </a>
               </div>
             </div>
           ))}

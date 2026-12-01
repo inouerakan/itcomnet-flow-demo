@@ -6,7 +6,7 @@ import { company, toMailHref, toTelHref } from "@/lib/content";
 import { SectionLink } from "./SectionLink";
 
 const linkClass =
-  "inline-flex min-h-touch items-center gap-2 text-[1.125rem] underline-offset-4 hover:underline";
+  "inline-flex min-h-touch items-center gap-2 text-body underline-offset-4 hover:underline";
 
 export function Footer() {
   const year = new Date().getFullYear();

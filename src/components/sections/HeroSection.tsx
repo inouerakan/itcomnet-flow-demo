@@ -14,11 +14,11 @@ export function HeroSection() {
   const lines = splitHeroLines(company.tagline);
   return (
     <HeroIntro className="relative w-full">
-      <div className="site-container relative flex min-h-[calc(100svh-var(--spacing-header))] flex-col justify-end pt-16 pb-16 md:pb-24">
+      <div className="site-container relative flex min-h-[calc(100svh-var(--spacing-header))] flex-col justify-end pt-12 pb-14 md:pb-20">
       <span
         aria-hidden="true"
         data-logo-end=""
-        className="pointer-events-none absolute top-6 right-4 w-28 sm:w-36 lg:top-1/2 lg:w-[clamp(10rem,20vw,22rem)] lg:-translate-y-1/2"
+        className="pointer-events-none absolute top-6 right-4 w-24 sm:w-32 lg:top-1/2 lg:w-[clamp(9rem,16vw,17rem)] lg:-translate-y-1/2"
       >
         <Image
           src={BRAND_LOGO.src}

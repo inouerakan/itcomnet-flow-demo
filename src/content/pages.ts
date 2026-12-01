@@ -51,8 +51,6 @@ export const experienceCopy = {
 
 export const partnersCopy = {
   title: "Technology Partners",
-  pause: "Pause logos",
-  play: "Play logos",
 } as const;
 
 export const contactCopy = {
