@@ -8,8 +8,10 @@ import {
   ArrowUpRight,
   Buildings,
   ChartBar,
+  CheckCircle,
   Cpu,
   DownloadSimple,
+  FilePlus,
   List,
   Receipt,
   RocketLaunch,
@@ -25,16 +27,27 @@ import {
 } from "@phosphor-icons/react";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import {
+  buildInvoiceRecordFromDraft,
   buildInvoicesCsv,
   computeDashboardMetrics,
   formatCompactIdr,
   formatIdr,
   formatPercent,
+  getInvoiceStatusMeta,
   getPortalData,
+  getUpcomingDueInvoices,
+  invoiceDraftSchema,
+  invoiceRecordSchema,
   type CategoryFilter,
   type DivisionCode,
+  type InvoiceDraft,
+  type InvoiceRecord,
+  type StoredCustomInvoice,
 } from "@/lib/portal/data";
+import { z } from "zod";
 import { DivisionDashboard } from "./DivisionDashboard";
+import { InvoiceDetailView } from "./InvoiceDetailView";
+import { InvoiceFormView } from "./InvoiceFormView";
 import {
   AnimatePresence,
   PORTAL_EASE,
@@ -51,11 +64,19 @@ import {
   AccountView,
   ClientsView,
   FleetTaxView,
+  InvoiceStatusLegend,
   InvoicesView,
   SalesTargetsView,
 } from "./PortalSubViews";
 
-type PortalTab = "dashboard" | "invoices" | "sales" | "fleet" | "clients" | "account";
+type PortalTab =
+  | "dashboard"
+  | "invoices"
+  | "new-invoice"
+  | "sales"
+  | "fleet"
+  | "clients"
+  | "account";
 
 const MAIN_NAV: Array<{
   id: PortalTab;
@@ -64,6 +85,7 @@ const MAIN_NAV: Array<{
 }> = [
   { id: "dashboard", label: "Dasbor", icon: SquaresFour },
   { id: "invoices", label: "Invoice", icon: Receipt },
+  { id: "new-invoice", label: "Buat Invoice", icon: FilePlus },
   { id: "sales", label: "Sales & Target", icon: ChartBar },
   { id: "fleet", label: "Armada & Pajak", icon: Truck },
   { id: "clients", label: "Klien", icon: Buildings },
@@ -86,7 +108,11 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   invoices: {
     title: "Invoice",
-    subtitle: "Daftar lengkap 450 invoice ICT, Managed Service, dan FOA",
+    subtitle: "Daftar lengkap invoice ICT, Managed Service, dan FOA",
+  },
+  "new-invoice": {
+    title: "Buat Invoice",
+    subtitle: "Formulir pencatatan invoice baru untuk tim keuangan & sales",
   },
   sales: {
     title: "Sales & Target",
@@ -131,13 +157,122 @@ function getSidebarServerSnapshot(): boolean {
   return false;
 }
 
+const CUSTOM_INVOICES_STORAGE_KEY = "itcom-portal-custom-invoices";
+const CUSTOM_INVOICES_EVENT = "itcom-portal-custom-invoices-change";
+const EMPTY_CUSTOM_INVOICES: InvoiceRecord[] = [];
+let customInvoicesMemoryFallback: InvoiceRecord[] = EMPTY_CUSTOM_INVOICES;
+let cachedRawCustomInvoices: string | null = null;
+let cachedParsedCustomInvoices: InvoiceRecord[] = EMPTY_CUSTOM_INVOICES;
+
+function subscribeCustomInvoices(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(CUSTOM_INVOICES_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(CUSTOM_INVOICES_EVENT, callback);
+  };
+}
+
+function getCustomInvoicesSnapshot(): InvoiceRecord[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_INVOICES_STORAGE_KEY);
+    if (!raw) return EMPTY_CUSTOM_INVOICES;
+    if (raw === cachedRawCustomInvoices) return cachedParsedCustomInvoices;
+    const parsed = z.array(invoiceRecordSchema).safeParse(JSON.parse(raw));
+    cachedRawCustomInvoices = raw;
+    cachedParsedCustomInvoices = parsed.success
+      ? parsed.data
+      : EMPTY_CUSTOM_INVOICES;
+    return cachedParsedCustomInvoices;
+  } catch {
+    return customInvoicesMemoryFallback;
+  }
+}
+
+function getCustomInvoicesServerSnapshot(): InvoiceRecord[] {
+  return EMPTY_CUSTOM_INVOICES;
+}
+
+const CUSTOM_INVOICE_DETAILS_STORAGE_KEY = "itcom-portal-custom-invoice-details";
+const CUSTOM_INVOICE_DETAILS_EVENT = "itcom-portal-custom-invoice-details-change";
+const storedCustomInvoiceSchema = z.object({
+  record: invoiceRecordSchema,
+  draft: invoiceDraftSchema.optional(),
+});
+const EMPTY_CUSTOM_INVOICE_DETAILS: StoredCustomInvoice[] = [];
+let customDetailsMemoryFallback: StoredCustomInvoice[] = EMPTY_CUSTOM_INVOICE_DETAILS;
+let cachedRawCustomDetails: string | null = null;
+let cachedParsedCustomDetails: StoredCustomInvoice[] = EMPTY_CUSTOM_INVOICE_DETAILS;
+
+function subscribeCustomInvoiceDetails(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(CUSTOM_INVOICE_DETAILS_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(CUSTOM_INVOICE_DETAILS_EVENT, callback);
+  };
+}
+
+function getCustomInvoiceDetailsSnapshot(): StoredCustomInvoice[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_INVOICE_DETAILS_STORAGE_KEY);
+    if (!raw) return EMPTY_CUSTOM_INVOICE_DETAILS;
+    if (raw === cachedRawCustomDetails) return cachedParsedCustomDetails;
+    const parsed = z.array(storedCustomInvoiceSchema).safeParse(JSON.parse(raw));
+    cachedRawCustomDetails = raw;
+    cachedParsedCustomDetails = parsed.success
+      ? parsed.data
+      : EMPTY_CUSTOM_INVOICE_DETAILS;
+    return cachedParsedCustomDetails;
+  } catch {
+    return customDetailsMemoryFallback;
+  }
+}
+
+function getCustomInvoiceDetailsServerSnapshot(): StoredCustomInvoice[] {
+  return EMPTY_CUSTOM_INVOICE_DETAILS;
+}
+
 export function PortalDashboard() {
-  const data = useMemo(() => getPortalData(), []);
+  const baseData = useMemo(() => getPortalData(), []);
+  const customInvoices = useSyncExternalStore(
+    subscribeCustomInvoices,
+    getCustomInvoicesSnapshot,
+    getCustomInvoicesServerSnapshot
+  );
+  const customInvoiceDetails = useSyncExternalStore(
+    subscribeCustomInvoiceDetails,
+    getCustomInvoiceDetailsSnapshot,
+    getCustomInvoiceDetailsServerSnapshot
+  );
+  const customDraftByInvNo = useMemo(() => {
+    const map = new Map<string, InvoiceDraft>();
+    for (const item of customInvoiceDetails) {
+      if (item.draft) {
+        map.set(item.record.invNo, item.draft);
+      }
+    }
+    return map;
+  }, [customInvoiceDetails]);
+  const data = useMemo(
+    () =>
+      customInvoices.length > 0
+        ? { ...baseData, invoices: [...customInvoices, ...baseData.invoices] }
+        : baseData,
+    [baseData, customInvoices]
+  );
+  const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [selectedSalesDetail, setSelectedSalesDetail] = useState<string | null>(
     null
+  );
+  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(
+    null
+  );
+  const [recentPanelMode, setRecentPanelMode] = useState<"recent" | "due">(
+    "recent"
   );
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -185,11 +320,16 @@ export function PortalDashboard() {
     customTotalWidth: recentTableWidth,
     startResize: startRecentResize,
     resetColumn: resetRecentCol,
-  } = useResizableColumns([140, 215, 82, 125, 92]);
+  } = useResizableColumns([155, 275, 92, 145]);
 
   const metrics = useMemo(
     () => computeDashboardMetrics(data, category, selectedMonth),
     [data, category, selectedMonth]
+  );
+
+  const upcomingDueInvoices = useMemo(
+    () => getUpcomingDueInvoices(data.invoices, customDraftByInvNo, category),
+    [data.invoices, customDraftByInvNo, category]
   );
 
   const netCompact = formatCompactIdr(metrics.totalNettSales);
@@ -212,6 +352,7 @@ export function PortalDashboard() {
   function handleSelectTab(tab: PortalTab) {
     setActiveTab(tab);
     setSelectedSalesDetail(null);
+    setSelectedInvoice(null);
     setInvoiceSearchQuery("");
     if (tab === "dashboard") {
       setCategory("ALL");
@@ -224,6 +365,7 @@ export function PortalDashboard() {
     setCategory(division);
     setSelectedMonth(null);
     setSelectedSalesDetail(null);
+    setSelectedInvoice(null);
     setInvoiceSearchQuery("");
     setActiveTab("dashboard");
     setMobileMenuOpen(false);
@@ -231,6 +373,7 @@ export function PortalDashboard() {
 
   function handleOpenInvoicesForSales(salesName: string) {
     setSelectedSalesDetail(null);
+    setSelectedInvoice(null);
     setCategory("ALL");
     setInvoiceSearchQuery(salesName);
     setActiveTab("invoices");
@@ -615,21 +758,19 @@ export function PortalDashboard() {
     );
   }
 
-  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}`;
+  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
 
   return (
     <PortalMotionProvider>
-      <div className="flex min-h-screen">
-        {/* Desktop Sidebar */}
+      <div className="flex min-h-dvh overflow-x-clip lg:h-dvh lg:overflow-hidden">
+        {/* Desktop Sidebar (fixed height, never scrolls with main content) */}
         <m.aside
           initial={false}
           animate={{ width: sidebarCollapsed ? 76 : 252 }}
           transition={{ duration: 0.22, ease: PORTAL_EASE }}
-          className="p-sidebar hidden shrink-0 lg:block"
+          className="p-sidebar hidden shrink-0 lg:block lg:h-full lg:overflow-hidden"
         >
-          <div className="sticky top-0 h-screen overflow-hidden">
-            {renderSidebarContent(sidebarCollapsed, "desktop")}
-          </div>
+          {renderSidebarContent(sidebarCollapsed, "desktop")}
         </m.aside>
 
         {/* Floating tooltip for minimized sidebar icons */}
@@ -693,10 +834,10 @@ export function PortalDashboard() {
           )}
         </AnimatePresence>
 
-      {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Main Content (scrolls independently on desktop) */}
+      <div className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
         {/* Top Header */}
-        <header className="px-4 pt-5 pb-3 sm:px-6 lg:px-8">
+        <header className="p-topbar px-4 pt-5 pb-3 sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button
@@ -707,26 +848,42 @@ export function PortalDashboard() {
               >
                 <List size={18} aria-hidden="true" />
               </button>
-              {activeTab === "dashboard" && selectedSalesDetail && (
+              {selectedInvoice ? (
                 <button
                   type="button"
-                  onClick={() => setSelectedSalesDetail(null)}
-                  aria-label={`Kembali ke divisi ${category === "ALL" ? "ICT" : category}`}
+                  onClick={() => setSelectedInvoice(null)}
+                  aria-label="Kembali dari detail invoice"
                   className="p-btn-circle inline-flex"
                 >
                   <ArrowLeft size={16} aria-hidden="true" />
                 </button>
+              ) : (
+                activeTab === "dashboard" &&
+                selectedSalesDetail && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSalesDetail(null)}
+                    aria-label={`Kembali ke divisi ${category === "ALL" ? "ICT" : category}`}
+                    className="p-btn-circle inline-flex"
+                  >
+                    <ArrowLeft size={16} aria-hidden="true" />
+                  </button>
+                )
               )}
               <div>
                 <h1 className="p-t22 p-ink font-semibold">
-                  {activeTab === "dashboard" && selectedSalesDetail
-                    ? "Detail Sales"
-                    : TAB_TITLES[activeTab].title}
+                  {selectedInvoice
+                    ? "Detail Invoice"
+                    : activeTab === "dashboard" && selectedSalesDetail
+                      ? "Detail Sales"
+                      : TAB_TITLES[activeTab].title}
                 </h1>
                 <p className="p-t12 p-muted mt-0.5">
-                  {activeTab === "dashboard" && selectedSalesDetail
-                    ? `Divisi ${category === "ALL" ? "ICT" : category} · Ringkasan performa ${selectedSalesDetail}`
-                    : TAB_TITLES[activeTab].subtitle}
+                  {selectedInvoice
+                    ? `Invoice ${selectedInvoice.invNo} · ${selectedInvoice.clientName}`
+                    : activeTab === "dashboard" && selectedSalesDetail
+                      ? `Divisi ${category === "ALL" ? "ICT" : category} · Ringkasan performa ${selectedSalesDetail}`
+                      : TAB_TITLES[activeTab].subtitle}
                 </p>
               </div>
             </div>
@@ -747,7 +904,10 @@ export function PortalDashboard() {
               <m.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
-                onClick={() => setActiveTab("invoices")}
+                onClick={() => {
+                  setSelectedInvoice(null);
+                  setActiveTab("invoices");
+                }}
                 aria-label="Lihat daftar invoice"
                 className="p-btn-circle hidden sm:inline-flex"
               >
@@ -770,12 +930,21 @@ export function PortalDashboard() {
         <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
           <PortalViewTransition viewKey={mainViewKey}>
             <div className="space-y-4">
+              {selectedInvoice ? (
+                <InvoiceDetailView
+                  invoice={selectedInvoice}
+                  draft={customDraftByInvNo.get(selectedInvoice.invNo)}
+                  onBack={() => setSelectedInvoice(null)}
+                />
+              ) : (
+                <>
               {activeTab === "dashboard" && selectedSalesDetail && (
                 <SalesDetailView
                   key={selectedSalesDetail}
                   data={data}
                   salesPerson={selectedSalesDetail}
                   onOpenInvoicesForSales={handleOpenInvoicesForSales}
+                  onSelectInvoice={(inv) => setSelectedInvoice(inv)}
                 />
               )}
 
@@ -787,11 +956,16 @@ export function PortalDashboard() {
                     data={data}
                     division={category}
                     onOpenInvoices={() => {
+                      setSelectedInvoice(null);
                       setInvoiceSearchQuery("");
                       setActiveTab("invoices");
                     }}
-                    onOpenSalesTargets={() => setActiveTab("sales")}
+                    onOpenSalesTargets={() => {
+                      setSelectedInvoice(null);
+                      setActiveTab("sales");
+                    }}
                     onSelectSalesPerson={(rep) => setSelectedSalesDetail(rep)}
+                    onSelectInvoice={(inv) => setSelectedInvoice(inv)}
                   />
                 )}
 
@@ -943,15 +1117,45 @@ export function PortalDashboard() {
                 </div>
 
                 <section
-                  aria-label="Invoice terbaru"
+                  aria-label={
+                    recentPanelMode === "recent"
+                      ? "Invoice terbaru"
+                      : "Pembayaran jatuh tempo terdekat"
+                  }
                   className="p-card flex flex-col justify-between overflow-hidden p-5 lg:col-span-8"
                 >
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="p-t14 p-ink font-semibold">Recent Invoices</h2>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                      className="p-seg-tabs"
+                      role="tablist"
+                      aria-label="Mode daftar invoice dasbor"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={recentPanelMode === "recent"}
+                        data-active={recentPanelMode === "recent"}
+                        onClick={() => setRecentPanelMode("recent")}
+                        className="p-seg-tab cursor-pointer"
+                      >
+                        Recent Invoices
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={recentPanelMode === "due"}
+                        data-active={recentPanelMode === "due"}
+                        onClick={() => setRecentPanelMode("due")}
+                        className="p-seg-tab cursor-pointer"
+                      >
+                        Jatuh Tempo Terdekat
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => setActiveTab("invoices")}
-                      className="p-t12 p-charcoal inline-flex items-center gap-1 font-medium hover:underline"
+                      className="p-t12 p-charcoal inline-flex cursor-pointer items-center gap-1 font-medium hover:underline"
                     >
                       <span>Lihat Semua ({metrics.invoiceCount})</span>
                       <ArrowUpRight size={13} aria-hidden="true" />
@@ -1000,35 +1204,56 @@ export function PortalDashboard() {
                           </ResizableTh>
                           <ResizableTh
                             index={3}
-                            onStartResize={startRecentResize}
-                            onReset={resetRecentCol}
-                            className="px-3 py-2.5 text-right font-medium"
-                          >
-                            Nett Sales
-                          </ResizableTh>
-                          <ResizableTh
-                            index={4}
                             resizable={false}
                             onStartResize={startRecentResize}
                             onReset={resetRecentCol}
                             className="px-3 py-2.5 text-right font-medium"
                             style={{ borderTopRightRadius: "8px", borderBottomRightRadius: "8px" }}
                           >
-                            Status
+                            {recentPanelMode === "recent"
+                              ? "Nett Sales"
+                              : "Sisa Tagihan"}
                           </ResizableTh>
                         </tr>
                       </thead>
                       <tbody className="p-table-body">
-                        {metrics.recentInvoices.slice(0, 5).map((inv, idx) => {
-                          const hasPayment = inv.totalDiterima > 0;
+                        {(recentPanelMode === "recent"
+                          ? metrics.recentInvoices.slice(0, 5).map((inv) => ({
+                              inv,
+                              subtitleDate: inv.invDate,
+                              amount: inv.nettSales,
+                            }))
+                          : upcomingDueInvoices.slice(0, 5).map((item) => ({
+                              inv: item.invoice,
+                              subtitleDate: item.dueDate
+                                ? `Jatuh tempo ${item.dueDate}`
+                                : `Terbit ${item.invoice.invDate} · Jatuh tempo —`,
+                              amount: item.remainingDue,
+                            }))
+                        ).map(({ inv, subtitleDate, amount }, idx) => {
+                          const statusMeta = getInvoiceStatusMeta(inv);
                           return (
-                            <tr key={`${inv.invNo}-${idx}`}>
+                            <tr
+                              key={`${inv.invNo}-${idx}`}
+                              title={`Status: ${statusMeta.label}`}
+                              onClick={() => setSelectedInvoice(inv)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelectedInvoice(inv);
+                                }
+                              }}
+                              tabIndex={0}
+                              className={["cursor-pointer", statusMeta.rowClass]
+                                .filter(Boolean)
+                                .join(" ")}
+                            >
                               <td className="truncate px-3 py-2.5">
                                 <p className="p-t12 p-ink truncate font-medium tabular-nums">
                                   {inv.invNo}
                                 </p>
                                 <p className="p-t10 p-muted truncate tabular-nums">
-                                  {inv.invDate}
+                                  {subtitleDate}
                                 </p>
                               </td>
                               <td className="px-3 py-2.5">
@@ -1043,26 +1268,79 @@ export function PortalDashboard() {
                                 <span className="p-chip">{inv.product}</span>
                               </td>
                               <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                                {formatIdr(inv.nettSales)}
-                              </td>
-                              <td className="px-3 py-2.5 text-right">
-                                <span
-                                  className={
-                                    hasPayment ? "p-badge-ok" : "p-badge-muted"
-                                  }
-                                >
-                                  {hasPayment ? "Tercatat" : "Terbit"}
-                                </span>
+                                {formatIdr(amount)}
                               </td>
                             </tr>
                           );
                         })}
+                        {recentPanelMode === "due" &&
+                          upcomingDueInvoices.length === 0 && (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="p-t12 p-muted px-4 py-8 text-center"
+                              >
+                                <p>
+                                  Belum ada invoice belum lunas dengan tanggal
+                                  jatuh tempo (Due Date) tercatat.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSavedBanner(null);
+                                    setActiveTab("new-invoice");
+                                  }}
+                                  className="p-btn-sm mt-3 inline-flex cursor-pointer"
+                                >
+                                  + Buat Invoice Baru
+                                </button>
+                              </td>
+                            </tr>
+                          )}
                       </tbody>
                     </table>
+                  </div>
+
+                  <div
+                    className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+                    style={{ borderColor: "var(--p-border)" }}
+                  >
+                    <InvoiceStatusLegend compact />
+                    {recentPanelMode === "due" && (
+                      <span className="p-t10 p-muted">
+                        Prioritas jatuh tempo tercatat, lalu tagihan belum lunas
+                      </span>
+                    )}
                   </div>
                 </section>
               </div>
             </>
+          )}
+
+          {savedBanner && activeTab === "invoices" && (
+            <div
+              role="status"
+              className="p-t12 flex items-center justify-between gap-3 px-4 py-3"
+              style={{
+                borderRadius: "12px",
+                backgroundColor: "var(--p-status-ok-bg)",
+                border: "1px solid var(--p-status-ok-border)",
+                color: "var(--p-status-ok-text)",
+              }}
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <CheckCircle size={16} weight="fill" aria-hidden="true" />
+                <span>{savedBanner}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSavedBanner(null)}
+                aria-label="Tutup notifikasi"
+                className="p-muted hover:text-inherit"
+              >
+                <X size={14} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
           )}
 
           {activeTab === "invoices" && (
@@ -1072,6 +1350,64 @@ export function PortalDashboard() {
               category={category}
               initialQuery={invoiceSearchQuery}
               onCategoryChange={setCategory}
+              onCreateInvoice={() => {
+                setSavedBanner(null);
+                setSelectedInvoice(null);
+                setActiveTab("new-invoice");
+              }}
+              onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+            />
+          )}
+
+          {activeTab === "new-invoice" && (
+            <InvoiceFormView
+              data={data}
+              onSaveDraft={(draft: InvoiceDraft) => {
+                const created = buildInvoiceRecordFromDraft(
+                  draft,
+                  data.invoices.length
+                );
+                const nextList = [created, ...customInvoices];
+                customInvoicesMemoryFallback = nextList;
+                try {
+                  window.localStorage.setItem(
+                    CUSTOM_INVOICES_STORAGE_KEY,
+                    JSON.stringify(nextList)
+                  );
+                } catch {
+                  // Fallback relies on customInvoicesMemoryFallback
+                }
+                window.dispatchEvent(new Event(CUSTOM_INVOICES_EVENT));
+
+                const nextDetails: StoredCustomInvoice[] = [
+                  { record: created, draft },
+                  ...customInvoiceDetails.filter(
+                    (entry) => entry.record.invNo !== created.invNo
+                  ),
+                ];
+                customDetailsMemoryFallback = nextDetails;
+                try {
+                  window.localStorage.setItem(
+                    CUSTOM_INVOICE_DETAILS_STORAGE_KEY,
+                    JSON.stringify(nextDetails)
+                  );
+                } catch {
+                  // Fallback relies on customDetailsMemoryFallback
+                }
+                window.dispatchEvent(new Event(CUSTOM_INVOICE_DETAILS_EVENT));
+
+                setCategory("ALL");
+                setInvoiceSearchQuery("");
+                setSavedBanner(
+                  `Invoice ${created.invNo} untuk ${created.clientName} (${formatIdr(created.totalPiutang)}) berhasil disimpan.`
+                );
+                setSelectedInvoice(null);
+                setActiveTab("invoices");
+              }}
+              onDiscard={() => {
+                setSelectedInvoice(null);
+                setActiveTab("invoices");
+              }}
             />
           )}
 
@@ -1088,6 +1424,8 @@ export function PortalDashboard() {
           )}
 
               {activeTab === "account" && <AccountView />}
+                </>
+              )}
             </div>
           </PortalViewTransition>
         </main>

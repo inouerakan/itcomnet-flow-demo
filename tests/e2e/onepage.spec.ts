@@ -4,8 +4,8 @@ import { gotoSettled } from "./helpers";
 const SECTIONS = [
   { id: "about", title: "About us" },
   { id: "services", title: "Services" },
-  { id: "offices", title: "Our Office" },
-  { id: "experience", title: "Experience" },
+  { id: "offices", title: "Our Offices" },
+  { id: "experience", title: "Experiences" },
   { id: "partners", title: "Technology Partners" },
   { id: "contact", title: "Contact us" },
 ] as const;
@@ -99,14 +99,15 @@ test.describe("halaman tunggal", () => {
     await expect(page.locator("#offices-title")).toBeInViewport();
   });
 
-  test("Services: 8 layanan dan 8 kapabilitas, tanpa deskripsi kosong", async ({ page }) => {
+  test("Services: 8 layanan tanpa penomoran item dan 8 kapabilitas, tanpa deskripsi kosong", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("[data-service-panel]")).toHaveCount(8);
+    await expect(page.locator("[data-service-panel] .label-mono")).toHaveCount(0);
     await expect(page.locator("[data-capability]")).toHaveCount(8);
     await expect(page.locator("[data-service-panel] p:empty")).toHaveCount(0);
   });
 
-  test("Offices: tiga alamat HTML, telepon, Open in Maps", async ({ page }) => {
+  test("Offices: tiga alamat HTML, telepon, Open in Maps, serta galeri Workplace seragam", async ({ page }) => {
     await page.goto("/");
     const cards = page.locator("#addresses article");
     await expect(cards).toHaveCount(3);
@@ -115,11 +116,14 @@ test.describe("halaman tunggal", () => {
     await expect(maps).toHaveCount(3);
     await expect(maps.first()).toHaveAttribute("target", "_blank");
     await expect(maps.first()).toHaveAttribute("rel", /noopener/);
+    await expect(page.locator("#offices [data-photo]")).toHaveCount(3);
   });
 
-  test("Experience: 35 logo klien, PLN Nusantara Power 5 lokasi", async ({ page }) => {
+  test("Experience: 35 logo klien unik (marquee 3 baris + highlight), PLN Nusantara Power 5 lokasi", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("#experience img")).toHaveCount(35);
+    await expect(page.locator('#experience img:not([alt=""])')).toHaveCount(35);
+    await expect(page.locator("#experience [data-marquee-track]")).toHaveCount(3);
+    await expect(page.locator("#experience [data-marquee-item]")).toHaveCount(68);
     await expect(page.locator("#experience").getByRole("img", { name: "Pertamina" })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "UBP Saguling" })).toBeVisible();
   });
@@ -132,14 +136,16 @@ test.describe("halaman tunggal", () => {
     await expect(page.getByRole("button", { name: /Pause logos|Play logos/ })).toHaveCount(0);
   });
 
-  test("Contact: telepon, email, telepon tiap kantor", async ({ page }) => {
+  test("Contact: hanya telepon tiap kantor (telepon & email utama ada di footer)", async ({ page }) => {
     await page.goto("/");
     const contact = page.locator("#contact");
-    await expect(contact.getByRole("link", { name: /ardian@indohadetama\.co\.id/ })).toHaveAttribute(
+    await expect(contact.locator('a[href^="mailto:"]')).toHaveCount(0);
+    await expect(contact.getByRole("link", { name: "+62 22 5441 8755" })).toHaveAttribute("href", "tel:+622254418755");
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.getByRole("link", { name: /ardian@indohadetama\.co\.id/ })).toHaveAttribute(
       "href",
       "mailto:ardian@indohadetama.co.id",
     );
-    await expect(contact.getByRole("link", { name: "+62 22 5441 8755" })).toHaveAttribute("href", "tel:+622254418755");
   });
 
   test("404: chevron, judul, tautan Home", async ({ page }) => {

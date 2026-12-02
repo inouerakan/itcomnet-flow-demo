@@ -1,17 +1,16 @@
 import { Photo } from "@/components/ui/Photo";
 import { SectionHeader } from "@/components/ui/SectionHeader";
-import { SectionLabel } from "@/components/ui/SectionLabel";
 import { officePhotos } from "@/content/media";
 import { aboutCopy } from "@/content/pages";
 import { company } from "@/lib/content";
 
-/** 01 About: profil, Value for Money, foto ruang kerja. */
+/** 01 About: profil perusahaan dan foto interior resepsionis. */
 export function AboutSection() {
   return (
     <section id="about" aria-labelledby="about-title" className="scroll-mt-header pt-section focus:outline-none">
       <SectionHeader section="about" title={aboutCopy.title} titleId="about-title" />
 
-      <div className="site-container grid gap-10 pb-section md:grid-cols-8 lg:grid-cols-12">
+      <div className="site-container grid items-start gap-10 pb-section md:grid-cols-8 lg:grid-cols-12">
         <div className="flex max-w-prose flex-col gap-6 md:col-span-5 lg:col-span-7">
           {company.about.map((paragraph, index) =>
             index === 0 ? (
@@ -28,30 +27,13 @@ export function AboutSection() {
         <Photo
           motion="reveal"
           media={officePhotos.interior}
-          sizes="(min-width: 1024px) 40vw, (min-width: 768px) 37vw, 100vw"
-          className="w-full md:col-span-3 lg:col-span-5"
+          cover
+          aspectRatio={1}
+          objectPosition="top"
+          maxHeight="72svh"
+          sizes="(min-width: 1024px) 36vw, (min-width: 768px) 34vw, 100vw"
+          className="aspect-square w-full md:col-span-3 md:justify-self-end lg:col-span-5"
         />
-      </div>
-
-      {/* Value for Money — selebar layar, latar ink */}
-      <div data-surface="dark" className="relative z-[1] overflow-hidden bg-ink py-16 text-paper md:py-24">
-        <div className="site-container">
-          <p className="label-mono text-orange">{aboutCopy.valueLabel}</p>
-          <h3 className="mt-4 text-h1" data-reveal="drift">
-            {aboutCopy.valueStatement}
-          </h3>
-        </div>
-      </div>
-
-      <div className="site-container py-section">
-        <SectionLabel>{aboutCopy.photosLabel}</SectionLabel>
-        <ul className="mt-10 grid gap-4 md:grid-cols-3">
-          {officePhotos.workspaces.map((photo) => (
-            <li key={photo.src}>
-              <Photo motion="parallax" media={photo} sizes="(min-width: 768px) 33vw, 100vw" className="w-full" />
-            </li>
-          ))}
-        </ul>
       </div>
     </section>
   );

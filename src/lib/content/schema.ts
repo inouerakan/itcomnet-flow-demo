@@ -15,6 +15,7 @@ export const officeSchema = z.object({
   lon: z.number().min(-180).max(180),
   address: z.string().min(1),
   phone: z.string().min(1),
+  contactPerson: z.string().min(1).optional(),
   zoomWidth: z.number().positive(),
   x: z.number(),
   y: z.number(),

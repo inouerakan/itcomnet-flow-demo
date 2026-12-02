@@ -1,3 +1,4 @@
+import { LogoMarquee } from "@/components/motion/LogoMarquee";
 import { SiteChips } from "@/components/motion/SiteChips";
 import { LogoTile } from "@/components/ui/LogoTile";
 import { SectionHeader } from "@/components/ui/SectionHeader";
@@ -5,27 +6,42 @@ import { experienceCopy } from "@/content/pages";
 import { clients } from "@/lib/content";
 import { slugify } from "@/lib/content/text";
 
-const tileSizes = "(min-width: 1024px) 12vw, (min-width: 768px) 17vw, 34vw";
+function splitIntoRows<T>(items: readonly T[], rowCount: number): T[][] {
+  const rows: T[][] = [];
+  let start = 0;
+  for (let i = 0; i < rowCount; i++) {
+    const remainingItems = items.length - start;
+    const remainingRows = rowCount - i;
+    const size = Math.ceil(remainingItems / remainingRows);
+    rows.push(items.slice(start, start + size));
+    start += size;
+  }
+  return rows;
+}
 
-/** 04 Experience: klien dengan beberapa lokasi disorot, lalu grid semua logo klien. */
+/**
+ * 04 Experiences: klien dengan beberapa lokasi disorot (ukuran tile seragam Partners),
+ * lalu 34 logo klien lainnya ditampilkan dalam 3 baris marquee berlawanan arah.
+ */
 export function ExperienceSection() {
   const highlighted = clients.filter((client) => client.sites && client.sites.length > 0);
   const others = clients.filter((client) => !client.sites || client.sites.length === 0);
+  const rows = splitIntoRows(others, 3);
 
   return (
     <section id="experience" aria-labelledby="experience-title" className="scroll-mt-header pt-section focus:outline-none">
       <SectionHeader section="experience" title={experienceCopy.title} titleId="experience-title" />
 
       {highlighted.map((client) => (
-        <div key={client.name} className="site-container pb-12">
-          <div className="grid items-center gap-8 border-y border-ink py-8 md:grid-cols-8 lg:grid-cols-12">
+        <div key={client.name} className="site-container pb-10">
+          <div className="flex flex-col items-start gap-8 border-y border-ink py-8 md:flex-row md:items-center">
             <LogoTile
               name={client.name}
               logo={client.logo}
-              sizes="(min-width: 768px) 25vw, 60vw"
-              className="max-w-xs md:col-span-3"
+              sizes="12rem"
+              className="h-28 w-42 shrink-0 !p-6 md:h-32 md:w-48 md:!p-8"
             />
-            <div className="md:col-span-5 lg:col-span-8">
+            <div className="min-w-0 flex-1">
               <h3 id={`client-${slugify(client.name)}`} className="text-h3">
                 {client.name}
               </h3>
@@ -36,13 +52,7 @@ export function ExperienceSection() {
       ))}
 
       <div className="site-container pb-section">
-        <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-6" data-reveal="batch">
-          {others.map((client) => (
-            <li key={client.name}>
-              <LogoTile name={client.name} logo={client.logo} sizes={tileSizes} />
-            </li>
-          ))}
-        </ul>
+        <LogoMarquee rows={rows} />
       </div>
     </section>
   );

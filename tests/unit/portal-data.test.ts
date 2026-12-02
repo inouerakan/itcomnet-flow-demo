@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildInvoiceRecordFromDraft,
   buildInvoicesCsv,
   computeClientSummary,
   computeDashboardMetrics,
   computeDivisionOverview,
   computeFleetSummary,
+  computeInvoiceTotals,
   computeSalesLeaderboard,
   computeSalesPersonDetail,
   formatCompactIdr,
   formatIdr,
+  formatTerbilangIdr,
+  getInvoiceStatusMeta,
   getPortalData,
+  getUpcomingDueInvoices,
+  INVOICE_STATUS_LEGEND,
+  invoiceDraftSchema,
 } from "@/lib/portal/data";
 
 describe("Portal Sales Recap & Fleet Data", () => {
@@ -135,5 +142,170 @@ describe("Portal Sales Recap & Fleet Data", () => {
     const ronaldMay = computeSalesPersonDetail(data, "Ronald Prakoso Putra", "2026-05");
     expect(ronaldMay.targetForScope).toBe(100_000_000);
     expect(ronaldMay.activeMonthLabel).toBe("May 2026");
+  });
+
+  it("validates invoice draft schema, computes taxes/totals, and converts to InvoiceRecord", () => {
+    const sampleDraft = invoiceDraftSchema.parse({
+      customer: "INDONESIA COMNET PLUS, PT",
+      paymentTerms: "30 Days",
+      noFakturPajak: "010.000-26.00000123",
+      tglFakturPajak: "2026-12-02",
+      invoiceDate: "2026-12-02",
+      dueDate: "2027-01-01",
+      salesperson: "Ronald Prakoso Putra",
+      salesChannel: "ICT",
+      ttd: "Yuzda Aulia Azhar, S.E",
+      lines: [
+        {
+          id: "line-1",
+          product: "Cisco Switch Catalyst",
+          description: "Pengadaan perangkat jaringan",
+          account: "410000 Pendapatan Jasa ICT",
+          analyticAccount: "ICT",
+          analyticTags: ["Core", "Bandung"],
+          quantity: 2,
+          uom: "Unit(s)",
+          unitPrice: 5_000_000,
+          discountPercent: 10,
+          taxes: ["PPN 11%"],
+        },
+      ],
+    });
+
+    const totals = computeInvoiceTotals(sampleDraft.lines);
+    expect(totals.untaxedAmount).toBe(9_000_000);
+    expect(totals.ppnAmount).toBe(990_000);
+    expect(totals.total).toBe(9_990_000);
+
+    const record = buildInvoiceRecordFromDraft(sampleDraft, data.invoices.length);
+    expect(record.product).toBe("ICT");
+    expect(record.nettSales).toBe(9_000_000);
+    expect(record.totalPiutang).toBe(9_990_000);
+    expect(record.clientName).toBe("INDONESIA COMNET PLUS, PT");
+
+    // Rejects incomplete invoice items (missing product or zero unitPrice)
+    const invalidDraft = invoiceDraftSchema.safeParse({
+      customer: "PT Contoh Invalid",
+      invoiceDate: "2026-12-02",
+      salesperson: "Bono",
+      salesChannel: "Sales",
+      ttd: "Yuzda Aulia Azhar, S.E",
+      lines: [
+        {
+          id: "line-empty",
+          product: "",
+          account: "400000 Pendapatan Usaha",
+          quantity: 1,
+          uom: "Unit(s)",
+          unitPrice: 0,
+          discountPercent: 0,
+        },
+      ],
+    });
+    expect(invalidDraft.success).toBe(false);
+  });
+
+  it("formats Indonesian terbilang words accurately", () => {
+    expect(formatTerbilangIdr(0)).toBe("NOL RUPIAH");
+    expect(formatTerbilangIdr(1_000)).toBe("SERIBU RUPIAH");
+    expect(formatTerbilangIdr(11_500)).toBe("SEBELAS RIBU LIMA RATUS RUPIAH");
+    expect(formatTerbilangIdr(4_983_900)).toBe(
+      "EMPAT JUTA SEMBILAN RATUS DELAPAN PULUH TIGA RIBU SEMBILAN RATUS RUPIAH"
+    );
+    expect(formatTerbilangIdr(1_200_000_000)).toBe("SATU MILIAR DUA RATUS JUTA RUPIAH");
+  });
+
+  it("derives clean invoice status metadata and workflow steps", () => {
+    const base = {
+      invNo: "INV/2026/01/001",
+      invDate: "2026-01-15",
+      clientName: "PT Klien",
+      projectSite: "Bandung",
+      projectName: "Proyek",
+      product: "ICT" as const,
+      salesPerson: "Ronald Prakoso Putra",
+      nettSales: 10_000_000,
+      dpp: 10_000_000,
+      ppn: 1_100_000,
+      pph: 0,
+      totalPiutang: 11_100_000,
+      totalDiterima: 0,
+    };
+
+    expect(getInvoiceStatusMeta({ ...base, nettSales: 0, totalPiutang: 0 })).toMatchObject({
+      label: "Draft",
+      badgeClass: "p-badge-warn",
+      rowClass: "p-row-draft",
+      activeStep: 1,
+    });
+    expect(getInvoiceStatusMeta(base)).toMatchObject({
+      label: "Terbit",
+      badgeClass: "p-badge-muted",
+      rowClass: "p-row-terbit",
+      activeStep: 2,
+    });
+    expect(getInvoiceStatusMeta({ ...base, totalDiterima: 5_000_000 })).toMatchObject({
+      label: "Tercatat",
+      badgeClass: "p-badge-ok",
+      rowClass: "",
+      activeStep: 3,
+    });
+    expect(getInvoiceStatusMeta({ ...base, totalDiterima: 11_100_000 })).toMatchObject({
+      label: "Lunas",
+      badgeClass: "p-badge-ok",
+      rowClass: "p-row-lunas",
+      activeStep: 4,
+      progressRatio: 1,
+    });
+    expect(INVOICE_STATUS_LEGEND.map((item) => item.status)).toEqual([
+      "Tercatat",
+      "Lunas",
+      "Terbit",
+      "Draft",
+    ]);
+  });
+
+  it("prioritizes explicit due dates nearest first, then unpaid invoices without due date", () => {
+    const base = {
+      invDate: "2026-12-01",
+      clientName: "PT Klien",
+      projectSite: "Bandung",
+      projectName: "Proyek",
+      product: "ICT" as const,
+      salesPerson: "Bono",
+      nettSales: 10_000_000,
+      dpp: 10_000_000,
+      ppn: 1_100_000,
+      pph: 0,
+      totalPiutang: 11_100_000,
+      totalDiterima: 0,
+    };
+
+    const upcoming = getUpcomingDueInvoices([
+      { ...base, invNo: "INV-LATER", dueDate: "2027-02-01" },
+      { ...base, invNo: "INV-PAID", dueDate: "2026-12-10", totalDiterima: 11_100_000 },
+      { ...base, invNo: "INV-SOON", dueDate: "2026-12-20", totalDiterima: 1_100_000 },
+      { ...base, invNo: "INV-TERBIT-NO-DUE", invDate: "2026-11-15" },
+      { ...base, invNo: "INV-PARTIAL-NO-DUE", totalDiterima: 6_100_000 },
+    ]);
+
+    expect(upcoming.map((item) => item.invoice.invNo)).toEqual([
+      "INV-SOON",
+      "INV-LATER",
+      "INV-TERBIT-NO-DUE",
+      "INV-PARTIAL-NO-DUE",
+    ]);
+    expect(upcoming.map((item) => item.hasExplicitDueDate)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(upcoming.map((item) => item.remainingDue)).toEqual([
+      10_000_000,
+      11_100_000,
+      11_100_000,
+      5_000_000,
+    ]);
   });
 });

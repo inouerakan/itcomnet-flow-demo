@@ -10,9 +10,6 @@ export const heroCopy = {
 
 export const aboutCopy = {
   title: "About us",
-  valueLabel: "Principle",
-  valueStatement: "Value for Money",
-  photosLabel: "Workplace",
   legal: {
     id: "legal",
     label: "Legal",
@@ -33,7 +30,8 @@ export const servicesCopy = {
 } as const;
 
 export const officesCopy = {
-  title: "Our Office",
+  title: "Our Offices",
+  workplaceLabel: "Workplace",
   listTitle: "Addresses",
   openInMaps: "Open in Maps",
   approximateNote: "Map positions are approximate.",
@@ -45,7 +43,7 @@ export const officesCopy = {
 } as const;
 
 export const experienceCopy = {
-  title: "Experience",
+  title: "Experiences",
   sitesLabel: "Sites",
 } as const;
 
@@ -55,8 +53,6 @@ export const partnersCopy = {
 
 export const contactCopy = {
   title: "Contact us",
-  phoneLabel: "Phone",
-  emailLabel: "Email",
   officesTitle: "Office phones",
 } as const;
 
@@ -69,7 +65,7 @@ export const notFoundCopy = {
 export const loginCopy = {
   sectionNumber: "STAFF",
   sectionLabel: "Portal",
-  title: "Staff Login",
+  title: "Login",
   subtitle: "Sign in with your internal staff credentials.",
   backHome: "Back to Home",
   emailLabel: "Email",

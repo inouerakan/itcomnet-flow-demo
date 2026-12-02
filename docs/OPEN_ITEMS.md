@@ -54,6 +54,7 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 - [ ] Izin menampilkan logo klien dan partner di web publik.
 - [ ] Titik koordinat tiga kantor dari Google Maps.
 - [ ] Nomor telepon: kontak umum `+62 821 200 222 42` dan telepon Bandung `+62 22 5441 8755` sudah benar?
+- [ ] Pemegang nomor telepon tiap kantor (`contactPerson` di `src/content/company.json` pada Bandung, Cirebon, Yogyakarta) masih memakai nama sementara atas permintaan pemilik; perlu diganti dengan nama PIC resmi sebelum rilis.
 - [ ] Email publik: tetap `ardian@indohadetama.co.id` atau alamat umum (info@…)?
 - [ ] Persetujuan perbaikan teks (PROJECT_CONTEXT.md).
 - [ ] Deskripsi singkat tiap layanan (saat ini memakai draf penjelasan umum di `src/content/company.json` atas persetujuan sementara; perlu konfirmasi final dari klien).
@@ -61,6 +62,8 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 
 ## Catatan Portal Sales Recap (27 Nov 2026)
 - [ ] Komponen **Cash Out** pada `/portal` saat ini baru bersumber dari biaya operasional Armada & Pajak (`Sheet5` di `ITCOM_-_SALES_RECAP_11_november.xlsx`, Rp 97.048.374 Jan–Jul 2026, lintas-regional belum dipetakan per divisi). Rekap pengeluaran operasional umum (OPEX, gaji, pengadaan/COGS proyek) perlu dilengkapi dari keuangan internal.
+- [ ] **NPWP & Rekening Bank di dokumen cetak FAKTUR (`/portal`)** masih dikosongkan (`—`) sesuai instruksi pemilik proyek; konfirmasi NPWP resmi dan nomor rekening bank resmi PT. ITCOM NET INDOHADETAMA sebelum dokumen cetak dipakai operasional.
+- [ ] Kolom **Due Date (Tanggal Jatuh Tempo)** belum tersedia di sumber Excel `ITCOM_-_SALES_RECAP_11_november.xlsx`; tampilan *Jatuh Tempo Terdekat* pada dasbor memprioritaskan invoice yang memiliki `Due Date` tercatat, lalu menampilkan invoice belum lunas lainnya (ditandai `Jatuh tempo —`).
 - [ ] Ejaan nama klien yang dibaca dari logo (mis. Emerald, Sari Ater Kamboti).
 - [ ] Judul KBLI dicocokkan dengan NIB terbaru.
 - [ ] Domain dan hosting.

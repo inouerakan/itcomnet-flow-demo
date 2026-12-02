@@ -201,30 +201,29 @@ test.describe("motion aktif", () => {
     await expect(button).toBeInViewport();
   });
 
-  test("header bertema terang di atas hero, gelap di atas blok Value for Money", async ({ page }) => {
+  test("About & Offices: foto about muat di viewport dan tiga foto workplace tingginya seragam", async ({ page }) => {
+    await gotoSettled(page, "/");
+    const vh = page.viewportSize()!.height;
+    const aboutPhotoBox = await page.locator("#about [data-photo]").boundingBox();
+    expect(aboutPhotoBox!.height).toBeLessThanOrEqual(vh);
+
+    if (isDesktop(page)) {
+      const workplaceBoxes = await page
+        .locator("#offices [data-photo]")
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+      expect(workplaceBoxes).toHaveLength(3);
+      expect(Math.abs(workplaceBoxes[1]! - workplaceBoxes[0]!)).toBeLessThan(2);
+      expect(Math.abs(workplaceBoxes[2]! - workplaceBoxes[0]!)).toBeLessThan(2);
+    }
+  });
+
+  test("header bertema gelap di atas intro, terang di atas seksi terang", async ({ page }) => {
     await gotoSettled(page, "/");
     const header = page.locator("[data-site-header]");
     await expect(header).toHaveAttribute("data-tone", "light");
-    const darkBlock = page.locator('#about [data-surface="dark"]');
-    await darkBlock.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
-    await expect(header).toHaveAttribute("data-tone", "dark");
-  });
-
-  test("Value for Money masuk dari kanan dan berhenti di posisinya", async ({ page }) => {
-    await gotoSettled(page, "/");
-    const text = page.getByRole("heading", { name: "Value for Money" });
-    const block = text.locator("xpath=ancestor::*[@data-surface='dark'][1]");
-    const top = await block.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
-    const vh = page.viewportSize()!.height;
-    // Blok baru masuk dari bawah layar: teks masih jauh di kanan.
-    await page.evaluate((y) => window.scrollTo(0, y), Math.round(top - vh * 0.9));
-    await page.waitForTimeout(600);
-    const early = await text.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
-    expect(early).toBeGreaterThan(50);
-    // Blok di tengah layar: teks sudah di posisi aslinya.
-    const height = await block.evaluate((el) => (el as HTMLElement).offsetHeight);
-    await page.evaluate((y) => window.scrollTo(0, y), Math.round(top + height / 2 - vh / 2 + 40));
-    await expect.poll(() => text.evaluate((el) => Math.round(new DOMMatrix(getComputedStyle(el).transform).m41))).toBe(0);
+    const about = page.locator("#about");
+    await about.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
+    await expect(header).toHaveAttribute("data-tone", "light");
   });
 
   test("tautan lama /offices mendarat di peta", async ({ page }) => {

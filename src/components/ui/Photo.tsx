@@ -16,6 +16,9 @@ export function Photo({
   eager = false,
   motion,
   cover = false,
+  maxHeight,
+  aspectRatio,
+  objectPosition = "center",
 }: {
   media: Media;
   sizes: string;
@@ -24,8 +27,18 @@ export function Photo({
   motion?: "reveal" | "parallax";
   /** Isi penuh wadah (untuk rasio seragam seperti `aspect-video` di grid). */
   cover?: boolean;
+  /** Batasi tinggi proporsional ke tinggi viewport tanpa memotong foto. */
+  maxHeight?: string;
+  /** Rasio lebar/tinggi wadah saat `cover` + `maxHeight` dipakai bersama (mis. `1` untuk `1:1`). */
+  aspectRatio?: number;
+  /** Posisi fokus gambar saat memakai `cover`. */
+  objectPosition?: "center" | "top";
 }) {
   const baseScale = media.roundedCorners ? ROUNDED_CROP_SCALE : 1;
+  const ratioExpression = aspectRatio ? String(aspectRatio) : `${media.width} / ${media.height}`;
+  const maxWidth = maxHeight
+    ? `min(${media.width}px, calc(${maxHeight} * ${ratioExpression}))`
+    : media.width;
   return (
     <div
       data-photo=""
@@ -33,7 +46,7 @@ export function Photo({
       data-reveal={motion === "reveal" ? "image" : undefined}
       data-parallax={motion === "parallax" ? "" : undefined}
       className={`overflow-hidden bg-line ${className}`}
-      style={{ maxWidth: media.width }}
+      style={{ maxWidth }}
     >
       <Image
         src={media.src}
@@ -42,7 +55,11 @@ export function Photo({
         alt={media.alt}
         sizes={sizes}
         loading={eager ? "eager" : "lazy"}
-        className={cover ? "block h-full w-full object-cover" : "block h-auto w-full"}
+        className={
+          cover
+            ? `block h-full w-full object-cover ${objectPosition === "top" ? "object-top" : "object-center"}`
+            : "block h-auto w-full"
+        }
         style={baseScale === 1 ? undefined : { transform: `scale(${baseScale})` }}
       />
     </div>

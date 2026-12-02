@@ -5,6 +5,7 @@ import {
   CaretLeft,
   CaretRight,
   MagnifyingGlass,
+  Plus,
   ShieldCheck,
   Truck,
   User,
@@ -18,6 +19,8 @@ import {
   formatIdr,
   formatPercent,
   formatShortAxisIdr,
+  getInvoiceStatusMeta,
+  INVOICE_STATUS_LEGEND,
   type CategoryFilter,
   type InvoiceRecord,
   type PortalData,
@@ -106,11 +109,52 @@ function NumberedPagination({
   );
 }
 
+export function InvoiceStatusLegend({
+  compact = false,
+}: {
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center ${
+        compact ? "gap-x-3.5 gap-y-1.5" : "gap-x-5 gap-y-2"
+      }`}
+      aria-label="Legenda warna status invoice"
+    >
+      {!compact && (
+        <span className="p-t11 p-muted font-medium">Keterangan status:</span>
+      )}
+      {INVOICE_STATUS_LEGEND.map((item) => (
+        <span
+          key={item.status}
+          title={item.description}
+          className={`inline-flex items-center gap-1.5 ${
+            compact ? "p-t10" : "p-t11"
+          }`}
+        >
+          <span
+            className={`p-legend-swatch ${item.swatchClass}`}
+            aria-hidden="true"
+          />
+          <span className="p-ink font-medium">{item.label}</span>
+          {!compact && (
+            <span className="p-muted hidden sm:inline">
+              — {item.description}
+            </span>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 interface InvoicesViewProps {
   invoices: InvoiceRecord[];
   category: CategoryFilter;
   initialQuery?: string;
   onCategoryChange: (cat: CategoryFilter) => void;
+  onCreateInvoice?: () => void;
+  onSelectInvoice?: (invoice: InvoiceRecord) => void;
 }
 
 export function InvoicesView({
@@ -118,6 +162,8 @@ export function InvoicesView({
   category,
   initialQuery = "",
   onCategoryChange,
+  onCreateInvoice,
+  onSelectInvoice,
 }: InvoicesViewProps) {
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
@@ -128,7 +174,7 @@ export function InvoicesView({
     customTotalWidth: invTableWidth,
     startResize: startInvResize,
     resetColumn: resetInvCol,
-  } = useResizableColumns([130, 96, 200, 125, 76, 145, 118, 118]);
+  } = useResizableColumns([134, 96, 200, 130, 76, 152, 120, 120]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -169,25 +215,38 @@ export function InvoicesView({
           />
         </div>
 
-        <div
-          className="p-filter-group"
-          role="group"
-          aria-label="Filter kategori produk"
-        >
-          {CATEGORY_FILTERS.map((cat) => (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className="p-filter-group"
+            role="group"
+            aria-label="Filter kategori produk"
+          >
+            {CATEGORY_FILTERS.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                data-active={category === cat}
+                onClick={() => {
+                  onCategoryChange(cat);
+                  setPage(1);
+                }}
+                className="p-filter-pill"
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {onCreateInvoice && (
             <button
-              key={cat}
               type="button"
-              data-active={category === cat}
-              onClick={() => {
-                onCategoryChange(cat);
-                setPage(1);
-              }}
-              className="p-filter-pill"
+              onClick={onCreateInvoice}
+              className="p-btn-save"
             >
-              {cat}
+              <Plus size={13} weight="bold" aria-hidden="true" />
+              <span>Buat Invoice</span>
             </button>
-          ))}
+          )}
         </div>
       </div>
 
@@ -275,34 +334,59 @@ export function InvoicesView({
               </tr>
             </thead>
             <tbody className="p-table-body">
-              {pageItems.map((inv, idx) => (
-                <tr key={`${inv.invNo}-${idx}`}>
-                  <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium tabular-nums">
-                    {inv.invNo}
-                  </td>
-                  <td className="p-t12 p-muted truncate px-3 py-2.5 tabular-nums">
-                    {inv.invDate}
-                  </td>
-                  <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
-                    {inv.clientName}
-                  </td>
-                  <td className="p-t12 p-charcoal truncate px-3 py-2.5">
-                    {inv.projectName || "—"}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span className="p-chip">{inv.product}</span>
-                  </td>
-                  <td className="p-t12 p-charcoal truncate px-3 py-2.5">
-                    {inv.salesPerson}
-                  </td>
-                  <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                    {formatIdr(inv.nettSales)}
-                  </td>
-                  <td className="p-t12 p-muted truncate px-3 py-2.5 text-right tabular-nums">
-                    {formatIdr(inv.totalPiutang)}
-                  </td>
-                </tr>
-              ))}
+              {pageItems.map((inv, idx) => {
+                const statusMeta = getInvoiceStatusMeta(inv);
+
+                return (
+                  <tr
+                    key={`${inv.invNo}-${idx}`}
+                    title={`Status: ${statusMeta.label}`}
+                    onClick={onSelectInvoice ? () => onSelectInvoice(inv) : undefined}
+                    onKeyDown={
+                      onSelectInvoice
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectInvoice(inv);
+                            }
+                          }
+                        : undefined
+                    }
+                    tabIndex={onSelectInvoice ? 0 : undefined}
+                    className={[
+                      onSelectInvoice ? "cursor-pointer" : "",
+                      statusMeta.rowClass,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium tabular-nums">
+                      {inv.invNo}
+                    </td>
+                    <td className="p-t12 p-muted truncate px-3 py-2.5 tabular-nums">
+                      {inv.invDate}
+                    </td>
+                    <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
+                      {inv.clientName}
+                    </td>
+                    <td className="p-t12 p-charcoal truncate px-3 py-2.5">
+                      {inv.projectName || "—"}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="p-chip">{inv.product}</span>
+                    </td>
+                    <td className="p-t12 p-charcoal truncate px-3 py-2.5">
+                      {inv.salesPerson}
+                    </td>
+                    <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
+                      {formatIdr(inv.nettSales)}
+                    </td>
+                    <td className="p-t12 p-muted truncate px-3 py-2.5 text-right tabular-nums">
+                      {formatIdr(inv.totalPiutang)}
+                    </td>
+                  </tr>
+                );
+              })}
               {pageItems.length === 0 && (
                 <tr>
                   <td colSpan={8} className="p-t13 p-muted px-4 py-10 text-center">
@@ -320,6 +404,10 @@ export function InvoicesView({
           summaryText={`Hal ${safePage} / ${totalPages} · ${filtered.length} invoice`}
           onPageChange={setPage}
         />
+      </div>
+
+      <div className="px-1">
+        <InvoiceStatusLegend />
       </div>
     </div>
   );

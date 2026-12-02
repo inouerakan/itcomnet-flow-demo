@@ -14,11 +14,14 @@ import {
   formatCompactIdr,
   formatIdr,
   formatPercent,
+  getInvoiceStatusMeta,
   type DivisionCode,
+  type InvoiceRecord,
   type PortalData,
   type QuarterFilter,
 } from "@/lib/portal/data";
 import { PORTAL_EASE, m } from "./PortalMotion";
+import { InvoiceStatusLegend } from "./PortalSubViews";
 
 interface DivisionDashboardProps {
   data: PortalData;
@@ -26,6 +29,7 @@ interface DivisionDashboardProps {
   onOpenInvoices: () => void;
   onOpenSalesTargets: () => void;
   onSelectSalesPerson: (salesPerson: string) => void;
+  onSelectInvoice?: (invoice: InvoiceRecord) => void;
 }
 
 const DIVISION_DESCRIPTIONS: Record<DivisionCode, string> = {
@@ -51,6 +55,7 @@ export function DivisionDashboard({
   onOpenInvoices,
   onOpenSalesTargets,
   onSelectSalesPerson,
+  onSelectInvoice,
 }: DivisionDashboardProps) {
   const [selectedQuarter, setSelectedQuarter] = useState<QuarterFilter>("ALL");
   const [hoveredQuarter, setHoveredQuarter] = useState<string | null>(null);
@@ -500,15 +505,23 @@ export function DivisionDashboard({
             </button>
           </div>
 
-          <div className="flex-1 overflow-hidden">
-            <div className="divide-y" style={{ borderColor: "var(--p-border)" }}>
+          <div className="flex-1 overflow-y-auto">
+            <div className="space-y-1.5">
               {visibleInvoices.map((inv, idx) => {
-                const hasPayment = inv.totalDiterima > 0;
+                const statusMeta = getInvoiceStatusMeta(inv);
                 return (
-                  <div
+                  <button
                     key={`${inv.invNo}-${idx}`}
-                    className="p-list-row flex items-center justify-between gap-2.5 py-2"
-                    style={{ borderColor: "var(--p-border)" }}
+                    type="button"
+                    title={`Status: ${statusMeta.label}`}
+                    onClick={() => onSelectInvoice?.(inv)}
+                    className={[
+                      "p-list-row flex w-full items-center justify-between gap-2.5 py-2 text-left",
+                      onSelectInvoice ? "cursor-pointer" : "",
+                      statusMeta.rowClass,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
@@ -532,15 +545,10 @@ export function DivisionDashboard({
                       </div>
                     </div>
 
-                    <div className="shrink-0 text-right">
-                      <span className={hasPayment ? "p-badge-ok" : "p-badge-muted"}>
-                        {hasPayment ? "Tercatat" : "Terbit"}
-                      </span>
-                      <p className="p-t11 p-ink mt-0.5 font-semibold tabular-nums">
-                        {formatIdr(inv.nettSales)}
-                      </p>
-                    </div>
-                  </div>
+                    <p className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
+                      {formatIdr(inv.nettSales)}
+                    </p>
+                  </button>
                 );
               })}
 
@@ -552,9 +560,16 @@ export function DivisionDashboard({
             </div>
           </div>
 
+          <div
+            className="border-t py-2"
+            style={{ borderColor: "var(--p-border)" }}
+          >
+            <InvoiceStatusLegend compact />
+          </div>
+
           {/* Fixed footer pagination (1, 2, 3...) */}
           <div
-            className="mt-auto flex items-center justify-between border-t pt-2.5"
+            className="flex items-center justify-between border-t pt-2.5"
             style={{ borderColor: "var(--p-border)" }}
           >
             <span className="p-t11 p-muted tabular-nums">

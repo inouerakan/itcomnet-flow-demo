@@ -54,7 +54,7 @@ test.describe("kerangka situs (Fase 0)", () => {
     await expect(dialog.getByRole("link", { name: /About/ })).toBeVisible();
 
     // Semua isi menu terjangkau (dialog bisa digulir bila layar pendek).
-    const login = dialog.getByRole("link", { name: "Staff Login" });
+    const login = dialog.getByRole("link", { name: "Login" });
     await login.scrollIntoViewIfNeeded();
     await expect(login).toBeInViewport();
 

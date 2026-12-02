@@ -18,6 +18,7 @@ export const invoiceRecordSchema = z.object({
   pph: z.number(),
   totalPiutang: z.number(),
   totalDiterima: z.number(),
+  dueDate: z.string().optional(),
 });
 
 export const fleetRecordSchema = z.object({
@@ -1050,4 +1051,441 @@ export function computeSalesPersonDetail(
     topClients: allClients.slice(0, 5),
     recentInvoices,
   };
+}
+
+export const PAYMENT_TERMS_OPTIONS = [
+  { label: "Immediate Payment", days: 0 },
+  { label: "15 Days", days: 15 },
+  { label: "30 Days", days: 30 },
+  { label: "45 Days", days: 45 },
+  { label: "60 Days", days: 60 },
+  { label: "End of Following Month", days: 30 },
+] as const;
+
+export const SALES_CHANNEL_OPTIONS = [
+  "Sales",
+  "ICT",
+  "MS",
+  "FOA",
+] as const;
+
+export const ACCOUNT_OPTIONS = [
+  "400000 Pendapatan Usaha",
+  "410000 Pendapatan Jasa ICT",
+  "410100 Pendapatan Managed Service",
+  "410200 Pendapatan Fiber Optic Access",
+] as const;
+
+export const UOM_OPTIONS = [
+  "Unit(s)",
+  "Pcs",
+  "Set",
+  "Lot",
+  "Paket",
+  "Bulan",
+  "Meter",
+] as const;
+
+export const TAX_OPTIONS = [
+  { id: "PPN 11%", label: "PPN 11%", rate: 0.11, kind: "ppn" as const },
+  { id: "PPN 12%", label: "PPN 12%", rate: 0.12, kind: "ppn" as const },
+  { id: "PPh 23 (-2%)", label: "PPh 23 (-2%)", rate: -0.02, kind: "pph" as const },
+  { id: "Non-Pajak", label: "Non-Pajak", rate: 0, kind: "none" as const },
+] as const;
+
+export const TTD_OPTIONS = [
+  "Yuzda Aulia Azhar, S.E",
+  "Ardian",
+  "Ronald Prakoso Putra",
+  "M Azhar Ramadhan",
+] as const;
+
+export const invoiceLineDraftSchema = z.object({
+  id: z.string(),
+  product: z.string().trim().min(1, "Product pada Invoice Lines wajib diisi"),
+  description: z.string().trim().optional().default(""),
+  account: z.string().trim().min(1, "Account wajib dipilih"),
+  analyticAccount: z.string().trim().optional().default(""),
+  analyticTags: z.array(z.string().trim().min(1)).default([]),
+  quantity: z.number().min(1, "Quantity minimal 1"),
+  uom: z.string().trim().min(1),
+  unitPrice: z.number().positive("Unit Price harus lebih dari Rp 0"),
+  discountPercent: z.number().min(0).max(100),
+  taxes: z.array(z.string()).default([]),
+});
+
+export const invoiceDraftSchema = z.object({
+  customer: z.string().trim().min(1, "Customer wajib dipilih atau diisi"),
+  paymentTerms: z.string().trim().optional().default(""),
+  noFakturPajak: z.string().trim().optional().default(""),
+  tglFakturPajak: z.string().trim().optional().default(""),
+  invoiceDate: z.string().trim().min(1, "Invoice Date wajib diisi"),
+  dueDate: z.string().trim().optional().default(""),
+  salesperson: z.string().trim().min(1, "Salesperson wajib dipilih"),
+  salesChannel: z.string().trim().min(1, "Sales Channel wajib dipilih"),
+  ttd: z.string().trim().min(1, "TTD wajib dipilih"),
+  lines: z.array(invoiceLineDraftSchema).min(1, "Minimal 1 baris item invoice"),
+  reference: z.string().trim().optional().default(""),
+  journal: z.string().trim().optional().default("Customer Invoices (IDR)"),
+  paymentReference: z.string().trim().optional().default(""),
+  internalNote: z.string().trim().optional().default(""),
+});
+
+export type InvoiceLineDraft = z.infer<typeof invoiceLineDraftSchema>;
+export type InvoiceDraft = z.infer<typeof invoiceDraftSchema>;
+
+export function computeLineSubtotal(line: Pick<InvoiceLineDraft, "quantity" | "unitPrice" | "discountPercent">): number {
+  const gross = Math.max(0, line.quantity) * Math.max(0, line.unitPrice);
+  const clampedDiscount = Math.min(100, Math.max(0, line.discountPercent));
+  return Math.round(gross * (1 - clampedDiscount / 100));
+}
+
+export function computeInvoiceTotals(lines: readonly InvoiceLineDraft[]): {
+  untaxedAmount: number;
+  taxAmount: number;
+  ppnAmount: number;
+  pphAmount: number;
+  total: number;
+} {
+  let untaxedAmount = 0;
+  let ppnAmount = 0;
+  let pphAmount = 0;
+
+  for (const line of lines) {
+    const subtotal = computeLineSubtotal(line);
+    untaxedAmount += subtotal;
+    for (const taxId of line.taxes) {
+      const tax = TAX_OPTIONS.find((t) => t.id === taxId);
+      if (!tax || tax.rate === 0) continue;
+      if (tax.kind === "ppn") {
+        ppnAmount += Math.round(subtotal * tax.rate);
+      } else if (tax.kind === "pph") {
+        pphAmount += Math.round(subtotal * tax.rate);
+      }
+    }
+  }
+
+  const taxAmount = ppnAmount + pphAmount;
+  const total = Math.max(0, untaxedAmount + taxAmount);
+
+  return { untaxedAmount, taxAmount, ppnAmount, pphAmount, total };
+}
+
+function inferDivisionFromDraft(draft: InvoiceDraft): DivisionCode {
+  if (
+    draft.salesChannel === "ICT" ||
+    draft.salesChannel === "MS" ||
+    draft.salesChannel === "FOA"
+  ) {
+    return draft.salesChannel;
+  }
+  const joined = draft.lines
+    .map((l) => `${l.product} ${l.analyticAccount} ${l.account}`.toUpperCase())
+    .join(" ");
+  if (joined.includes("MS") || joined.includes("MANAGED")) return "MS";
+  if (joined.includes("FOA") || joined.includes("FIBER") || joined.includes("FTTH")) {
+    return "FOA";
+  }
+  return "ICT";
+}
+
+export function buildInvoiceRecordFromDraft(
+  draft: InvoiceDraft,
+  existingCount: number
+): InvoiceRecord {
+  const totals = computeInvoiceTotals(draft.lines);
+  const division = inferDivisionFromDraft(draft);
+  const seq = String(existingCount + 1).padStart(3, "0");
+  const datePart = draft.invoiceDate.slice(2, 7).replace("-", "");
+  const invNo =
+    draft.reference.trim() || `INV/2026/${datePart || "12"}/${seq}`;
+  const firstLine = draft.lines[0];
+
+  return {
+    invNo,
+    invDate: draft.invoiceDate,
+    clientName: draft.customer,
+    projectSite: draft.lines.flatMap((l) => l.analyticTags).slice(0, 2).join(", ") || "Umum",
+    projectName:
+      firstLine?.analyticAccount ||
+      firstLine?.description ||
+      firstLine?.product ||
+      "Draft Invoice",
+    product: division,
+    salesPerson: draft.salesperson,
+    nettSales: totals.untaxedAmount,
+    dpp: totals.untaxedAmount,
+    ppn: totals.ppnAmount,
+    pph: totals.pphAmount,
+    totalPiutang: totals.total,
+    totalDiterima: 0,
+    dueDate: draft.dueDate.trim() || undefined,
+  };
+}
+
+export function extractInvoiceFormOptions(data: PortalData): {
+  customers: string[];
+  salespersons: string[];
+  projects: string[];
+} {
+  const customers = Array.from(
+    new Set(data.invoices.map((i) => i.clientName).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const salesSet = new Set<string>();
+  for (const t of data.salesTargets) salesSet.add(t.salesPerson);
+  for (const i of data.invoices) {
+    if (i.salesPerson) salesSet.add(i.salesPerson);
+  }
+  const salespersons = Array.from(salesSet).sort((a, b) => a.localeCompare(b));
+
+  const projects = Array.from(
+    new Set([
+      ...data.projects,
+      ...data.invoices.map((i) => i.projectName).filter(Boolean),
+    ])
+  ).sort((a, b) => a.localeCompare(b));
+
+  return { customers, salespersons, projects };
+}
+
+export type InvoiceStatusLabel = "Lunas" | "Tercatat" | "Terbit" | "Draft";
+export type InvoiceStatusTone = "ok" | "muted" | "warn";
+export type InvoiceRowClass = "" | "p-row-lunas" | "p-row-terbit" | "p-row-draft";
+export type InvoiceSwatchClass =
+  | "p-swatch-normal"
+  | "p-swatch-lunas"
+  | "p-swatch-terbit"
+  | "p-swatch-draft";
+
+export interface InvoiceStatusMeta {
+  label: InvoiceStatusLabel;
+  tone: InvoiceStatusTone;
+  badgeClass: "p-badge-ok" | "p-badge-muted" | "p-badge-warn";
+  rowClass: InvoiceRowClass;
+  activeStep: 1 | 2 | 3 | 4;
+  progressRatio: number;
+}
+
+export const INVOICE_STATUS_LEGEND: ReadonlyArray<{
+  status: InvoiceStatusLabel;
+  label: string;
+  description: string;
+  swatchClass: InvoiceSwatchClass;
+}> = [
+  {
+    status: "Tercatat",
+    label: "Normal (Tercatat)",
+    description: "Pembayaran tercatat sebagian / rutin",
+    swatchClass: "p-swatch-normal",
+  },
+  {
+    status: "Lunas",
+    label: "Lunas",
+    description: "Pembayaran masuk ≥ total piutang",
+    swatchClass: "p-swatch-lunas",
+  },
+  {
+    status: "Terbit",
+    label: "Terbit",
+    description: "Menunggu pembayaran (Rp 0 diterima)",
+    swatchClass: "p-swatch-terbit",
+  },
+  {
+    status: "Draft",
+    label: "Draft",
+    description: "Konsep invoice (nominal Rp 0)",
+    swatchClass: "p-swatch-draft",
+  },
+];
+
+export function getInvoiceStatusMeta(invoice: InvoiceRecord): InvoiceStatusMeta {
+  const isLunas =
+    invoice.totalPiutang > 0 && invoice.totalDiterima >= invoice.totalPiutang;
+  const isTercatat = !isLunas && invoice.totalDiterima > 0;
+  const isDraft =
+    invoice.nettSales === 0 &&
+    invoice.totalPiutang === 0 &&
+    invoice.totalDiterima === 0;
+
+  const progressRatio =
+    invoice.totalPiutang > 0
+      ? Math.min(1, Math.max(0, invoice.totalDiterima / invoice.totalPiutang))
+      : 0;
+
+  if (isLunas) {
+    return {
+      label: "Lunas",
+      tone: "ok",
+      badgeClass: "p-badge-ok",
+      rowClass: "p-row-lunas",
+      activeStep: 4,
+      progressRatio: 1,
+    };
+  }
+  if (isTercatat) {
+    return {
+      label: "Tercatat",
+      tone: "ok",
+      badgeClass: "p-badge-ok",
+      rowClass: "",
+      activeStep: 3,
+      progressRatio,
+    };
+  }
+  if (isDraft) {
+    return {
+      label: "Draft",
+      tone: "warn",
+      badgeClass: "p-badge-warn",
+      rowClass: "p-row-draft",
+      activeStep: 1,
+      progressRatio: 0,
+    };
+  }
+  return {
+    label: "Terbit",
+    tone: "muted",
+    badgeClass: "p-badge-muted",
+    rowClass: "p-row-terbit",
+    activeStep: 2,
+    progressRatio: 0,
+  };
+}
+
+export interface StoredCustomInvoice {
+  record: InvoiceRecord;
+  draft?: InvoiceDraft;
+}
+
+export interface UpcomingDueInvoice {
+  invoice: InvoiceRecord;
+  dueDate: string | null;
+  hasExplicitDueDate: boolean;
+  remainingDue: number;
+}
+
+export function getUpcomingDueInvoices(
+  invoices: readonly InvoiceRecord[],
+  customDraftMap?: ReadonlyMap<string, InvoiceDraft>,
+  category: CategoryFilter = "ALL"
+): UpcomingDueInvoice[] {
+  const explicitDue: UpcomingDueInvoice[] = [];
+  const unpaidTerbitNoDue: UpcomingDueInvoice[] = [];
+  const unpaidPartialNoDue: UpcomingDueInvoice[] = [];
+
+  for (const invoice of invoices) {
+    if (category !== "ALL" && invoice.product !== category) continue;
+    const remainingDue = Math.max(
+      0,
+      invoice.totalPiutang - invoice.totalDiterima
+    );
+    if (invoice.totalPiutang <= 0 || remainingDue <= 0) continue;
+
+    const dueDate = (
+      invoice.dueDate ||
+      customDraftMap?.get(invoice.invNo)?.dueDate ||
+      ""
+    ).trim();
+
+    if (dueDate) {
+      explicitDue.push({
+        invoice,
+        dueDate,
+        hasExplicitDueDate: true,
+        remainingDue,
+      });
+    } else if (invoice.totalDiterima === 0) {
+      unpaidTerbitNoDue.push({
+        invoice,
+        dueDate: null,
+        hasExplicitDueDate: false,
+        remainingDue,
+      });
+    } else {
+      unpaidPartialNoDue.push({
+        invoice,
+        dueDate: null,
+        hasExplicitDueDate: false,
+        remainingDue,
+      });
+    }
+  }
+
+  explicitDue.sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
+  unpaidTerbitNoDue.sort((a, b) =>
+    a.invoice.invDate.localeCompare(b.invoice.invDate)
+  );
+  unpaidPartialNoDue.sort(
+    (a, b) =>
+      b.remainingDue - a.remainingDue ||
+      a.invoice.invDate.localeCompare(b.invoice.invDate)
+  );
+
+  return [...explicitDue, ...unpaidTerbitNoDue, ...unpaidPartialNoDue];
+}
+
+const TERBILANG_WORDS = [
+  "",
+  "SATU",
+  "DUA",
+  "TIGA",
+  "EMPAT",
+  "LIMA",
+  "ENAM",
+  "TUJUH",
+  "DELAPAN",
+  "SEMBILAN",
+  "SEPULUH",
+  "SEBELAS",
+] as const;
+
+function terbilangSegment(n: number): string {
+  if (n === 0) return "";
+  if (n < 12) return TERBILANG_WORDS[n] ?? "";
+  if (n < 20) return `${terbilangSegment(n - 10)} BELAS`;
+  if (n < 100) {
+    const tens = terbilangSegment(Math.floor(n / 10));
+    const rem = terbilangSegment(n % 10);
+    return rem ? `${tens} PULUH ${rem}` : `${tens} PULUH`;
+  }
+  if (n < 200) {
+    const rem = terbilangSegment(n - 100);
+    return rem ? `SERATUS ${rem}` : "SERATUS";
+  }
+  if (n < 1000) {
+    const hundreds = terbilangSegment(Math.floor(n / 100));
+    const rem = terbilangSegment(n % 100);
+    return rem ? `${hundreds} RATUS ${rem}` : `${hundreds} RATUS`;
+  }
+  if (n < 2000) {
+    const rem = terbilangSegment(n - 1000);
+    return rem ? `SERIBU ${rem}` : "SERIBU";
+  }
+  if (n < 1_000_000) {
+    const thousands = terbilangSegment(Math.floor(n / 1000));
+    const rem = terbilangSegment(n % 1000);
+    return rem ? `${thousands} RIBU ${rem}` : `${thousands} RIBU`;
+  }
+  if (n < 1_000_000_000) {
+    const millions = terbilangSegment(Math.floor(n / 1_000_000));
+    const rem = terbilangSegment(n % 1_000_000);
+    return rem ? `${millions} JUTA ${rem}` : `${millions} JUTA`;
+  }
+  if (n < 1_000_000_000_000) {
+    const billions = terbilangSegment(Math.floor(n / 1_000_000_000));
+    const rem = terbilangSegment(n % 1_000_000_000);
+    return rem ? `${billions} MILIAR ${rem}` : `${billions} MILIAR`;
+  }
+  const trillions = terbilangSegment(Math.floor(n / 1_000_000_000_000));
+  const rem = terbilangSegment(n % 1_000_000_000_000);
+  return rem ? `${trillions} TRILIUN ${rem}` : `${trillions} TRILIUN`;
+}
+
+export function formatTerbilangIdr(amount: number): string {
+  const rounded = Math.round(Math.abs(Number.isFinite(amount) ? amount : 0));
+  if (rounded === 0) return "NOL RUPIAH";
+  const words = terbilangSegment(rounded).replace(/\s+/g, " ").trim();
+  const prefix = amount < 0 ? "MINUS " : "";
+  return `${prefix}${words} RUPIAH`;
 }

@@ -13,21 +13,26 @@ import {
   formatCompactIdr,
   formatIdr,
   formatPercent,
+  getInvoiceStatusMeta,
+  type InvoiceRecord,
   type PortalData,
 } from "@/lib/portal/data";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
+import { InvoiceStatusLegend } from "./PortalSubViews";
 import { SalesActivityChart } from "./SalesCharts";
 
 interface SalesDetailViewProps {
   data: PortalData;
   salesPerson: string;
   onOpenInvoicesForSales: (salesPerson: string) => void;
+  onSelectInvoice?: (invoice: InvoiceRecord) => void;
 }
 
 export function SalesDetailView({
   data,
   salesPerson,
   onOpenInvoicesForSales,
+  onSelectInvoice,
 }: SalesDetailViewProps) {
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
 
@@ -273,44 +278,62 @@ export function SalesDetailView({
               <span className="p-chip">{detail.invoiceCount} Inv</span>
             </div>
 
-            <div className="divide-y" style={{ borderColor: "var(--p-border)" }}>
-              {detail.recentInvoices.slice(0, 5).map((inv, idx) => (
-                <div
-                  key={`${inv.invNo}-${idx}`}
-                  className="p-list-row flex items-center justify-between gap-2.5 py-2.5"
-                  style={{ borderColor: "var(--p-border)" }}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center"
-                      style={{
-                        borderRadius: "9999px",
-                        backgroundColor: "var(--p-bg)",
-                        color: "var(--p-charcoal)",
-                      }}
-                      aria-hidden="true"
-                    >
-                      <Receipt size={13} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="p-t12 p-ink truncate font-medium">
-                        {inv.clientName}
-                      </p>
-                      <p className="p-t10 p-muted truncate tabular-nums">
-                        {inv.invDate} · {inv.projectName || "Umum"}
-                      </p>
+            <div className="space-y-1.5">
+              {detail.recentInvoices.slice(0, 5).map((inv, idx) => {
+                const statusMeta = getInvoiceStatusMeta(inv);
+                return (
+                  <button
+                    key={`${inv.invNo}-${idx}`}
+                    type="button"
+                    title={`Status: ${statusMeta.label}`}
+                    onClick={() => onSelectInvoice?.(inv)}
+                    className={[
+                      "p-list-row flex w-full items-center justify-between gap-2.5 py-2 text-left",
+                      onSelectInvoice ? "cursor-pointer" : "",
+                      statusMeta.rowClass,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center"
+                        style={{
+                          borderRadius: "9999px",
+                          backgroundColor: "var(--p-bg)",
+                          color: "var(--p-charcoal)",
+                        }}
+                        aria-hidden="true"
+                      >
+                        <Receipt size={13} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="p-t12 p-ink truncate font-medium">
+                          {inv.clientName}
+                        </p>
+                        <p className="p-t10 p-muted truncate tabular-nums">
+                          {inv.invDate} · {inv.projectName || "Umum"}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
-                    {formatIdr(inv.nettSales)}
-                  </span>
-                </div>
-              ))}
+                    <span className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
+                      {formatIdr(inv.nettSales)}
+                    </span>
+                  </button>
+                );
+              })}
               {detail.recentInvoices.length === 0 && (
                 <p className="p-t12 p-muted py-6 text-center">
                   Tidak ada transaksi pada bulan ini.
                 </p>
               )}
+            </div>
+
+            <div
+              className="mt-3 border-t pt-2.5"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <InvoiceStatusLegend compact />
             </div>
 
             <button

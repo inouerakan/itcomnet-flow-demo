@@ -7,7 +7,7 @@ export const sections = [
   { id: "about", number: "01", label: "About" },
   { id: "services", number: "02", label: "Services" },
   { id: "offices", number: "03", label: "Offices" },
-  { id: "experience", number: "04", label: "Experience" },
+  { id: "experience", number: "04", label: "Experiences" },
   { id: "partners", number: "05", label: "Partners" },
   { id: "contact", number: "06", label: "Contact" },
 ] as const;
@@ -23,7 +23,7 @@ export function sectionMeta(id: SectionId) {
 }
 
 /** Selalu dirender dengan prefetch={false}: halaman login tidak diprefetch dari halaman publik. */
-export const staffLogin = { href: "/login", label: "Staff Login" } as const;
+export const staffLogin = { href: "/login", label: "Login" } as const;
 
 export const ui = {
   skipToContent: "Skip to content",
