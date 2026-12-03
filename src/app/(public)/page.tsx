@@ -12,7 +12,7 @@ import { siteUrl } from "@/lib/site";
 /**
  * Situs publik = satu halaman panjang. Navigasi (menu, footer, tombol hero) menggulir ke
  * seksi berdasarkan id: #about, #services, #offices, #experience, #partners, #contact.
- * Route lama (/about, dst.) dialihkan ke /#id lewat next.config.ts.
+ * Route lama (/about, dst.) dialihkan ke /#id lewat next.config.mjs.
  */
 export default function HomePage() {
   return (

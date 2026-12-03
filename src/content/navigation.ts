@@ -3,14 +3,9 @@
  * navigasi menggulir ke seksi (id) di halaman tersebut.
  * Ini teks UI, bukan data perusahaan; data perusahaan tetap di company.json.
  */
-export const sections = [
-  { id: "about", number: "01", label: "About" },
-  { id: "services", number: "02", label: "Services" },
-  { id: "offices", number: "03", label: "Offices" },
-  { id: "experience", number: "04", label: "Experiences" },
-  { id: "partners", number: "05", label: "Partners" },
-  { id: "contact", number: "06", label: "Contact" },
-] as const;
+import { sections } from "./sections.mjs";
+
+export { sections };
 
 export type SectionId = (typeof sections)[number]["id"];
 

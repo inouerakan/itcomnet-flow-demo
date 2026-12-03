@@ -1,11 +1,11 @@
-import type { NextConfig } from "next";
-import { sections } from "./src/content/navigation";
-import { portalCacheHeaders, privateAreaHeaders, securityHeaders } from "./src/lib/security/headers";
+import { sections } from "./src/content/sections.mjs";
+import { portalCacheHeaders, privateAreaHeaders, securityHeaders } from "./src/lib/security/headers.mjs";
 
 const isDev = process.env.NODE_ENV === "development";
 const isHttps = (process.env.NEXT_PUBLIC_SITE_URL ?? "").startsWith("https://");
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   // Situs publik kini satu halaman: route lama dialihkan ke seksinya (/about -> /#about).
