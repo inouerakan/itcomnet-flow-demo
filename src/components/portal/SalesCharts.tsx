@@ -50,7 +50,7 @@ export function SalesActivityChart({
 
   return (
     <section
-      aria-label="Aktivitas penjualan bulanan"
+      aria-label="Monthly sales activity"
       className={`p-card flex flex-col justify-between ${
         compact ? "p-5 lg:h-[336px]" : "h-full p-5 sm:p-6"
       }`}
@@ -67,8 +67,8 @@ export function SalesActivityChart({
           </div>
           <p className="p-t11 p-muted mt-1">
             {activeMonthLabel
-              ? `Fokus ${activeMonthLabel} · Klik ulang batang untuk reset`
-              : "Akumulasi setahun (FY 2026) · Klik batang untuk fokus bulan"}
+              ? `Focus: ${activeMonthLabel} · Click bar again to reset`
+              : "Full-year total (FY 2026) · Click a bar to filter month"}
           </p>
         </div>
 
@@ -79,7 +79,7 @@ export function SalesActivityChart({
               onClick={() => onSelectMonth(null)}
               className="p-btn-sm"
             >
-              Tampilkan Semua
+              Show All
             </button>
           ) : (
             <div
@@ -113,7 +113,7 @@ export function SalesActivityChart({
                   }}
                   aria-hidden="true"
                 />
-                Aktif ({activeMonthLabel})
+                Active ({activeMonthLabel})
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5">
@@ -295,13 +295,13 @@ export function SalesActivityChart({
           style={{ borderColor: "var(--p-border)" }}
         >
           <span>
-            Periode{" "}
+            Period{" "}
             <strong className="p-ink font-semibold">
               {activeBar.label} 2026
             </strong>
           </span>
           <span className="p-ink font-semibold tabular-nums">
-            {formatIdr(activeBar.nettSales)} · {activeBar.invoiceCount} invoice
+            {formatIdr(activeBar.nettSales)} · {activeBar.invoiceCount} invoices
           </span>
         </div>
       )}
@@ -338,14 +338,14 @@ export function TargetGauge({
 
   return (
     <section
-      aria-label="Pencapaian target tahunan"
+      aria-label="Annual target achievement"
       className="p-card flex h-full flex-col justify-between p-5 sm:p-6"
     >
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="p-t14 p-ink font-semibold">Sale Performance</p>
           <p className="p-t11 p-muted mt-0.5">
-            Realisasi terhadap target {activeMonthLabel ?? "FY 2026"}
+            Realization vs {activeMonthLabel ?? "FY 2026"} target
           </p>
         </div>
       </div>
@@ -419,7 +419,7 @@ export function TargetGauge({
               {Math.round(ratio * 100)}%
             </span>
             <span className="p-t11 p-muted mt-0.5">
-              dari {formatCompactIdr(annualTarget).prefix}
+              of {formatCompactIdr(annualTarget).prefix}
               {formatCompactIdr(annualTarget).main}
               {formatCompactIdr(annualTarget).suffix}
             </span>
@@ -462,7 +462,7 @@ export function TargetGauge({
               }}
               aria-hidden="true"
             />
-            Cut-Off Mei ({formatPercent(cutoffRatio)})
+            May Cut-Off ({formatPercent(cutoffRatio)})
           </span>
           <span className="p-muted whitespace-nowrap tabular-nums">
             {formatIdr(cutoffAchieved)}
@@ -496,20 +496,20 @@ export function SalesHeatmap({ rows, columns }: SalesHeatmapProps) {
 
   return (
     <section
-      aria-label="Matriks aktivitas tim sales"
+      aria-label="Sales team activity matrix"
       className="p-card flex h-full flex-col justify-between p-5 sm:p-6"
     >
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="p-t14 p-ink font-semibold">Active Team</p>
-          <p className="p-t11 p-muted mt-0.5">Omzet tim per 2 bulan</p>
+          <p className="p-t11 p-muted mt-0.5">Bi-monthly sales revenue</p>
         </div>
-        <span className="p-chip">5 Sales</span>
+        <span className="p-chip">5 Reps</span>
       </div>
 
       <div className="mt-4 space-y-2">
         <div className="grid grid-cols-[72px_1fr] items-center gap-2">
-          <span className="p-t10 p-muted font-medium">Tim</span>
+          <span className="p-t10 p-muted font-medium">Team</span>
           <div className="p-t10 p-muted grid grid-cols-6 gap-1.5 text-center">
             {columns.map((col) => (
               <span key={col} className="truncate">
@@ -575,7 +575,7 @@ export function SalesHeatmap({ rows, columns }: SalesHeatmapProps) {
           </>
         ) : (
           <>
-            <span className="p-muted">Arahkan kursor ke kotak</span>
+            <span className="p-muted">Hover over a cell</span>
             <div className="flex items-center gap-1" aria-hidden="true">
               <span className="p-heat-cell p-heat-0 h-2.5 w-2.5" />
               <span className="p-heat-cell p-heat-1 h-2.5 w-2.5" />

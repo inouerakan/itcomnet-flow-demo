@@ -11,7 +11,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 
 export const metadata: Metadata = {
   title: "Staff Portal — IT-Com Net",
-  description: "Dashboard internal sales recap dan operasional armada IT-Com Net.",
+  description: "Internal sales recap, purchasing, inventory, and client portal for IT-Com Net.",
   robots: {
     index: false,
     follow: false,

@@ -10,7 +10,7 @@ export const BRAND_LOGO = { src: "/brand/itcom-logo-mark.png", width: 472, heigh
 
 export function BrandLogo({ eager = false, showName = true }: { eager?: boolean; showName?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-2.5 md:gap-3">
+    <span className="inline-flex min-w-0 items-center gap-2 sm:gap-2.5 md:gap-3">
       <Image
         src={BRAND_LOGO.src}
         width={BRAND_LOGO.width}
@@ -18,17 +18,12 @@ export function BrandLogo({ eager = false, showName = true }: { eager?: boolean;
         alt={showName ? "" : company.legalName}
         sizes="44px"
         loading={eager ? "eager" : "lazy"}
-        className="h-9 w-auto transition-[height] duration-[700ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:h-10 group-data-[scrolled=true]/header:h-7 motion-reduce:transition-none"
+        className="h-8 w-auto shrink-0 transition-[height] duration-[700ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:h-9 md:h-10 group-data-[scrolled=true]/header:h-6 sm:group-data-[scrolled=true]/header:h-7 motion-reduce:transition-none"
       />
       {showName ? (
-        <>
-          {/* Warna mengikuti header (terang di atas layar pembuka, gelap di tempat lain). */}
-          <span className="label-mono hidden max-w-[18ch] leading-tight sm:block">
-            {company.legalName}
-          </span>
-          {/* Di layar sempit nama disembunyikan secara visual, tetap terbaca pembaca layar. */}
-          <span className="sr-only sm:hidden">{company.legalName}</span>
-        </>
+        <span className="max-w-[15ch] font-mono text-[10px] font-medium uppercase leading-[1.15] tracking-[0.04em] sm:max-w-[18ch] sm:text-label sm:leading-tight sm:tracking-[0.08em]">
+          {company.legalName}
+        </span>
       ) : null}
     </span>
   );

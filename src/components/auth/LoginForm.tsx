@@ -1,8 +1,9 @@
 "use client";
 
 import { ArrowRightIcon, EyeIcon, EyeSlashIcon, WarningCircleIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useFormAutoAdvance } from "@/components/portal/useFormAutoAdvance";
 import { loginCopy } from "@/content/pages";
 import { loginSchema } from "@/lib/auth/login";
 
@@ -17,6 +18,10 @@ type FieldErrors = Partial<Record<"email" | "password", string>>;
  */
 export function LoginForm({ redirectTo }: { redirectTo: string }) {
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
+  const { handleKeyDown } = useFormAutoAdvance(formRef, {
+    submitOnLastEnter: true,
+  });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -85,7 +90,13 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
 
   return (
     <div className="border border-line bg-surface p-6 sm:p-8 lg:p-10">
-      <form onSubmit={handleSubmit} noValidate className="space-y-6">
+      <form
+        ref={formRef}
+        onSubmit={handleSubmit}
+        onKeyDown={handleKeyDown}
+        noValidate
+        className="space-y-6"
+      >
         {formError ? (
           <div
             role="alert"

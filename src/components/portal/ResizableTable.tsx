@@ -84,7 +84,13 @@ export function useResizableColumns(
     ? customWidths.reduce((sum, w) => sum + w, 0)
     : null;
 
-  return { colWidths, customTotalWidth, startResize, resetColumn };
+  return {
+    colWidths,
+    customTotalWidth,
+    defaultMinWidth: totalInitial,
+    startResize,
+    resetColumn,
+  };
 }
 
 export function TableColGroup({ widths }: { widths: readonly string[] }) {
@@ -104,6 +110,7 @@ interface ResizableThProps {
   className?: string;
   style?: CSSProperties;
   resizable?: boolean;
+  stickyLeft?: boolean;
   children: ReactNode;
 }
 
@@ -114,11 +121,12 @@ export function ResizableTh({
   className = "",
   style,
   resizable = true,
+  stickyLeft = false,
   children,
 }: ResizableThProps) {
   return (
     <th
-      className={`relative select-none truncate ${className}`}
+      className={`${stickyLeft ? "p-sticky-col-head" : "relative"} select-none truncate ${className}`}
       style={style}
     >
       {children}
@@ -126,8 +134,8 @@ export function ResizableTh({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Ubah lebar kolom"
-          title="Geser untuk mengatur lebar kolom (klik ganda untuk reset)"
+          aria-label="Resize column width"
+          title="Drag to resize column (double-click to reset)"
           onPointerDown={(e) => onStartResize(index, e)}
           onDoubleClick={() => onReset(index)}
           className="p-col-resizer"

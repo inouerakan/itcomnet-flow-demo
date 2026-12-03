@@ -213,7 +213,7 @@
   align-items: center;
   justify-content: space-between;
   border-radius: 10px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   font-size: 13px;
   font-weight: 500;
   color: var(--p-charcoal);
@@ -228,10 +228,6 @@
   color: var(--p-ink);
   font-weight: 600;
 }
-.portal-theme .p-nav-item[data-collapsed="true"] {
-  justify-content: center;
-  padding: 9px;
-}
 .portal-theme .p-nav-indicator {
   position: absolute;
   left: -16px;
@@ -240,9 +236,6 @@
   width: 3px;
   border-radius: 9999px;
   background-color: var(--p-accent);
-}
-.portal-theme .p-nav-item[data-collapsed="true"] .p-nav-indicator {
-  left: -12px;
 }
 
 .portal-theme .p-sidebar-toggle {
@@ -703,6 +696,58 @@
 }
 .portal-theme .p-page-num:disabled {
   opacity: 0.35;
+}
+
+.portal-theme .p-page-input {
+  width: 44px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1px solid var(--p-border);
+  background-color: var(--p-surface);
+  padding: 0 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--p-ink);
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.portal-theme .p-page-input::-webkit-inner-spin-button,
+.portal-theme .p-page-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.portal-theme .p-page-input:focus {
+  outline: none;
+  border-color: var(--p-accent);
+  box-shadow: 0 0 0 2px var(--p-heat-1);
+}
+.portal-theme .p-page-input:disabled {
+  opacity: 0.45;
+}
+
+/* Sticky Product column for horizontal-scroll Invoice Lines table */
+.portal-theme .p-sticky-col-head {
+  position: sticky;
+  left: 0;
+  z-index: 20;
+  background-color: var(--p-surface-subtle);
+  border-right: 1px solid var(--p-border);
+  box-shadow: 4px 0 10px -6px rgba(17, 24, 39, 0.14);
+}
+.portal-theme .p-sticky-col-cell {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background-color: var(--p-surface);
+  border-right: 1px solid var(--p-border);
+  box-shadow: 4px 0 10px -6px rgba(17, 24, 39, 0.12);
+  transition: background-color 140ms ease;
+}
+.portal-theme .p-table-body > tr:hover > .p-sticky-col-cell {
+  background-color: #fff6f2;
 }
 
 .portal-theme .p-input {

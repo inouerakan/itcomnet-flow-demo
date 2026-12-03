@@ -18,7 +18,7 @@ import {
   type PortalData,
 } from "@/lib/portal/data";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
-import { InvoiceStatusLegend } from "./PortalSubViews";
+import { getEnglishInvoiceStatusLabel, InvoiceStatusLegend, NumberedPagination } from "./PortalSubViews";
 import { SalesActivityChart } from "./SalesCharts";
 
 interface SalesDetailViewProps {
@@ -35,10 +35,22 @@ export function SalesDetailView({
   onSelectInvoice,
 }: SalesDetailViewProps) {
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const [recentPage, setRecentPage] = useState(1);
+  const recentPageSize = 5;
 
   const detail = useMemo(
     () => computeSalesPersonDetail(data, salesPerson, selectedMonth),
     [data, salesPerson, selectedMonth]
+  );
+
+  const recentTotalPages = Math.max(
+    1,
+    Math.ceil(detail.recentInvoices.length / recentPageSize)
+  );
+  const safeRecentPage = Math.min(recentPage, recentTotalPages);
+  const visibleRecentInvoices = detail.recentInvoices.slice(
+    (safeRecentPage - 1) * recentPageSize,
+    safeRecentPage * recentPageSize
   );
 
   const ringRadius = 38;
@@ -121,7 +133,7 @@ export function SalesDetailView({
                 <p className="p-t14 p-ink mt-2.5 font-semibold">
                   {detail.salesPerson}
                 </p>
-                <p className="p-t11 p-muted">Sales · Divisi {detail.division}</p>
+                <p className="p-t11 p-muted">Sales · {detail.division} Division</p>
               </div>
 
               {/* 3 compact stat chips */}
@@ -130,19 +142,19 @@ export function SalesDetailView({
                   <p className="p-t12 p-ink font-bold tabular-nums">
                     {detail.invoiceCount}
                   </p>
-                  <p className="p-t10 p-muted">Invoice</p>
+                  <p className="p-t10 p-muted">Invoices</p>
                 </div>
                 <div className="p-stat-frosted py-2 text-center">
                   <p className="p-t12 p-ink font-bold tabular-nums">
                     {detail.activeMonthsCount}
                   </p>
-                  <p className="p-t10 p-muted">Bln Aktif</p>
+                  <p className="p-t10 p-muted">Active Mos</p>
                 </div>
                 <div className="p-stat-frosted py-2 text-center">
                   <p className="p-t12 p-ink font-bold tabular-nums">
                     {detail.uniqueClientsCount}
                   </p>
-                  <p className="p-t10 p-muted">Klien</p>
+                  <p className="p-t10 p-muted">Clients</p>
                 </div>
               </div>
 
@@ -150,7 +162,7 @@ export function SalesDetailView({
                 className="mt-3 flex w-full items-center justify-between border-t pt-3"
                 style={{ borderColor: "var(--p-border)" }}
               >
-                <span className="p-t11 p-muted">Target / Bulan</span>
+                <span className="p-t11 p-muted">Monthly Target</span>
                 <span className="p-t12 p-ink font-semibold tabular-nums">
                   {detail.monthlyTarget > 0 ? formatIdr(detail.monthlyTarget) : "—"}
                 </span>
@@ -167,7 +179,7 @@ export function SalesDetailView({
                 <article className="p-card flex flex-col justify-between p-5">
                   <div className="flex items-start justify-between gap-2">
                     <p className="p-t13 p-ink font-medium">
-                      Realisasi Target{" "}
+                      Target Realization{" "}
                       {detail.activeMonthLabel ? detail.activeMonthLabel : "YTD"}
                     </p>
                     <span
@@ -190,7 +202,7 @@ export function SalesDetailView({
                     <p className="p-t11 p-muted mt-1.5 tabular-nums">
                       {nettCompact.prefix}
                       {nettCompact.main}
-                      {nettCompact.suffix} dari {targetCompact.prefix}
+                      {nettCompact.suffix} of {targetCompact.prefix}
                       {targetCompact.main}
                       {targetCompact.suffix}
                     </p>
@@ -200,7 +212,7 @@ export function SalesDetailView({
                 {/* Metric B: Cash In Ratio */}
                 <article className="p-card flex flex-col justify-between p-5">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="p-t13 p-ink font-medium">Cash In (Diterima)</p>
+                    <p className="p-t13 p-ink font-medium">Cash In (Received)</p>
                     <span
                       className="flex h-8 w-8 shrink-0 items-center justify-center"
                       style={{
@@ -221,7 +233,7 @@ export function SalesDetailView({
                     <p className="p-t11 p-muted mt-1.5 tabular-nums">
                       {cashInCompact.prefix}
                       {cashInCompact.main}
-                      {cashInCompact.suffix} diterima dari piutang
+                      {cashInCompact.suffix} received from receivables
                     </p>
                   </div>
                 </article>
@@ -236,9 +248,9 @@ export function SalesDetailView({
                     aria-hidden="true"
                   />
                   <div>
-                    <p className="p-t12 p-ink font-semibold">Proyek Ditangani</p>
+                    <p className="p-t12 p-ink font-semibold">Handled Projects</p>
                     <p className="p-t10 p-muted">
-                      {detail.projects.length} kategori proyek tercatat
+                      {detail.projects.length} project categories recorded
                     </p>
                   </div>
                 </div>
@@ -270,96 +282,105 @@ export function SalesDetailView({
         <div className="space-y-4 lg:col-span-4">
           {/* Top Right Card: Recent Invoices (mirrors My meetings) */}
           <section
-            aria-label="Transaksi terbaru sales"
-            className="p-card p-5"
+            aria-label="Recent sales transactions"
+            className="p-card overflow-hidden"
           >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="p-t14 p-ink font-semibold">Transaksi Terbaru</h3>
-              <span className="p-chip">{detail.invoiceCount} Inv</span>
-            </div>
+            <div className="p-5 pb-3">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="p-t14 p-ink font-semibold">Recent Transactions</h3>
+                <span className="p-chip">{detail.invoiceCount} Inv</span>
+              </div>
 
-            <div className="space-y-1.5">
-              {detail.recentInvoices.slice(0, 5).map((inv, idx) => {
-                const statusMeta = getInvoiceStatusMeta(inv);
-                return (
-                  <button
-                    key={`${inv.invNo}-${idx}`}
-                    type="button"
-                    title={`Status: ${statusMeta.label}`}
-                    onClick={() => onSelectInvoice?.(inv)}
-                    className={[
-                      "p-list-row flex w-full items-center justify-between gap-2.5 py-2 text-left",
-                      onSelectInvoice ? "cursor-pointer" : "",
-                      statusMeta.rowClass,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center"
-                        style={{
-                          borderRadius: "9999px",
-                          backgroundColor: "var(--p-bg)",
-                          color: "var(--p-charcoal)",
-                        }}
-                        aria-hidden="true"
-                      >
-                        <Receipt size={13} />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="p-t12 p-ink truncate font-medium">
-                          {inv.clientName}
-                        </p>
-                        <p className="p-t10 p-muted truncate tabular-nums">
-                          {inv.invDate} · {inv.projectName || "Umum"}
-                        </p>
+              <div className="space-y-1.5">
+                {visibleRecentInvoices.map((inv, idx) => {
+                  const statusMeta = getInvoiceStatusMeta(inv);
+                  return (
+                    <button
+                      key={`${inv.invNo}-${idx}`}
+                      type="button"
+                      title={`Status: ${getEnglishInvoiceStatusLabel(statusMeta.label)}`}
+                      onClick={() => onSelectInvoice?.(inv)}
+                      className={[
+                        "p-list-row flex w-full items-center justify-between gap-2.5 py-2 text-left",
+                        onSelectInvoice ? "cursor-pointer" : "",
+                        statusMeta.rowClass,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center"
+                          style={{
+                            borderRadius: "9999px",
+                            backgroundColor: "var(--p-bg)",
+                            color: "var(--p-charcoal)",
+                          }}
+                          aria-hidden="true"
+                        >
+                          <Receipt size={13} />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="p-t12 p-ink truncate font-medium">
+                            {inv.clientName}
+                          </p>
+                          <p className="p-t10 p-muted truncate tabular-nums">
+                            {inv.invDate} · {inv.projectName || "General"}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <span className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
-                      {formatIdr(inv.nettSales)}
-                    </span>
-                  </button>
-                );
-              })}
-              {detail.recentInvoices.length === 0 && (
-                <p className="p-t12 p-muted py-6 text-center">
-                  Tidak ada transaksi pada bulan ini.
-                </p>
-              )}
+                      <span className="p-t11 p-ink shrink-0 font-semibold tabular-nums">
+                        {formatIdr(inv.nettSales)}
+                      </span>
+                    </button>
+                  );
+                })}
+                {detail.recentInvoices.length === 0 && (
+                  <p className="p-t12 p-muted py-6 text-center">
+                    No transactions in this month.
+                  </p>
+                )}
+              </div>
+
+              <div
+                className="mt-3 border-t pt-2.5"
+                style={{ borderColor: "var(--p-border)" }}
+              >
+                <InvoiceStatusLegend compact />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenInvoicesForSales(detail.salesPerson)}
+                className="p-t12 p-charcoal mt-3 inline-flex w-full items-center justify-center gap-1 border-t pt-3 font-medium hover:underline"
+                style={{ borderColor: "var(--p-border)" }}
+              >
+                <span>View all transactions</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </button>
             </div>
 
-            <div
-              className="mt-3 border-t pt-2.5"
-              style={{ borderColor: "var(--p-border)" }}
-            >
-              <InvoiceStatusLegend compact />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onOpenInvoicesForSales(detail.salesPerson)}
-              className="p-t12 p-charcoal mt-3 inline-flex w-full items-center justify-center gap-1 border-t pt-3 font-medium hover:underline"
-              style={{ borderColor: "var(--p-border)" }}
-            >
-              <span>Lihat semua transaksi</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </button>
+            <NumberedPagination
+              currentPage={safeRecentPage}
+              totalPages={recentTotalPages}
+              summaryText={`Page ${safeRecentPage} / ${recentTotalPages}`}
+              onPageChange={setRecentPage}
+            />
           </section>
 
-          {/* Bottom Right Card: Top Clients / Projects (mirrors Developed areas) */}
+          {/* Bottom Right Card: Top Clients / Projects */}
           <section
-            aria-label="Klien teratas sales"
+            aria-label="Sales top clients"
             className="p-card p-5"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <div>
-                <h3 className="p-t14 p-ink font-semibold">Top Klien</h3>
+                <h3 className="p-t14 p-ink font-semibold">Top Clients</h3>
                 <p className="p-t11 p-muted mt-0.5">
-                  Kontribusi omzet per entitas klien
+                  Revenue contribution per client entity
                 </p>
               </div>
-              <span className="p-chip">{detail.uniqueClientsCount} Klien</span>
+              <span className="p-chip">{detail.uniqueClientsCount} Clients</span>
             </div>
 
             <div className="space-y-3">
@@ -401,7 +422,7 @@ export function SalesDetailView({
               })}
               {detail.topClients.length === 0 && (
                 <p className="p-t12 p-muted py-6 text-center">
-                  Belum ada data klien pada periode ini.
+                  No client data for this period.
                 </p>
               )}
             </div>

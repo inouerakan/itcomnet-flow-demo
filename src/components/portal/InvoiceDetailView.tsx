@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { useState } from "react";
 import {
   Buildings,
   CheckCircle,
@@ -21,6 +22,8 @@ import {
   type InvoiceDraft,
   type InvoiceRecord,
 } from "@/lib/portal/data";
+import { getEnglishInvoiceStatusLabel, NumberedPagination } from "./PortalSubViews";
+import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 
 interface InvoiceDetailViewProps {
   invoice: InvoiceRecord;
@@ -100,7 +103,23 @@ export function InvoiceDetailView({
 }: InvoiceDetailViewProps) {
   const headOffice = getHeadOffice();
   const statusMeta = getInvoiceStatusMeta(invoice);
+  const statusLabelEn = getEnglishInvoiceStatusLabel(statusMeta.label);
   const lineItems = buildDisplayLines(invoice, draft);
+  const [itemPage, setItemPage] = useState(1);
+  const itemPageSize = 5;
+  const itemTotalPages = Math.max(1, Math.ceil(lineItems.length / itemPageSize));
+  const safeItemPage = Math.min(itemPage, itemTotalPages);
+  const visibleLineItems = lineItems.slice(
+    (safeItemPage - 1) * itemPageSize,
+    safeItemPage * itemPageSize
+  );
+  const {
+    colWidths: itemCols,
+    customTotalWidth: itemTableWidth,
+    defaultMinWidth: itemDefaultMinWidth,
+    startResize: startItemResize,
+    resetColumn: resetItemCol,
+  } = useResizableColumns([230, 112, 128, 76, 118, 132]);
   const dppValue = invoice.dpp > 0 ? invoice.dpp : invoice.nettSales;
   const grossBeforeDiscount = lineItems.reduce(
     (sum, item) => sum + Math.round(item.qty * item.unitPrice),
@@ -125,32 +144,32 @@ export function InvoiceDetailView({
   const steps = [
     {
       step: 1,
-      label: "Invoice Dicatat",
+      label: "Invoice Recorded",
       caption: invoice.invDate || "—",
       Icon: FileText,
     },
     {
       step: 2,
-      label: "Faktur Terbit",
+      label: "Invoice Issued",
       caption: invoice.totalPiutang > 0 ? formatIdr(invoice.totalPiutang) : "Draft",
       Icon: Receipt,
     },
     {
       step: 3,
-      label: "Pembayaran Masuk",
+      label: "Payment Received",
       caption:
         invoice.totalDiterima > 0
           ? formatIdr(invoice.totalDiterima)
-          : "Belum ada pembayaran",
+          : "No payments yet",
       Icon: CurrencyDollar,
     },
     {
       step: 4,
-      label: "Lunas",
+      label: "Paid",
       caption:
         statusMeta.activeStep === 4
-          ? "Tagihan selesai"
-          : `Sisa ${formatIdr(remainingDue)}`,
+          ? "Settled"
+          : `Remaining ${formatIdr(remainingDue)}`,
       Icon: CheckCircle,
     },
   ] as const;
@@ -166,7 +185,7 @@ export function InvoiceDetailView({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="p-t11 p-muted uppercase tracking-wider font-medium">
-                Detail Invoice
+                Invoice Detail
               </span>
               <span className="p-pill-tag">{invoice.product}</span>
             </div>
@@ -174,7 +193,7 @@ export function InvoiceDetailView({
               {invoice.invNo}
             </h2>
             <p className="p-t12 p-muted mt-0.5">
-              {invoice.clientName} · Tanggal {invoice.invDate || "—"} · Sales{" "}
+              {invoice.clientName} · Date {invoice.invDate || "—"} · Sales{" "}
               {invoice.salesPerson || "—"}
             </p>
           </div>
@@ -186,7 +205,7 @@ export function InvoiceDetailView({
               className="p-btn-save cursor-pointer"
             >
               <Printer size={14} weight="bold" aria-hidden="true" />
-              <span>Print Faktur</span>
+              <span>Print Invoice</span>
             </button>
           </div>
         </div>
@@ -200,14 +219,14 @@ export function InvoiceDetailView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <span className={statusMeta.badgeClass}>
-                    {statusMeta.label}
+                    {statusLabelEn}
                   </span>
                   <span className="p-t12 p-muted">
-                    {paidPercent}% diterima dari total tagihan
+                    {paidPercent}% received of total receivable
                   </span>
                 </div>
                 <div className="p-t12 p-charcoal">
-                  <span className="p-muted">No. Faktur Pajak: </span>
+                  <span className="p-muted">Tax Invoice No.: </span>
                   <span className="p-mono font-medium">{noFakturPajak}</span>
                 </div>
               </div>
@@ -256,7 +275,7 @@ export function InvoiceDetailView({
                       aria-hidden="true"
                     />
                     <h3 className="p-t13 p-ink font-semibold">
-                      Identitas Penerbit (Seller)
+                      Issuer Details (Seller)
                     </h3>
                   </div>
                   <div className="space-y-1 pl-0.5">
@@ -267,7 +286,7 @@ export function InvoiceDetailView({
                       {headOffice.address}
                     </p>
                     <p className="p-t12 p-muted">
-                      Telp {headOffice.phone} · {company.contact.email}
+                      Phone {headOffice.phone} · {company.contact.email}
                     </p>
                   </div>
                   <div
@@ -281,7 +300,7 @@ export function InvoiceDetailView({
                       </p>
                     </div>
                     <div>
-                      <p className="p-t11 p-muted">Penanda Tangan</p>
+                      <p className="p-t11 p-muted">Authorized Signatory</p>
                       <p className="p-t12 p-ink font-medium">{ttdName}</p>
                     </div>
                   </div>
@@ -299,7 +318,7 @@ export function InvoiceDetailView({
                       aria-hidden="true"
                     />
                     <h3 className="p-t13 p-ink font-semibold">
-                      Detail Klien & Penagihan (Buyer)
+                      Client &amp; Billing Details (Buyer)
                     </h3>
                   </div>
                   <div className="space-y-1 pl-0.5">
@@ -307,10 +326,10 @@ export function InvoiceDetailView({
                       {invoice.clientName}
                     </p>
                     <p className="p-t12 p-charcoal">
-                      Proyek: {invoice.projectName || "—"}
+                      Project: {invoice.projectName || "—"}
                     </p>
                     <p className="p-t12 p-muted">
-                      Lokasi / Site: {invoice.projectSite || "—"}
+                      Location / Site: {invoice.projectSite || "—"}
                     </p>
                   </div>
                   <div
@@ -322,7 +341,7 @@ export function InvoiceDetailView({
                       <p className="p-t12 p-ink font-medium">{paymentTerms}</p>
                     </div>
                     <div>
-                      <p className="p-t11 p-muted">Jatuh Tempo</p>
+                      <p className="p-t11 p-muted">Due Date</p>
                       <p className="p-t12 p-ink font-medium">{dueDate}</p>
                     </div>
                   </div>
@@ -331,72 +350,106 @@ export function InvoiceDetailView({
             </div>
 
             {/* Card 3: Item Breakdown & Financial Summary */}
-            <div className="p-card p-5 space-y-5">
-              <div className="flex items-center justify-between gap-2">
+            <div className="p-card overflow-hidden">
+              <div className="flex items-center justify-between gap-2 p-5 pb-3">
                 <h3 className="p-t15 p-ink font-semibold">
-                  Rincian Item Invoice
+                  Invoice Line Items
                 </h3>
                 <span className="p-t12 p-muted">
-                  {lineItems.length} item tercatat
+                  {lineItems.length} items recorded
                 </span>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] border-collapse">
+                <table
+                  className="w-full table-fixed border-collapse text-left"
+                  style={{
+                    width: itemTableWidth ? `${itemTableWidth}px` : "100%",
+                    minWidth: `${itemTableWidth ?? itemDefaultMinWidth}px`,
+                  }}
+                >
+                  <TableColGroup widths={itemCols} />
                   <thead>
                     <tr
-                      className="border-b"
+                      className="p-table-head border-y"
                       style={{ borderColor: "var(--p-border)" }}
                     >
-                      <th className="p-t11 p-muted px-2 py-2.5 text-left font-medium">
-                        Produk / Jasa
-                      </th>
-                      <th className="p-t11 p-muted px-2 py-2.5 text-right font-medium">
+                      <ResizableTh
+                        index={0}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-left font-medium"
+                      >
+                        Product / Service
+                      </ResizableTh>
+                      <ResizableTh
+                        index={1}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-right font-medium"
+                      >
                         Qty
-                      </th>
-                      <th className="p-t11 p-muted px-2 py-2.5 text-right font-medium">
-                        Harga Satuan
-                      </th>
-                      <th className="p-t11 p-muted px-2 py-2.5 text-right font-medium">
-                        Diskon
-                      </th>
-                      <th className="p-t11 p-muted px-2 py-2.5 text-left font-medium">
-                        Pajak
-                      </th>
-                      <th className="p-t11 p-muted px-2 py-2.5 text-right font-medium">
+                      </ResizableTh>
+                      <ResizableTh
+                        index={2}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-right font-medium"
+                      >
+                        Unit Price
+                      </ResizableTh>
+                      <ResizableTh
+                        index={3}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-right font-medium"
+                      >
+                        Discount
+                      </ResizableTh>
+                      <ResizableTh
+                        index={4}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-left font-medium"
+                      >
+                        Tax
+                      </ResizableTh>
+                      <ResizableTh
+                        index={5}
+                        resizable={false}
+                        onStartResize={startItemResize}
+                        onReset={resetItemCol}
+                        className="px-3 py-2.5 text-right font-medium"
+                      >
                         Subtotal
-                      </th>
+                      </ResizableTh>
                     </tr>
                   </thead>
-                  <tbody>
-                    {lineItems.map((item) => (
-                      <tr
-                        key={item.id}
-                        className="border-b last:border-b-0"
-                        style={{ borderColor: "var(--p-border)" }}
-                      >
-                        <td className="px-2 py-3 align-top">
-                          <p className="p-t13 p-ink font-medium">
+                  <tbody className="p-table-body">
+                    {visibleLineItems.map((item) => (
+                      <tr key={item.id}>
+                        <td className="px-3 py-3 align-top">
+                          <p className="p-t13 p-ink truncate font-medium">
                             {item.title}
                           </p>
                           {item.description && (
-                            <p className="p-t11 p-muted mt-0.5">
+                            <p className="p-t11 p-muted mt-0.5 truncate">
                               {item.description}
                             </p>
                           )}
                         </td>
-                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-2 py-3 text-right align-top">
+                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-3 py-3 text-right align-top">
                           {item.qty} {item.uom}
                         </td>
-                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-2 py-3 text-right align-top">
+                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-3 py-3 text-right align-top">
                           {formatIdr(item.unitPrice)}
                         </td>
-                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-2 py-3 text-right align-top">
+                        <td className="p-t12 p-charcoal p-mono whitespace-nowrap px-3 py-3 text-right align-top">
                           {item.discountPercent > 0
                             ? `${item.discountPercent}%`
                             : "0%"}
                         </td>
-                        <td className="px-2 py-3 align-top">
+                        <td className="px-3 py-3 align-top">
                           {item.taxLabels.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
                               {item.taxLabels.map((lbl) => (
@@ -409,7 +462,7 @@ export function InvoiceDetailView({
                             <span className="p-t12 p-muted">—</span>
                           )}
                         </td>
-                        <td className="p-t13 p-ink p-mono whitespace-nowrap px-2 py-3 text-right align-top font-semibold">
+                        <td className="p-t13 p-ink p-mono whitespace-nowrap px-3 py-3 text-right align-top font-semibold">
                           {formatIdr(item.subtotal)}
                         </td>
                       </tr>
@@ -418,39 +471,46 @@ export function InvoiceDetailView({
                 </table>
               </div>
 
+              <NumberedPagination
+                currentPage={safeItemPage}
+                totalPages={itemTotalPages}
+                summaryText={`Page ${safeItemPage} / ${itemTotalPages} · ${lineItems.length} items`}
+                onPageChange={setItemPage}
+              />
+
               {/* Order Summary Section */}
               <div
-                className="grid gap-4 border-t pt-4 sm:grid-cols-2"
+                className="grid gap-4 border-t p-5 sm:grid-cols-2"
                 style={{ borderColor: "var(--p-border)" }}
               >
                 <div className="space-y-1.5">
                   <h4 className="p-t13 p-ink font-semibold">
-                    Ringkasan Nilai
+                    Value Summary
                   </h4>
                   <p className="p-t12 p-muted">
-                    {lineItems.length} item ·{" "}
-                    {draft?.journal || "Pencatatan Finance Portal"}
+                    {lineItems.length} item(s) ·{" "}
+                    {draft?.journal || "Finance Portal Entry"}
                   </p>
                   <p className="p-t11 p-muted pt-1 leading-relaxed">
-                    Terbilang: {formatTerbilangIdr(invoice.totalPiutang)}
+                    In words: {formatTerbilangIdr(invoice.totalPiutang)}
                   </p>
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-4">
-                    <span className="p-t12 p-muted">Nett Sales / DPP</span>
+                    <span className="p-t12 p-muted">Nett Sales / Tax Base</span>
                     <span className="p-t13 p-ink p-mono font-medium">
                       {formatIdr(dppValue)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-4">
-                    <span className="p-t12 p-muted">PPN</span>
+                    <span className="p-t12 p-muted">VAT (PPN)</span>
                     <span className="p-t13 p-charcoal p-mono">
                       {formatIdr(invoice.ppn)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-4">
-                    <span className="p-t12 p-muted">PPh</span>
+                    <span className="p-t12 p-muted">Withholding (PPh)</span>
                     <span className="p-t13 p-charcoal p-mono">
                       {formatIdr(invoice.pph)}
                     </span>
@@ -460,7 +520,7 @@ export function InvoiceDetailView({
                     style={{ borderColor: "var(--p-border)" }}
                   >
                     <span className="p-t14 p-ink font-semibold">
-                      Total Piutang
+                      Total Receivable
                     </span>
                     <span className="p-t16 p-ink p-mono font-semibold">
                       {formatIdr(invoice.totalPiutang)}
@@ -476,10 +536,10 @@ export function InvoiceDetailView({
             <div className="p-card p-5 space-y-5">
               <div>
                 <h3 className="p-t15 p-ink font-semibold">
-                  Ringkasan Pembayaran & Pajak
+                  Payment &amp; Tax Summary
                 </h3>
                 <p className="p-t12 p-muted mt-0.5">
-                  Status pelunasan dan rincian administrasi faktur
+                  Settlement status and administrative details
                 </p>
               </div>
 
@@ -493,7 +553,7 @@ export function InvoiceDetailView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="p-t12 p-charcoal font-medium">
-                    Progres Pelunasan
+                    Collection Progress
                   </span>
                   <span className="p-t13 p-ink p-mono font-semibold">
                     {paidPercent}%
@@ -516,13 +576,13 @@ export function InvoiceDetailView({
                 </div>
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="p-t12 p-muted">Total Diterima</span>
+                    <span className="p-t12 p-muted">Total Received</span>
                     <span className="p-t12 p-ink p-mono font-semibold">
                       {formatIdr(invoice.totalDiterima)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="p-t12 p-muted">Sisa Piutang</span>
+                    <span className="p-t12 p-muted">Remaining Due</span>
                     <span
                       className="p-t12 p-mono font-semibold"
                       style={{
@@ -541,25 +601,25 @@ export function InvoiceDetailView({
               {/* Administrative & Tax Metadata */}
               <dl className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">Referensi</dt>
+                  <dt className="p-t12 p-muted">Reference</dt>
                   <dd className="p-t12 p-ink p-mono text-right font-medium">
                     {referenceNo}
                   </dd>
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">No. Faktur Pajak</dt>
+                  <dt className="p-t12 p-muted">Tax Invoice No.</dt>
                   <dd className="p-t12 p-ink p-mono text-right font-medium">
                     {noFakturPajak}
                   </dd>
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">Tgl. Faktur Pajak</dt>
+                  <dt className="p-t12 p-muted">Tax Invoice Date</dt>
                   <dd className="p-t12 p-ink p-mono text-right">
                     {tglFakturPajak}
                   </dd>
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">Divisi</dt>
+                  <dt className="p-t12 p-muted">Category</dt>
                   <dd className="p-t12 p-ink text-right font-medium">
                     {invoice.product}
                   </dd>
@@ -571,11 +631,11 @@ export function InvoiceDetailView({
                   </dd>
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">Jatuh Tempo</dt>
+                  <dt className="p-t12 p-muted">Due Date</dt>
                   <dd className="p-t12 p-ink p-mono text-right">{dueDate}</dd>
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <dt className="p-t12 p-muted">Penanda Tangan</dt>
+                  <dt className="p-t12 p-muted">Signatory</dt>
                   <dd className="p-t12 p-ink text-right">{ttdName}</dd>
                 </div>
 
@@ -584,7 +644,7 @@ export function InvoiceDetailView({
                     className="border-t pt-3"
                     style={{ borderColor: "var(--p-border)" }}
                   >
-                    <dt className="p-t11 p-muted">Referensi Pembayaran</dt>
+                    <dt className="p-t11 p-muted">Payment Reference</dt>
                     <dd className="p-t12 p-ink mt-0.5 break-words">
                       {draft.paymentReference}
                     </dd>
@@ -596,7 +656,7 @@ export function InvoiceDetailView({
                     className="border-t pt-3"
                     style={{ borderColor: "var(--p-border)" }}
                   >
-                    <dt className="p-t11 p-muted">Catatan Internal</dt>
+                    <dt className="p-t11 p-muted">Internal Note</dt>
                     <dd className="p-t12 p-charcoal mt-0.5 whitespace-pre-line break-words">
                       {draft.internalNote}
                     </dd>

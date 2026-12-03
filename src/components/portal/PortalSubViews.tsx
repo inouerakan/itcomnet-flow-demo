@@ -5,8 +5,10 @@ import {
   CaretLeft,
   CaretRight,
   MagnifyingGlass,
+  Package,
   Plus,
   ShieldCheck,
+  ShoppingCartSimple,
   Truck,
   User,
 } from "@phosphor-icons/react";
@@ -23,10 +25,41 @@ import {
   INVOICE_STATUS_LEGEND,
   type CategoryFilter,
   type InvoiceRecord,
+  type InvoiceStatusLabel,
   type PortalData,
 } from "@/lib/portal/data";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
+
+const STATUS_DISPLAY_EN: Record<
+  InvoiceStatusLabel,
+  { label: string; legendLabel: string; description: string }
+> = {
+  Tercatat: {
+    label: "Recorded",
+    legendLabel: "Normal (Recorded)",
+    description: "Partial / routine payment recorded",
+  },
+  Lunas: {
+    label: "Paid",
+    legendLabel: "Paid",
+    description: "Payment received ≥ total receivable",
+  },
+  Terbit: {
+    label: "Issued",
+    legendLabel: "Issued",
+    description: "Awaiting payment (Rp 0 received)",
+  },
+  Draft: {
+    label: "Draft",
+    legendLabel: "Draft",
+    description: "Invoice draft (Rp 0 amount)",
+  },
+};
+
+export function getEnglishInvoiceStatusLabel(label: InvoiceStatusLabel): string {
+  return STATUS_DISPLAY_EN[label]?.label ?? label;
+}
 
 interface NumberedPaginationProps {
   currentPage: number;
@@ -35,12 +68,14 @@ interface NumberedPaginationProps {
   onPageChange: (page: number) => void;
 }
 
-function NumberedPagination({
+export function NumberedPagination({
   currentPage,
   totalPages,
   summaryText,
   onPageChange,
 }: NumberedPaginationProps) {
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
+
   const tokens = useMemo(() => {
     if (totalPages <= 5) {
       return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -57,6 +92,17 @@ function NumberedPagination({
     return pages;
   }, [currentPage, totalPages]);
 
+  function commitPageInput() {
+    if (pageDraft === null) return;
+    const parsed = Number.parseInt(pageDraft.trim(), 10);
+    setPageDraft(null);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.min(totalPages, Math.max(1, parsed));
+    if (clamped !== currentPage) {
+      onPageChange(clamped);
+    }
+  }
+
   return (
     <div
       className="p-t12 p-muted flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5"
@@ -66,44 +112,69 @@ function NumberedPagination({
       }}
     >
       <span className="p-t11 tabular-nums">{summaryText}</span>
-      <div className="flex items-center gap-1" aria-label="Navigasi halaman">
-        <button
-          type="button"
-          disabled={currentPage <= 1}
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-          aria-label="Halaman sebelumnya"
-          className="p-page-num"
-        >
-          <CaretLeft size={12} weight="bold" aria-hidden="true" />
-        </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1" aria-label="Pagination">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+            aria-label="Previous page"
+            className="p-page-num"
+          >
+            <CaretLeft size={12} weight="bold" aria-hidden="true" />
+          </button>
 
-        {tokens.map((item) =>
-          typeof item === "number" ? (
-            <button
-              key={item}
-              type="button"
-              data-active={item === currentPage}
-              onClick={() => onPageChange(item)}
-              className="p-page-num tabular-nums"
-            >
-              {item}
-            </button>
-          ) : (
-            <span key={item} className="p-t11 p-muted px-1" aria-hidden="true">
-              …
-            </span>
-          )
-        )}
+          {tokens.map((item) =>
+            typeof item === "number" ? (
+              <button
+                key={item}
+                type="button"
+                data-active={item === currentPage}
+                onClick={() => onPageChange(item)}
+                className="p-page-num tabular-nums"
+              >
+                {item}
+              </button>
+            ) : (
+              <span key={item} className="p-t11 p-muted px-1" aria-hidden="true">
+                …
+              </span>
+            )
+          )}
 
-        <button
-          type="button"
-          disabled={currentPage >= totalPages}
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-          aria-label="Halaman berikutnya"
-          className="p-page-num"
-        >
-          <CaretRight size={12} weight="bold" aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            disabled={currentPage >= totalPages}
+            onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
+            aria-label="Next page"
+            className="p-page-num"
+          >
+            <CaretRight size={12} weight="bold" aria-hidden="true" />
+          </button>
+        </div>
+
+        <label className="p-t11 p-muted inline-flex items-center gap-1.5 border-l pl-2" style={{ borderColor: "var(--p-border)" }}>
+          <span>Page</span>
+          <input
+            type="number"
+            min={1}
+            max={totalPages}
+            disabled={totalPages <= 1}
+            aria-label="Go to page number"
+            value={pageDraft ?? String(currentPage)}
+            onChange={(e) => setPageDraft(e.target.value)}
+            onBlur={commitPageInput}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitPageInput();
+              } else if (e.key === "Escape") {
+                setPageDraft(null);
+              }
+            }}
+            className="p-page-input"
+          />
+        </label>
       </div>
     </div>
   );
@@ -119,31 +190,34 @@ export function InvoiceStatusLegend({
       className={`flex flex-wrap items-center ${
         compact ? "gap-x-3.5 gap-y-1.5" : "gap-x-5 gap-y-2"
       }`}
-      aria-label="Legenda warna status invoice"
+      aria-label="Invoice status legend"
     >
       {!compact && (
-        <span className="p-t11 p-muted font-medium">Keterangan status:</span>
+        <span className="p-t11 p-muted font-medium">Status key:</span>
       )}
-      {INVOICE_STATUS_LEGEND.map((item) => (
-        <span
-          key={item.status}
-          title={item.description}
-          className={`inline-flex items-center gap-1.5 ${
-            compact ? "p-t10" : "p-t11"
-          }`}
-        >
+      {INVOICE_STATUS_LEGEND.map((item) => {
+        const display = STATUS_DISPLAY_EN[item.status];
+        return (
           <span
-            className={`p-legend-swatch ${item.swatchClass}`}
-            aria-hidden="true"
-          />
-          <span className="p-ink font-medium">{item.label}</span>
-          {!compact && (
-            <span className="p-muted hidden sm:inline">
-              — {item.description}
-            </span>
-          )}
-        </span>
-      ))}
+            key={item.status}
+            title={display.description}
+            className={`inline-flex items-center gap-1.5 ${
+              compact ? "p-t10" : "p-t11"
+            }`}
+          >
+            <span
+              className={`p-legend-swatch ${item.swatchClass}`}
+              aria-hidden="true"
+            />
+            <span className="p-ink font-medium">{display.legendLabel}</span>
+            {!compact && (
+              <span className="p-muted hidden sm:inline">
+                — {display.description}
+              </span>
+            )}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -172,9 +246,10 @@ export function InvoicesView({
   const {
     colWidths: invCols,
     customTotalWidth: invTableWidth,
+    defaultMinWidth: invDefaultMinWidth,
     startResize: startInvResize,
     resetColumn: resetInvCol,
-  } = useResizableColumns([134, 96, 200, 130, 76, 152, 120, 120]);
+  } = useResizableColumns([136, 102, 206, 128, 84, 168, 122, 124]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -210,7 +285,7 @@ export function InvoicesView({
               setQuery(e.target.value);
               setPage(1);
             }}
-            placeholder="Cari no. invoice, klien, project, atau sales..."
+            placeholder="Search invoice no., client, project, or sales..."
             className="p-input"
           />
         </div>
@@ -219,7 +294,7 @@ export function InvoicesView({
           <div
             className="p-filter-group"
             role="group"
-            aria-label="Filter kategori produk"
+            aria-label="Filter by product category"
           >
             {CATEGORY_FILTERS.map((cat) => (
               <button
@@ -244,7 +319,7 @@ export function InvoicesView({
               className="p-btn-save"
             >
               <Plus size={13} weight="bold" aria-hidden="true" />
-              <span>Buat Invoice</span>
+              <span>Create Invoice</span>
             </button>
           )}
         </div>
@@ -253,12 +328,11 @@ export function InvoicesView({
       <div className="p-card overflow-hidden">
         <div className="overflow-x-auto">
           <table
-            className="w-full table-fixed border-collapse text-left max-sm:min-w-[640px]"
-            style={
-              invTableWidth
-                ? { width: `${invTableWidth}px`, minWidth: `${invTableWidth}px` }
-                : undefined
-            }
+            className="w-full table-fixed border-collapse text-left"
+            style={{
+              width: invTableWidth ? `${invTableWidth}px` : "100%",
+              minWidth: `${invTableWidth ?? invDefaultMinWidth}px`,
+            }}
           >
             <TableColGroup widths={invCols} />
             <thead>
@@ -272,7 +346,7 @@ export function InvoicesView({
                   onReset={resetInvCol}
                   className="px-3 py-2.5 font-medium"
                 >
-                  No. Invoice
+                  Invoice No.
                 </ResizableTh>
                 <ResizableTh
                   index={1}
@@ -280,7 +354,7 @@ export function InvoicesView({
                   onReset={resetInvCol}
                   className="px-3 py-2.5 font-medium"
                 >
-                  Tanggal
+                  Date
                 </ResizableTh>
                 <ResizableTh
                   index={2}
@@ -288,7 +362,7 @@ export function InvoicesView({
                   onReset={resetInvCol}
                   className="px-3 py-2.5 font-medium"
                 >
-                  Klien
+                  Client
                 </ResizableTh>
                 <ResizableTh
                   index={3}
@@ -304,7 +378,7 @@ export function InvoicesView({
                   onReset={resetInvCol}
                   className="px-3 py-2.5 font-medium"
                 >
-                  Kategori
+                  Category
                 </ResizableTh>
                 <ResizableTh
                   index={5}
@@ -329,18 +403,19 @@ export function InvoicesView({
                   onReset={resetInvCol}
                   className="px-3 py-2.5 text-right font-medium"
                 >
-                  Total Piutang
+                  Total Receivable
                 </ResizableTh>
               </tr>
             </thead>
             <tbody className="p-table-body">
               {pageItems.map((inv, idx) => {
                 const statusMeta = getInvoiceStatusMeta(inv);
+                const statusLabelEn = getEnglishInvoiceStatusLabel(statusMeta.label);
 
                 return (
                   <tr
                     key={`${inv.invNo}-${idx}`}
-                    title={`Status: ${statusMeta.label}`}
+                    title={`Status: ${statusLabelEn}`}
                     onClick={onSelectInvoice ? () => onSelectInvoice(inv) : undefined}
                     onKeyDown={
                       onSelectInvoice
@@ -390,7 +465,7 @@ export function InvoicesView({
               {pageItems.length === 0 && (
                 <tr>
                   <td colSpan={8} className="p-t13 p-muted px-4 py-10 text-center">
-                    Tidak ada invoice yang cocok dengan filter pencarian.
+                    No invoices match the current search filter.
                   </td>
                 </tr>
               )}
@@ -401,7 +476,7 @@ export function InvoicesView({
         <NumberedPagination
           currentPage={safePage}
           totalPages={totalPages}
-          summaryText={`Hal ${safePage} / ${totalPages} · ${filtered.length} invoice`}
+          summaryText={`Page ${safePage} / ${totalPages} · ${filtered.length} invoices`}
           onPageChange={setPage}
         />
       </div>
@@ -415,13 +490,26 @@ export function InvoicesView({
 
 export function SalesTargetsView({ data }: { data: PortalData }) {
   const leaderboard = useMemo(() => computeSalesLeaderboard(data), [data]);
+  const [cutOffPage, setCutOffPage] = useState(1);
+  const cutOffPageSize = 6;
 
   const {
     colWidths: cutOffCols,
     customTotalWidth: cutOffTableWidth,
+    defaultMinWidth: cutOffDefaultMinWidth,
     startResize: startCutOffResize,
     resetColumn: resetCutOffCol,
-  } = useResizableColumns([76, 158, 126, 62]);
+  } = useResizableColumns([92, 180, 134, 72]);
+
+  const cutOffTotalPages = Math.max(
+    1,
+    Math.ceil(data.monthlySummary.length / cutOffPageSize)
+  );
+  const safeCutOffPage = Math.min(cutOffPage, cutOffTotalPages);
+  const cutOffPageItems = data.monthlySummary.slice(
+    (safeCutOffPage - 1) * cutOffPageSize,
+    safeCutOffPage * cutOffPageSize
+  );
 
   const financeSummary = useMemo(() => {
     const totalCashIn = data.invoices.reduce((s, i) => s + i.totalDiterima, 0);
@@ -453,18 +541,18 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t11 p-muted">Target Tahunan (FY 2026)</p>
+          <p className="p-t11 p-muted">Annual Target (FY 2026)</p>
           <p className="p-t22 p-ink mt-1.5 font-bold tabular-nums">
             {targetCompact.prefix}
             {targetCompact.main}
             <span className="p-muted font-semibold">{targetCompact.suffix}</span>
           </p>
           <p className="p-t11 p-muted mt-1.5 tabular-nums">
-            Realisasi Nett {formatPercent(financeSummary.targetRatio)} (Rp 1 M/bln)
+            Nett Realization {formatPercent(financeSummary.targetRatio)} (Rp 1B/mo)
           </p>
         </m.div>
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t11 p-muted">Cash In (Total Diterima)</p>
+          <p className="p-t11 p-muted">Cash In (Total Received)</p>
           <p className="p-t22 p-ink mt-1.5 font-bold tabular-nums">
             {cashInCompact.prefix}
             {cashInCompact.main}
@@ -475,25 +563,25 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
           </p>
         </m.div>
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t11 p-muted">Cash Out (Armada &amp; Pajak)</p>
+          <p className="p-t11 p-muted">Cash Out (Operational)</p>
           <p className="p-t22 p-ink mt-1.5 font-bold tabular-nums">
             {cashOutCompact.prefix}
             {cashOutCompact.main}
             <span className="p-muted font-semibold">{cashOutCompact.suffix}</span>
           </p>
           <p className="p-t11 p-muted mt-1.5 tabular-nums">
-            {data.fleetRecords.length} transaksi tercatat (Sheet5)
+            {data.fleetRecords.length} recorded entries
           </p>
         </m.div>
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t11 p-muted">Selisih Kas Tercatat</p>
+          <p className="p-t11 p-muted">Recorded Net Cash</p>
           <p className="p-t22 p-ink mt-1.5 font-bold tabular-nums">
             {netCashCompact.prefix}
             {netCashCompact.main}
             <span className="p-muted font-semibold">{netCashCompact.suffix}</span>
           </p>
           <p className="p-t11 p-muted mt-1.5 tabular-nums">
-            Cash In dikurangi Cash Out armada
+            Cash In minus recorded Cash Out
           </p>
         </m.div>
       </m.div>
@@ -503,13 +591,13 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
           <div className="flex items-start justify-between">
             <div>
               <h2 className="p-t15 p-ink font-semibold">
-                Pencapaian Sales Person (Jan–Nov 2026)
+                Salesperson Performance (Jan–Nov 2026)
               </h2>
               <p className="p-t12 p-muted mt-0.5">
-                Realisasi Nett Sales terhadap target 11 bulan berjalan
+                Nett Sales realization vs 11-month YTD target
               </p>
             </div>
-            <span className="p-chip">5 Tim</span>
+            <span className="p-chip">5 Reps</span>
           </div>
 
           <div className="mt-5 space-y-4">
@@ -544,8 +632,8 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
                     />
                   </div>
                   <div className="p-t11 p-muted flex justify-between tabular-nums">
-                    <span>{row.invoiceCount} invoice</span>
-                    <span>Target/bln: {formatIdr(row.monthlyTarget)}</span>
+                    <span>{row.invoiceCount} invoices</span>
+                    <span>Monthly target: {formatIdr(row.monthlyTarget)}</span>
                   </div>
                 </div>
               );
@@ -553,58 +641,54 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
           </div>
         </section>
 
-        <section className="p-card p-5 sm:p-6">
-          <div className="flex items-start justify-between">
+        <section className="p-card flex flex-col overflow-hidden">
+          <div className="flex items-start justify-between p-5 pb-3 sm:p-6 sm:pb-4">
             <div>
               <h2 className="p-t15 p-ink font-semibold">
-                Rekap Periode Cut-Off (Summary Excel)
+                Cut-Off Period Summary
               </h2>
               <p className="p-t12 p-muted mt-0.5">
-                Target bulanan Rp 1,00 M · Cut-off tanggal 25–24
+                Monthly target Rp 1.00B · Cut-off date 25th–24th
               </p>
             </div>
-            <span className="p-chip">12 Periode</span>
+            <span className="p-chip">{data.monthlySummary.length} Periods</span>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
+          <div className="flex-1 overflow-x-auto">
             <table
               className="w-full table-fixed border-collapse text-left"
-              style={
-                cutOffTableWidth
-                  ? {
-                      width: `${cutOffTableWidth}px`,
-                      minWidth: `${cutOffTableWidth}px`,
-                    }
-                  : undefined
-              }
+              style={{
+                width: cutOffTableWidth ? `${cutOffTableWidth}px` : "100%",
+                minWidth: `${cutOffTableWidth ?? cutOffDefaultMinWidth}px`,
+              }}
             >
               <TableColGroup widths={cutOffCols} />
               <thead>
                 <tr
-                  className="p-table-head border-b"
+                  className="p-table-head border-y"
                   style={{ borderColor: "var(--p-border)" }}
                 >
                   <ResizableTh
                     index={0}
                     onStartResize={startCutOffResize}
                     onReset={resetCutOffCol}
-                    className="px-3 py-2 font-medium"
+                    className="px-3 py-2.5 font-medium"
                   >
-                    Periode
+                    Period
                   </ResizableTh>
                   <ResizableTh
                     index={1}
                     onStartResize={startCutOffResize}
                     onReset={resetCutOffCol}
-                    className="px-3 py-2 font-medium"
+                    className="px-3 py-2.5 font-medium"
                   >
-                    Rentang
+                    Date Range
                   </ResizableTh>
                   <ResizableTh
                     index={2}
                     onStartResize={startCutOffResize}
                     onReset={resetCutOffCol}
-                    className="px-3 py-2 text-right font-medium"
+                    className="px-3 py-2.5 text-right font-medium"
                   >
                     Achieved
                   </ResizableTh>
@@ -613,31 +697,31 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
                     resizable={false}
                     onStartResize={startCutOffResize}
                     onReset={resetCutOffCol}
-                    className="px-3 py-2 text-right font-medium"
+                    className="px-3 py-2.5 text-right font-medium"
                   >
                     %
                   </ResizableTh>
                 </tr>
               </thead>
               <tbody className="p-table-body">
-                {data.monthlySummary.map((item) => (
+                {cutOffPageItems.map((item) => (
                   <tr key={item.period}>
-                    <td className="p-t12 p-ink truncate px-3 py-2 font-semibold">
+                    <td className="p-t12 p-ink truncate px-3 py-2.5 font-semibold">
                       {item.period}
                     </td>
-                    <td className="p-t11 p-muted truncate px-3 py-2 tabular-nums">
+                    <td className="p-t11 p-muted truncate px-3 py-2.5 tabular-nums">
                       {item.startDate} → {item.endDate}
                     </td>
-                    <td className="p-t12 p-ink truncate px-3 py-2 text-right tabular-nums">
+                    <td className="p-t12 p-ink truncate px-3 py-2.5 text-right tabular-nums">
                       {item.achieved > 0 ? formatIdr(item.achieved) : "—"}
                     </td>
-                    <td className="p-t12 truncate px-3 py-2 text-right tabular-nums">
+                    <td className="p-t12 truncate px-3 py-2.5 text-right tabular-nums">
                       <span
                         className={
                           item.achieved > 0 ? "p-ink font-semibold" : "p-muted"
                         }
                       >
-                        {item.achieved > 0 ? formatPercent(item.percent) : "0,0%"}
+                        {item.achieved > 0 ? formatPercent(item.percent) : "0.0%"}
                       </span>
                     </td>
                   </tr>
@@ -645,6 +729,13 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
               </tbody>
             </table>
           </div>
+
+          <NumberedPagination
+            currentPage={safeCutOffPage}
+            totalPages={cutOffTotalPages}
+            summaryText={`Page ${safeCutOffPage} / ${cutOffTotalPages} · ${data.monthlySummary.length} periods`}
+            onPageChange={setCutOffPage}
+          />
         </section>
       </div>
     </div>
@@ -962,9 +1053,10 @@ export function ClientsView({
   const {
     colWidths: clientCols,
     customTotalWidth: clientTableWidth,
+    defaultMinWidth: clientDefaultMinWidth,
     startResize: startClientResize,
     resetColumn: resetClientCol,
-  } = useResizableColumns([235, 130, 100, 140, 140, 105]);
+  } = useResizableColumns([245, 145, 110, 148, 148, 124]);
 
   const clientStats = useMemo(() => {
     const totalNett = clients.reduce((s, c) => s + c.totalNettSales, 0);
@@ -991,8 +1083,8 @@ export function ClientsView({
       const restCashIn = rest.reduce((s, c) => s + c.totalDiterima, 0);
       const restInv = rest.reduce((s, c) => s + c.invoiceCount, 0);
       bars.push({
-        name: `Lainnya (${rest.length} klien)`,
-        shortName: "Lainnya",
+        name: `Others (${rest.length} clients)`,
+        shortName: "Others",
         nettSales: restNett,
         cashIn: restCashIn,
         invoiceCount: restInv,
@@ -1087,16 +1179,16 @@ export function ClientsView({
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
         {/* Left 7 cols: Smooth Curved Line Chart (Nett Sales vs Cash In per Top Client) */}
         <section
-          aria-label="Grafik garis distribusi omzet top klien"
+          aria-label="Top client revenue distribution chart"
           className="p-card flex flex-col justify-between p-4 lg:col-span-7 lg:h-[228px]"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="p-t14 p-ink font-semibold">
-                Distribusi Omzet Top Klien ({category})
+                Top Client Revenue Distribution ({category})
               </h2>
               <p className="p-t11 p-muted">
-                5 klien terbesar vs lainnya · {clients.length} klien aktif
+                Top 5 clients vs others · {clients.length} active clients
               </p>
             </div>
             <div className="p-t11 p-muted hidden items-center gap-3 sm:flex">
@@ -1348,15 +1440,15 @@ export function ClientsView({
 
         {/* Right 5 cols: Client Concentration Donut & Cash In vs Piutang */}
         <section
-          aria-label="Konsentrasi klien dan rasio penerimaan kas"
+          aria-label="Client concentration and cash collection ratio"
           className="p-card flex flex-col justify-between p-4 lg:col-span-5 lg:h-[228px]"
         >
           <div>
             <h2 className="p-t14 p-ink font-semibold">
-              Konsentrasi &amp; Penerimaan Kas
+              Concentration &amp; Cash Collection
             </h2>
             <p className="p-t11 p-muted">
-              Pangsa klien utama dan rasio Cash In terhadap piutang
+              Primary client share and Cash In vs receivable ratio
             </p>
           </div>
 
@@ -1366,7 +1458,7 @@ export function ClientsView({
                 viewBox="0 0 84 84"
                 className="h-full w-full -rotate-90"
                 role="img"
-                aria-label={`Pangsa klien utama ${formatPercent(clientStats.topShare)}`}
+                aria-label={`Top client share ${formatPercent(clientStats.topShare)}`}
               >
                 <circle
                   cx="42"
@@ -1395,7 +1487,7 @@ export function ClientsView({
             </div>
 
             <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="p-t11 p-muted">Klien Terbesar ({category})</p>
+              <p className="p-t11 p-muted">Largest Client ({category})</p>
               <p className="p-t13 p-ink truncate font-semibold">
                 {clientStats.topClient?.clientName ?? "—"}
               </p>
@@ -1413,7 +1505,7 @@ export function ClientsView({
           >
             <div className="p-t11 flex items-center justify-between gap-2">
               <span className="p-charcoal font-medium">
-                Cash In vs Piutang ({formatPercent(clientStats.cashInRatio)})
+                Cash In vs Receivable ({formatPercent(clientStats.cashInRatio)})
               </span>
               <span className="p-ink font-semibold tabular-nums">
                 {cashInCompact.prefix}
@@ -1451,14 +1543,14 @@ export function ClientsView({
       >
         <div>
           <h2 className="p-t14 p-ink font-semibold">
-            Daftar Klien Aktif ({clients.length} entitas)
+            Active Clients ({clients.length} entities)
           </h2>
         </div>
 
         <div
           className="p-filter-group"
           role="group"
-          aria-label="Filter kategori klien"
+          aria-label="Filter client category"
         >
           {CATEGORY_FILTERS.map((cat) => (
             <button
@@ -1479,15 +1571,11 @@ export function ClientsView({
 
       <div className="overflow-x-auto">
         <table
-          className="w-full table-fixed border-collapse text-left max-sm:min-w-[540px]"
-          style={
-            clientTableWidth
-              ? {
-                  width: `${clientTableWidth}px`,
-                  minWidth: `${clientTableWidth}px`,
-                }
-              : undefined
-          }
+          className="w-full table-fixed border-collapse text-left"
+          style={{
+            width: clientTableWidth ? `${clientTableWidth}px` : "100%",
+            minWidth: `${clientTableWidth ?? clientDefaultMinWidth}px`,
+          }}
         >
           <TableColGroup widths={clientCols} />
           <thead>
@@ -1501,7 +1589,7 @@ export function ClientsView({
                 onReset={resetClientCol}
                 className="px-3 py-2.5 font-medium"
               >
-                Nama Klien
+                Client Name
               </ResizableTh>
               <ResizableTh
                 index={1}
@@ -1509,7 +1597,7 @@ export function ClientsView({
                 onReset={resetClientCol}
                 className="px-3 py-2.5 font-medium"
               >
-                Kategori Layanan
+                Service Category
               </ResizableTh>
               <ResizableTh
                 index={2}
@@ -1517,7 +1605,7 @@ export function ClientsView({
                 onReset={resetClientCol}
                 className="px-3 py-2.5 text-right font-medium"
               >
-                Jumlah Invoice
+                Invoices
               </ResizableTh>
               <ResizableTh
                 index={3}
@@ -1533,7 +1621,7 @@ export function ClientsView({
                 onReset={resetClientCol}
                 className="px-3 py-2.5 text-right font-medium"
               >
-                Total Piutang
+                Total Receivable
               </ResizableTh>
               <ResizableTh
                 index={5}
@@ -1542,17 +1630,17 @@ export function ClientsView({
                 onReset={resetClientCol}
                 className="px-3 py-2.5 font-medium"
               >
-                Invoice Terakhir
+                Last Invoice
               </ResizableTh>
             </tr>
           </thead>
           <tbody className="p-table-body">
             {pageItems.map((client) => (
               <tr key={client.clientName}>
-                <td className="p-t12 p-ink truncate px-3 py-2 font-medium">
+                <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
                   {client.clientName}
                 </td>
-                <td className="overflow-hidden px-3 py-2">
+                <td className="overflow-hidden px-3 py-2.5">
                   <div className="flex flex-wrap gap-1">
                     {client.products.map((prod) => (
                       <span key={prod} className="p-chip">
@@ -1561,16 +1649,16 @@ export function ClientsView({
                     ))}
                   </div>
                 </td>
-                <td className="p-t12 p-ink truncate px-3 py-2 text-right tabular-nums">
+                <td className="p-t12 p-ink truncate px-3 py-2.5 text-right tabular-nums">
                   {client.invoiceCount}
                 </td>
-                <td className="p-t12 p-ink truncate px-3 py-2 text-right font-semibold tabular-nums">
+                <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
                   {formatIdr(client.totalNettSales)}
                 </td>
-                <td className="p-t12 p-muted truncate px-3 py-2 text-right tabular-nums">
+                <td className="p-t12 p-muted truncate px-3 py-2.5 text-right tabular-nums">
                   {formatIdr(client.totalPiutang)}
                 </td>
-                <td className="p-t11 p-muted truncate px-3 py-2 tabular-nums">
+                <td className="p-t11 p-muted truncate px-3 py-2.5 tabular-nums">
                   {client.lastInvoiceDate}
                 </td>
               </tr>
@@ -1582,11 +1670,42 @@ export function ClientsView({
       <NumberedPagination
         currentPage={safePage}
         totalPages={totalPages}
-        summaryText={`Hal ${safePage} / ${totalPages} · ${clients.length} klien`}
+        summaryText={`Page ${safePage} / ${totalPages} · ${clients.length} clients`}
         onPageChange={setPage}
       />
     </div>
     </div>
+  );
+}
+
+export function EmptyModuleView({
+  moduleName,
+  iconName,
+}: {
+  moduleName: string;
+  iconName: "purchasing" | "inventory";
+}) {
+  const Icon = iconName === "purchasing" ? ShoppingCartSimple : Package;
+  return (
+    <section
+      aria-label={moduleName}
+      className="p-card flex min-h-[320px] flex-col items-center justify-center p-8 text-center"
+    >
+      <div
+        className="flex h-12 w-12 items-center justify-center rounded-full border"
+        style={{
+          borderColor: "var(--p-border)",
+          backgroundColor: "var(--p-bg)",
+          borderRadius: "9999px",
+        }}
+      >
+        <Icon size={22} style={{ color: "var(--p-muted)" }} aria-hidden="true" />
+      </div>
+      <h2 className="p-t18 p-ink mt-4 font-semibold">{moduleName}</h2>
+      <p className="p-t12 p-muted mt-1.5 max-w-sm">
+        This module is currently empty. Content and workflows for {moduleName} will be connected in a future update.
+      </p>
+    </section>
   );
 }
 
@@ -1606,8 +1725,8 @@ export function AccountView() {
             <User size={18} className="p-ink" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="p-t15 p-ink font-semibold">Profil Sesi Staf</h2>
-            <p className="p-t12 p-muted">Mode Preview Frontend (Statis)</p>
+            <h2 className="p-t15 p-ink font-semibold">Staff Session Profile</h2>
+            <p className="p-t12 p-muted">Frontend Preview Mode (Static)</p>
           </div>
         </div>
         <dl
@@ -1615,15 +1734,15 @@ export function AccountView() {
           style={{ borderColor: "var(--p-border)" }}
         >
           <div className="flex justify-between">
-            <dt className="p-muted">Peran</dt>
+            <dt className="p-muted">Role</dt>
             <dd className="p-ink font-semibold">STAFF / PREVIEW</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="p-muted">Sumber Data</dt>
+            <dt className="p-muted">Data Source</dt>
             <dd className="p-ink">ITCOM - SALES RECAP (Nov 2026)</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="p-muted">Kerahasiaan</dt>
+            <dt className="p-muted">Privacy</dt>
             <dd className="p-ink">noindex, no-store</dd>
           </div>
         </dl>
@@ -1646,16 +1765,16 @@ export function AccountView() {
             />
           </div>
           <div>
-            <h2 className="p-t15 p-ink font-semibold">Integrasi Backend Auth</h2>
+            <h2 className="p-t15 p-ink font-semibold">Backend Auth Integration</h2>
             <p className="p-t12 p-muted">
-              Menunggu pemasangan PostgreSQL &amp; Better Auth
+              Awaiting PostgreSQL &amp; Better Auth setup
             </p>
           </div>
         </div>
         <p className="p-t12 p-charcoal mt-4 leading-relaxed">
-          Saat backend PostgreSQL, Drizzle ORM, dan Better Auth (dengan kebijakan
-          2FA TOTP dan rate limit database) aktif, halaman ini akan menampilkan
-          sesi pengguna terverifikasi, pengaturan 2FA, dan hak akses berbasis peran
+          Once PostgreSQL, Drizzle ORM, and Better Auth (with TOTP 2FA policy
+          and database rate limiting) are active, this page will display the
+          verified user session, 2FA settings, and role-based access controls
           (ADMIN / STAFF).
         </p>
       </section>

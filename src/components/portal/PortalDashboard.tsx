@@ -9,23 +9,23 @@ import {
   Buildings,
   ChartBar,
   CheckCircle,
-  Cpu,
   DownloadSimple,
-  FilePlus,
   List,
+  Package,
+  Plus,
   Receipt,
   RocketLaunch,
-  ShareNetwork,
+  ShoppingCartSimple,
   SidebarSimple,
   SignOut,
   SlidersHorizontal,
   SquaresFour,
-  Truck,
   User,
-  Wrench,
   X,
 } from "@phosphor-icons/react";
+import { z } from "zod";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { recordCustomerHistory } from "@/lib/portal/customer-history";
 import {
   buildInvoiceRecordFromDraft,
   buildInvoicesCsv,
@@ -39,13 +39,10 @@ import {
   invoiceDraftSchema,
   invoiceRecordSchema,
   type CategoryFilter,
-  type DivisionCode,
   type InvoiceDraft,
   type InvoiceRecord,
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
-import { z } from "zod";
-import { DivisionDashboard } from "./DivisionDashboard";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
 import {
@@ -57,78 +54,74 @@ import {
   PortalViewTransition,
   m,
 } from "./PortalMotion";
-import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
-import { SalesActivityChart, SalesHeatmap, TargetGauge } from "./SalesCharts";
-import { SalesDetailView } from "./SalesDetailView";
 import {
   AccountView,
   ClientsView,
-  FleetTaxView,
+  EmptyModuleView,
+  getEnglishInvoiceStatusLabel,
   InvoiceStatusLegend,
   InvoicesView,
+  NumberedPagination,
   SalesTargetsView,
 } from "./PortalSubViews";
+import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
+import { SalesActivityChart, SalesHeatmap, TargetGauge } from "./SalesCharts";
+import { SalesDetailView } from "./SalesDetailView";
 
 type PortalTab =
   | "dashboard"
+  | "purchasing"
+  | "inventory"
+  | "sales"
   | "invoices"
   | "new-invoice"
-  | "sales"
-  | "fleet"
   | "clients"
   | "account";
 
 const MAIN_NAV: Array<{
-  id: PortalTab;
+  id: "dashboard" | "purchasing" | "inventory" | "sales" | "clients";
   label: string;
   icon: typeof SquaresFour;
 }> = [
-  { id: "dashboard", label: "Dasbor", icon: SquaresFour },
-  { id: "invoices", label: "Invoice", icon: Receipt },
-  { id: "new-invoice", label: "Buat Invoice", icon: FilePlus },
-  { id: "sales", label: "Sales & Target", icon: ChartBar },
-  { id: "fleet", label: "Armada & Pajak", icon: Truck },
-  { id: "clients", label: "Klien", icon: Buildings },
-];
-
-const DIVISION_NAV: Array<{
-  id: DivisionCode;
-  label: string;
-  icon: typeof Cpu;
-}> = [
-  { id: "ICT", label: "Divisi ICT", icon: Cpu },
-  { id: "MS", label: "Divisi MS", icon: Wrench },
-  { id: "FOA", label: "Divisi FOA", icon: ShareNetwork },
+  { id: "dashboard", label: "Dashboard", icon: SquaresFour },
+  { id: "purchasing", label: "PO/Purchasing", icon: ShoppingCartSimple },
+  { id: "inventory", label: "Inventory", icon: Package },
+  { id: "sales", label: "Sales", icon: ChartBar },
+  { id: "clients", label: "Client", icon: Buildings },
 ];
 
 const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   dashboard: {
-    title: "Dasbor",
-    subtitle: "Ringkasan rekap penjualan & analitik IT-Com Net",
+    title: "Dashboard",
+    subtitle: "IT-Com Net sales recap & analytics overview",
   },
-  invoices: {
-    title: "Invoice",
-    subtitle: "Daftar lengkap invoice ICT, Managed Service, dan FOA",
+  purchasing: {
+    title: "PO/Purchasing",
+    subtitle: "Purchase order & procurement workspace",
   },
-  "new-invoice": {
-    title: "Buat Invoice",
-    subtitle: "Formulir pencatatan invoice baru untuk tim keuangan & sales",
+  inventory: {
+    title: "Inventory",
+    subtitle: "Stock & warehouse inventory workspace",
   },
   sales: {
-    title: "Sales & Target",
-    subtitle: "Target individu tim sales dan periode cut-off bulanan",
+    title: "Sales",
+    subtitle: "Salesperson targets, invoices, and monthly cut-off recap",
   },
-  fleet: {
-    title: "Armada & Pajak",
-    subtitle: "Rekap biaya servis, BBM, e-toll, dan pajak kendaraan operasional",
+  invoices: {
+    title: "Sales",
+    subtitle: "Complete invoice registry across ICT, Managed Service, and FOA",
+  },
+  "new-invoice": {
+    title: "Create Invoice",
+    subtitle: "New customer invoice entry for finance & sales teams",
   },
   clients: {
-    title: "Klien",
-    subtitle: "Ringkasan omzet dan piutang per entitas klien",
+    title: "Client",
+    subtitle: "Revenue and receivables summary per client entity",
   },
   account: {
-    title: "Akun",
-    subtitle: "Informasi sesi portal staf dan kesiapan integrasi backend",
+    title: "Account",
+    subtitle: "Staff portal session details and backend auth readiness",
   },
 };
 
@@ -233,6 +226,11 @@ function getCustomInvoiceDetailsServerSnapshot(): StoredCustomInvoice[] {
   return EMPTY_CUSTOM_INVOICE_DETAILS;
 }
 
+const LABEL_TRANSITION = {
+  duration: 0.18,
+  ease: PORTAL_EASE,
+} as const;
+
 export function PortalDashboard() {
   const baseData = useMemo(() => getPortalData(), []);
   const customInvoices = useSyncExternalStore(
@@ -274,6 +272,8 @@ export function PortalDashboard() {
   const [recentPanelMode, setRecentPanelMode] = useState<"recent" | "due">(
     "recent"
   );
+  const [recentPage, setRecentPage] = useState(1);
+  const recentPageSize = 5;
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(
@@ -318,9 +318,10 @@ export function PortalDashboard() {
   const {
     colWidths: recentCols,
     customTotalWidth: recentTableWidth,
+    defaultMinWidth: recentDefaultMinWidth,
     startResize: startRecentResize,
     resetColumn: resetRecentCol,
-  } = useResizableColumns([155, 275, 92, 145]);
+  } = useResizableColumns([160, 290, 96, 148]);
 
   const metrics = useMemo(
     () => computeDashboardMetrics(data, category, selectedMonth),
@@ -330,6 +331,33 @@ export function PortalDashboard() {
   const upcomingDueInvoices = useMemo(
     () => getUpcomingDueInvoices(data.invoices, customDraftByInvNo, category),
     [data.invoices, customDraftByInvNo, category]
+  );
+
+  const activeRecentRows = useMemo(() => {
+    if (recentPanelMode === "recent") {
+      return metrics.recentInvoices.map((inv) => ({
+        inv,
+        subtitleDate: inv.invDate,
+        amount: inv.nettSales,
+      }));
+    }
+    return upcomingDueInvoices.map((item) => ({
+      inv: item.invoice,
+      subtitleDate: item.dueDate
+        ? `Due ${item.dueDate}`
+        : `Issued ${item.invoice.invDate} · Due —`,
+      amount: item.remainingDue,
+    }));
+  }, [metrics.recentInvoices, recentPanelMode, upcomingDueInvoices]);
+
+  const recentTotalPages = Math.max(
+    1,
+    Math.ceil(activeRecentRows.length / recentPageSize)
+  );
+  const safeRecentPage = Math.min(recentPage, recentTotalPages);
+  const visibleRecentRows = activeRecentRows.slice(
+    (safeRecentPage - 1) * recentPageSize,
+    safeRecentPage * recentPageSize
   );
 
   const netCompact = formatCompactIdr(metrics.totalNettSales);
@@ -357,17 +385,8 @@ export function PortalDashboard() {
     if (tab === "dashboard") {
       setCategory("ALL");
       setSelectedMonth(null);
+      setRecentPage(1);
     }
-    setMobileMenuOpen(false);
-  }
-
-  function handleSelectDivision(division: DivisionCode) {
-    setCategory(division);
-    setSelectedMonth(null);
-    setSelectedSalesDetail(null);
-    setSelectedInvoice(null);
-    setInvoiceSearchQuery("");
-    setActiveTab("dashboard");
     setMobileMenuOpen(false);
   }
 
@@ -379,55 +398,61 @@ export function PortalDashboard() {
     setActiveTab("invoices");
   }
 
-  const divisionCounts: Record<DivisionCode, number> = useMemo(
-    () => ({
-      ICT: data.invoices.filter((i) => i.product === "ICT").length,
-      MS: data.invoices.filter((i) => i.product === "MS").length,
-      FOA: data.invoices.filter((i) => i.product === "FOA").length,
-    }),
-    [data.invoices]
-  );
-
   function renderSidebarContent(isCollapsed: boolean, variant: "desktop" | "mobile") {
     const indicatorLayoutId = `portal-nav-indicator-${variant}`;
 
     return (
       <div className="flex h-full flex-col py-5">
-        {/* Brand header (fixed) */}
+        {/* Brand header (smoothly transitions between expanded & collapsed) */}
         <div
-          className={`flex shrink-0 ${
+          className={`flex shrink-0 transition-[padding] duration-200 ${
             isCollapsed
               ? "flex-col items-center gap-2.5 px-3 pb-3"
-              : "items-center justify-between px-5 pb-4"
+              : "items-center justify-between px-4 pb-4"
           }`}
         >
-          <div className="flex items-center gap-2.5 overflow-hidden">
+          <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
             <BrandLogo eager showName={false} />
-            {!isCollapsed && (
-              <span className="p-t18 p-ink whitespace-nowrap font-bold tracking-tight">
-                IT-Com
-              </span>
-            )}
+            <AnimatePresence initial={false}>
+              {!isCollapsed && (
+                <m.span
+                  key="brand-title"
+                  initial={{ opacity: 0, width: 0 }}
+                  animate={{ opacity: 1, width: "auto" }}
+                  exit={{ opacity: 0, width: 0 }}
+                  transition={LABEL_TRANSITION}
+                  className="p-t18 p-ink overflow-hidden whitespace-nowrap font-bold tracking-tight"
+                >
+                  IT-Com
+                </m.span>
+              )}
+            </AnimatePresence>
           </div>
           {variant === "desktop" ? (
             <button
               type="button"
               onClick={toggleSidebarCollapsed}
-              aria-label={isCollapsed ? "Perluas sidebar" : "Kecilkan sidebar"}
-              title={isCollapsed ? "Perluas sidebar" : "Kecilkan sidebar"}
+              aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
               className="p-sidebar-toggle shrink-0"
             >
-              <SidebarSimple
-                size={15}
-                weight={isCollapsed ? "fill" : "regular"}
-                aria-hidden="true"
-              />
+              <m.span
+                animate={{ rotate: isCollapsed ? 180 : 0 }}
+                transition={{ duration: 0.24, ease: PORTAL_EASE }}
+                className="inline-flex items-center justify-center"
+              >
+                <SidebarSimple
+                  size={15}
+                  weight={isCollapsed ? "fill" : "regular"}
+                  aria-hidden="true"
+                />
+              </m.span>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              aria-label="Tutup menu"
+              aria-label="Close navigation menu"
               className="p-btn-circle inline-flex lg:hidden"
             >
               <X size={16} aria-hidden="true" />
@@ -435,33 +460,40 @@ export function PortalDashboard() {
           )}
         </div>
 
-        {/* Single scrollable navigation container (Menu Utama + Divisi + Lainnya) */}
+        {/* Navigation container keeps constant horizontal padding so icons never jump horizontally */}
         <div
           onScroll={() => {
             if (hoveredTooltip) setHoveredTooltip(null);
           }}
-          className={`min-h-0 flex-1 overflow-y-auto py-1 ${
-            isCollapsed ? "px-3" : "px-4"
-          }`}
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-1"
         >
-          {/* Menu Utama */}
-          <nav aria-label="Menu utama portal">
-            {!isCollapsed && (
-              <p className="p-t11 p-muted px-3 font-medium">Menu Utama</p>
-            )}
-            <ul className={`${isCollapsed ? "" : "mt-2"} space-y-1`}>
+          {/* Main Menu */}
+          <nav aria-label="Portal main menu">
+            <AnimatePresence initial={false}>
+              {!isCollapsed && (
+                <m.p
+                  key="main-menu-heading"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={LABEL_TRANSITION}
+                  className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                >
+                  Main Menu
+                </m.p>
+              )}
+            </AnimatePresence>
+            <ul className="space-y-1">
               {MAIN_NAV.map((item) => {
                 const Icon = item.icon;
                 const isActive =
-                  item.id === "dashboard"
-                    ? activeTab === "dashboard" && category === "ALL"
+                  item.id === "sales"
+                    ? activeTab === "sales" ||
+                      activeTab === "invoices" ||
+                      activeTab === "new-invoice"
                     : activeTab === item.id;
                 const badge =
-                  item.id === "invoices"
-                    ? data.invoices.length
-                    : item.id === "fleet"
-                      ? data.fleetRecords.length
-                      : null;
+                  item.id === "sales" ? data.invoices.length : null;
 
                 return (
                   <li key={item.id}>
@@ -479,7 +511,6 @@ export function PortalDashboard() {
                       }
                       onBlur={() => isCollapsed && setHoveredTooltip(null)}
                       data-active={isActive}
-                      data-collapsed={isCollapsed}
                       aria-label={
                         badge !== null ? `${item.label} (${badge})` : item.label
                       }
@@ -489,25 +520,50 @@ export function PortalDashboard() {
                       {isActive && (
                         <m.span
                           layoutId={indicatorLayoutId}
-                          transition={{ duration: 0.18, ease: PORTAL_EASE }}
+                          transition={{ duration: 0.2, ease: PORTAL_EASE }}
                           className="p-nav-indicator"
                           aria-hidden="true"
                         />
                       )}
-                      <span className="flex items-center gap-2.5 whitespace-nowrap">
+                      <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                         <Icon
                           size={18}
                           weight={isActive ? "fill" : "regular"}
+                          className="shrink-0"
                           style={{
                             color: isActive ? "var(--p-accent)" : "var(--p-muted)",
                           }}
                           aria-hidden="true"
                         />
-                        {!isCollapsed && <span>{item.label}</span>}
+                        <AnimatePresence initial={false}>
+                          {!isCollapsed && (
+                            <m.span
+                              key="nav-label"
+                              initial={{ opacity: 0, width: 0 }}
+                              animate={{ opacity: 1, width: "auto" }}
+                              exit={{ opacity: 0, width: 0 }}
+                              transition={LABEL_TRANSITION}
+                              className="overflow-hidden whitespace-nowrap"
+                            >
+                              {item.label}
+                            </m.span>
+                          )}
+                        </AnimatePresence>
                       </span>
-                      {!isCollapsed && badge !== null && (
-                        <span className="p-chip tabular-nums">{badge}</span>
-                      )}
+                      <AnimatePresence initial={false}>
+                        {!isCollapsed && badge !== null && (
+                          <m.span
+                            key="nav-badge"
+                            initial={{ opacity: 0, scale: 0.85 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.85 }}
+                            transition={LABEL_TRANSITION}
+                            className="p-chip shrink-0 tabular-nums"
+                          >
+                            {badge}
+                          </m.span>
+                        )}
+                      </AnimatePresence>
                     </button>
                   </li>
                 );
@@ -515,104 +571,53 @@ export function PortalDashboard() {
             </ul>
           </nav>
 
-          {/* Divisi */}
+          {/* Other */}
           <div className="p-divider mt-4 border-t pt-4">
-            {!isCollapsed && (
-              <p className="p-t11 p-muted px-3 font-medium">Divisi</p>
-            )}
-            <ul className={`${isCollapsed ? "" : "mt-2"} space-y-1`}>
-              {DIVISION_NAV.map((div) => {
-                const Icon = div.icon;
-                const isActive =
-                  activeTab === "dashboard" && category === div.id;
-                const divCount = divisionCounts[div.id];
-
-                return (
-                  <li key={div.id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectDivision(div.id)}
-                      onMouseEnter={(e) =>
-                        isCollapsed &&
-                        showNavTooltip(e.currentTarget, div.label, divCount)
-                      }
-                      onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
-                      onFocus={(e) =>
-                        isCollapsed &&
-                        showNavTooltip(e.currentTarget, div.label, divCount)
-                      }
-                      onBlur={() => isCollapsed && setHoveredTooltip(null)}
-                      data-active={isActive}
-                      data-collapsed={isCollapsed}
-                      aria-label={`${div.label} (${divCount})`}
-                      aria-current={isActive ? "page" : undefined}
-                      className="p-nav-item"
-                    >
-                      {isActive && (
-                        <m.span
-                          layoutId={indicatorLayoutId}
-                          transition={{ duration: 0.18, ease: PORTAL_EASE }}
-                          className="p-nav-indicator"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="flex items-center gap-2.5 whitespace-nowrap">
-                        <Icon
-                          size={18}
-                          weight={isActive ? "fill" : "regular"}
-                          style={{
-                            color: isActive ? "var(--p-accent)" : "var(--p-muted)",
-                          }}
-                          aria-hidden="true"
-                        />
-                        {!isCollapsed && <span>{div.label}</span>}
-                      </span>
-                      {!isCollapsed && (
-                        <span className="p-chip tabular-nums">{divCount}</span>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-
-          {/* Lainnya */}
-          <div className="p-divider mt-4 border-t pt-4">
-            {!isCollapsed && (
-              <p className="p-t11 p-muted px-3 font-medium">Lainnya</p>
-            )}
-            <ul className={`${isCollapsed ? "" : "mt-2"} space-y-1`}>
+            <AnimatePresence initial={false}>
+              {!isCollapsed && (
+                <m.p
+                  key="other-heading"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={LABEL_TRANSITION}
+                  className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                >
+                  Other
+                </m.p>
+              )}
+            </AnimatePresence>
+            <ul className="space-y-1">
               <li>
                 <button
                   type="button"
                   onClick={() => handleSelectTab("account")}
                   onMouseEnter={(e) =>
-                    isCollapsed && showNavTooltip(e.currentTarget, "Akun")
+                    isCollapsed && showNavTooltip(e.currentTarget, "Account")
                   }
                   onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
                   onFocus={(e) =>
-                    isCollapsed && showNavTooltip(e.currentTarget, "Akun")
+                    isCollapsed && showNavTooltip(e.currentTarget, "Account")
                   }
                   onBlur={() => isCollapsed && setHoveredTooltip(null)}
                   data-active={activeTab === "account"}
-                  data-collapsed={isCollapsed}
-                  aria-label="Akun"
+                  aria-label="Account"
                   aria-current={activeTab === "account" ? "page" : undefined}
                   className="p-nav-item"
                 >
                   {activeTab === "account" && (
                     <m.span
                       layoutId={indicatorLayoutId}
-                      transition={{ duration: 0.18, ease: PORTAL_EASE }}
+                      transition={{ duration: 0.2, ease: PORTAL_EASE }}
                       className="p-nav-indicator"
                       aria-hidden="true"
                     />
                   )}
-                  <span className="flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                     <User
                       size={18}
                       weight={activeTab === "account" ? "fill" : "regular"}
+                      className="shrink-0"
                       style={{
                         color:
                           activeTab === "account"
@@ -621,7 +626,20 @@ export function PortalDashboard() {
                       }}
                       aria-hidden="true"
                     />
-                    {!isCollapsed && <span>Akun</span>}
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <m.span
+                          key="acc-label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto" }}
+                          exit={{ opacity: 0, width: 0 }}
+                          transition={LABEL_TRANSITION}
+                          className="overflow-hidden whitespace-nowrap"
+                        >
+                          Account
+                        </m.span>
+                      )}
+                    </AnimatePresence>
                   </span>
                 </button>
               </li>
@@ -630,25 +648,38 @@ export function PortalDashboard() {
                   href="/"
                   onMouseEnter={(e) =>
                     isCollapsed &&
-                    showNavTooltip(e.currentTarget, "Situs Publik")
+                    showNavTooltip(e.currentTarget, "Public Site")
                   }
                   onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
                   onFocus={(e) =>
                     isCollapsed &&
-                    showNavTooltip(e.currentTarget, "Situs Publik")
+                    showNavTooltip(e.currentTarget, "Public Site")
                   }
                   onBlur={() => isCollapsed && setHoveredTooltip(null)}
-                  data-collapsed={isCollapsed}
-                  aria-label="Situs Publik"
+                  aria-label="Public Site"
                   className="p-nav-item"
                 >
-                  <span className="flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                     <ArrowSquareOut
                       size={18}
+                      className="shrink-0"
                       style={{ color: "var(--p-muted)" }}
                       aria-hidden="true"
                     />
-                    {!isCollapsed && <span>Situs Publik</span>}
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <m.span
+                          key="pub-label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto" }}
+                          exit={{ opacity: 0, width: 0 }}
+                          transition={LABEL_TRANSITION}
+                          className="overflow-hidden whitespace-nowrap"
+                        >
+                          Public Site
+                        </m.span>
+                      )}
+                    </AnimatePresence>
                   </span>
                 </Link>
               </li>
@@ -656,24 +687,37 @@ export function PortalDashboard() {
                 <Link
                   href="/login"
                   onMouseEnter={(e) =>
-                    isCollapsed && showNavTooltip(e.currentTarget, "Keluar")
+                    isCollapsed && showNavTooltip(e.currentTarget, "Sign Out")
                   }
                   onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
                   onFocus={(e) =>
-                    isCollapsed && showNavTooltip(e.currentTarget, "Keluar")
+                    isCollapsed && showNavTooltip(e.currentTarget, "Sign Out")
                   }
                   onBlur={() => isCollapsed && setHoveredTooltip(null)}
-                  data-collapsed={isCollapsed}
-                  aria-label="Keluar"
+                  aria-label="Sign Out"
                   className="p-nav-item"
                 >
-                  <span className="flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                     <SignOut
                       size={18}
+                      className="shrink-0"
                       style={{ color: "var(--p-muted)" }}
                       aria-hidden="true"
                     />
-                    {!isCollapsed && <span>Keluar</span>}
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <m.span
+                          key="out-label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto" }}
+                          exit={{ opacity: 0, width: 0 }}
+                          transition={LABEL_TRANSITION}
+                          className="overflow-hidden whitespace-nowrap"
+                        >
+                          Sign Out
+                        </m.span>
+                      )}
+                    </AnimatePresence>
                   </span>
                 </Link>
               </li>
@@ -681,55 +725,39 @@ export function PortalDashboard() {
           </div>
         </div>
 
-        {/* Bottom pastel summary card (fixed; icon-only compact trigger when minimized) */}
-        <div className={`shrink-0 pt-3 ${isCollapsed ? "px-3" : "px-4"}`}>
-          {isCollapsed ? (
-            <button
-              type="button"
-              onClick={() => handleSelectTab("sales")}
-              onMouseEnter={(e) =>
-                showNavTooltip(
-                  e.currentTarget,
-                  "Rekap Target FY 2026",
-                  formatPercent(metrics.targetProgressRatio)
-                )
-              }
-              onMouseLeave={() => setHoveredTooltip(null)}
-              onFocus={(e) =>
-                showNavTooltip(
-                  e.currentTarget,
-                  "Rekap Target FY 2026",
-                  formatPercent(metrics.targetProgressRatio)
-                )
-              }
-              onBlur={() => setHoveredTooltip(null)}
-              aria-label={`Rekap Target FY 2026: ${formatPercent(metrics.targetProgressRatio)}`}
-              className="p-sidebar-promo-compact"
-            >
-              <span
-                className="flex h-7 w-7 items-center justify-center rounded-full"
-                style={{
-                  backgroundColor: "var(--p-ink)",
-                  color: "var(--p-surface)",
-                  borderRadius: "9999px",
-                }}
-                aria-hidden="true"
+        {/* Bottom pastel summary card with smooth crossfade on collapse/expand */}
+        <div className="shrink-0 px-4 pt-3">
+          <AnimatePresence mode="wait" initial={false}>
+            {isCollapsed ? (
+              <m.button
+                key="promo-compact"
+                type="button"
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92 }}
+                transition={LABEL_TRANSITION}
+                onClick={() => handleSelectTab("sales")}
+                onMouseEnter={(e) =>
+                  showNavTooltip(
+                    e.currentTarget,
+                    "FY 2026 Target Recap",
+                    formatPercent(metrics.targetProgressRatio)
+                  )
+                }
+                onMouseLeave={() => setHoveredTooltip(null)}
+                onFocus={(e) =>
+                  showNavTooltip(
+                    e.currentTarget,
+                    "FY 2026 Target Recap",
+                    formatPercent(metrics.targetProgressRatio)
+                  )
+                }
+                onBlur={() => setHoveredTooltip(null)}
+                aria-label={`FY 2026 Target Recap: ${formatPercent(metrics.targetProgressRatio)}`}
+                className="p-sidebar-promo-compact"
               >
-                <RocketLaunch size={14} weight="fill" />
-              </span>
-            </button>
-          ) : (
-            <div className="p-sidebar-promo">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="p-t14 p-ink font-semibold leading-snug">
-                    Rekap Target
-                    <br />
-                    FY 2026
-                  </p>
-                </div>
                 <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                  className="flex h-7 w-7 items-center justify-center rounded-full"
                   style={{
                     backgroundColor: "var(--p-ink)",
                     color: "var(--p-surface)",
@@ -737,37 +765,71 @@ export function PortalDashboard() {
                   }}
                   aria-hidden="true"
                 >
-                  <RocketLaunch size={15} weight="fill" />
+                  <RocketLaunch size={14} weight="fill" />
                 </span>
-              </div>
-              <p className="p-t11 p-charcoal mt-2">
-                Tercapai {formatPercent(metrics.targetProgressRatio)} dari target Rp 12 M.
-              </p>
-              <button
-                type="button"
-                onClick={() => handleSelectTab("sales")}
-                className="p-promo-btn mt-3"
+              </m.button>
+            ) : (
+              <m.div
+                key="promo-expanded"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={LABEL_TRANSITION}
+                className="p-sidebar-promo overflow-hidden"
               >
-                <span>Lihat Target</span>
-                <ArrowUpRight size={13} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="p-t14 p-ink font-semibold leading-snug">
+                      Target Recap
+                      <br />
+                      FY 2026
+                    </p>
+                  </div>
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                    style={{
+                      backgroundColor: "var(--p-ink)",
+                      color: "var(--p-surface)",
+                      borderRadius: "9999px",
+                    }}
+                    aria-hidden="true"
+                  >
+                    <RocketLaunch size={15} weight="fill" />
+                  </span>
+                </div>
+                <p className="p-t11 p-charcoal mt-2">
+                  Achieved {formatPercent(metrics.targetProgressRatio)} of Rp 12B target.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("sales")}
+                  className="p-promo-btn mt-3"
+                >
+                  <span>View Targets</span>
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </button>
+              </m.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     );
   }
 
   const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
+  const showSalesSubNav =
+    !selectedInvoice &&
+    !selectedSalesDetail &&
+    (activeTab === "sales" || activeTab === "invoices");
 
   return (
     <PortalMotionProvider>
       <div className="flex min-h-dvh overflow-x-clip lg:h-dvh lg:overflow-hidden">
-        {/* Desktop Sidebar (fixed height, never scrolls with main content) */}
+        {/* Desktop Sidebar with smooth open/close transition */}
         <m.aside
           initial={false}
           animate={{ width: sidebarCollapsed ? 76 : 252 }}
-          transition={{ duration: 0.22, ease: PORTAL_EASE }}
+          transition={{ duration: 0.28, ease: PORTAL_EASE }}
           className="p-sidebar hidden shrink-0 lg:block lg:h-full lg:overflow-hidden"
         >
           {renderSidebarContent(sidebarCollapsed, "desktop")}
@@ -815,7 +877,7 @@ export function PortalDashboard() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
+                transition={{ duration: 0.2 }}
                 className="fixed inset-0"
                 style={{ backgroundColor: "rgba(17, 24, 39, 0.35)" }}
                 onClick={() => setMobileMenuOpen(false)}
@@ -825,7 +887,7 @@ export function PortalDashboard() {
                 initial={{ x: -260 }}
                 animate={{ x: 0 }}
                 exit={{ x: -260 }}
-                transition={{ duration: 0.22, ease: PORTAL_EASE }}
+                transition={{ duration: 0.26, ease: PORTAL_EASE }}
                 className="p-sidebar relative z-10 h-full w-[260px] overflow-hidden"
               >
                 {renderSidebarContent(false, "mobile")}
@@ -834,603 +896,634 @@ export function PortalDashboard() {
           )}
         </AnimatePresence>
 
-      {/* Main Content (scrolls independently on desktop) */}
-      <div className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
-        {/* Top Header */}
-        <header className="p-topbar px-4 pt-5 pb-3 sm:px-6 lg:px-8">
-          <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="Buka menu navigasi portal"
-                className="p-btn-circle inline-flex lg:hidden"
-              >
-                <List size={18} aria-hidden="true" />
-              </button>
-              {selectedInvoice ? (
+        {/* Main Content (scrolls independently on desktop) */}
+        <div className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
+          {/* Top Header */}
+          <header className="p-topbar px-4 pt-5 pb-3 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setSelectedInvoice(null)}
-                  aria-label="Kembali dari detail invoice"
-                  className="p-btn-circle inline-flex"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open portal navigation menu"
+                  className="p-btn-circle inline-flex lg:hidden"
                 >
-                  <ArrowLeft size={16} aria-hidden="true" />
+                  <List size={18} aria-hidden="true" />
                 </button>
-              ) : (
-                activeTab === "dashboard" &&
-                selectedSalesDetail && (
+                {selectedInvoice ? (
                   <button
                     type="button"
-                    onClick={() => setSelectedSalesDetail(null)}
-                    aria-label={`Kembali ke divisi ${category === "ALL" ? "ICT" : category}`}
+                    onClick={() => setSelectedInvoice(null)}
+                    aria-label="Back from invoice detail"
                     className="p-btn-circle inline-flex"
                   >
                     <ArrowLeft size={16} aria-hidden="true" />
                   </button>
-                )
-              )}
-              <div>
-                <h1 className="p-t22 p-ink font-semibold">
-                  {selectedInvoice
-                    ? "Detail Invoice"
-                    : activeTab === "dashboard" && selectedSalesDetail
-                      ? "Detail Sales"
-                      : TAB_TITLES[activeTab].title}
-                </h1>
-                <p className="p-t12 p-muted mt-0.5">
-                  {selectedInvoice
-                    ? `Invoice ${selectedInvoice.invNo} · ${selectedInvoice.clientName}`
-                    : activeTab === "dashboard" && selectedSalesDetail
-                      ? `Divisi ${category === "ALL" ? "ICT" : category} · Ringkasan performa ${selectedSalesDetail}`
-                      : TAB_TITLES[activeTab].subtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Primary Export pill button (vivid orange, white text, matching Salesa) */}
-              <m.button
-                type="button"
-                whileTap={{ scale: 0.97 }}
-                onClick={handleExportCsv}
-                className="p-btn-export"
-              >
-                <DownloadSimple size={15} weight="bold" aria-hidden="true" />
-                <span>Export</span>
-              </m.button>
-
-              {/* Two circular utility buttons matching Salesa header */}
-              <m.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => {
-                  setSelectedInvoice(null);
-                  setActiveTab("invoices");
-                }}
-                aria-label="Lihat daftar invoice"
-                className="p-btn-circle hidden sm:inline-flex"
-              >
-                <Receipt size={16} aria-hidden="true" />
-              </m.button>
-              <m.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => setActiveTab("sales")}
-                aria-label="Pengaturan target sales"
-                className="p-btn-circle hidden sm:inline-flex"
-              >
-                <SlidersHorizontal size={16} aria-hidden="true" />
-              </m.button>
-            </div>
-          </div>
-        </header>
-
-        {/* Workspace Container */}
-        <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
-          <PortalViewTransition viewKey={mainViewKey}>
-            <div className="space-y-4">
-              {selectedInvoice ? (
-                <InvoiceDetailView
-                  invoice={selectedInvoice}
-                  draft={customDraftByInvNo.get(selectedInvoice.invNo)}
-                  onBack={() => setSelectedInvoice(null)}
-                />
-              ) : (
-                <>
-              {activeTab === "dashboard" && selectedSalesDetail && (
-                <SalesDetailView
-                  key={selectedSalesDetail}
-                  data={data}
-                  salesPerson={selectedSalesDetail}
-                  onOpenInvoicesForSales={handleOpenInvoicesForSales}
-                  onSelectInvoice={(inv) => setSelectedInvoice(inv)}
-                />
-              )}
-
-              {activeTab === "dashboard" &&
-                !selectedSalesDetail &&
-                category !== "ALL" && (
-                  <DivisionDashboard
-                    key={category}
-                    data={data}
-                    division={category}
-                    onOpenInvoices={() => {
-                      setSelectedInvoice(null);
-                      setInvoiceSearchQuery("");
-                      setActiveTab("invoices");
-                    }}
-                    onOpenSalesTargets={() => {
-                      setSelectedInvoice(null);
-                      setActiveTab("sales");
-                    }}
-                    onSelectSalesPerson={(rep) => setSelectedSalesDetail(rep)}
-                    onSelectInvoice={(inv) => setSelectedInvoice(inv)}
-                  />
+                ) : (
+                  activeTab === "dashboard" &&
+                  selectedSalesDetail && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSalesDetail(null)}
+                      aria-label="Back from sales detail"
+                      className="p-btn-circle inline-flex"
+                    >
+                      <ArrowLeft size={16} aria-hidden="true" />
+                    </button>
+                  )
                 )}
-
-              {activeTab === "dashboard" &&
-                !selectedSalesDetail &&
-                category === "ALL" && (
-                  <>
-                    {/* Row 1: 3 KPI Cards (Target & Realisasi · Cash In · Cash Out) */}
-                    <m.div
-                      variants={PORTAL_STAGGER_CONTAINER}
-                      initial="hidden"
-                      animate="visible"
-                      className="grid grid-cols-1 gap-4 md:grid-cols-3"
-                    >
-                      {/* KPI 1: Target & Nett Sales */}
-                      <m.article
-                        variants={PORTAL_STAGGER_ITEM}
-                        className="p-card p-card-mesh p-5"
-                      >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="p-t14 p-ink font-medium">
-                        Target &amp; Realisasi
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("sales")}
-                        aria-label="Lihat target dan tim sales"
-                        className="p-btn-arrow"
-                        style={{ backgroundColor: "var(--p-surface)" }}
-                      >
-                        <ArrowUpRight size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
-                      <span>{netCompact.prefix}</span>
-                      <span>{netCompact.main}</span>
-                      <span className="p-muted font-semibold">{netCompact.suffix}</span>
-                    </p>
-                    <p className="p-t11 p-muted mt-3.5 tabular-nums">
-                      Target {formatCompactIdr(metrics.annualTarget).prefix}
-                      {formatCompactIdr(metrics.annualTarget).main}
-                      {formatCompactIdr(metrics.annualTarget).suffix} ·{" "}
-                      {formatPercent(metrics.targetProgressRatio)} ({metrics.invoiceCount} inv)
-                      </p>
-                    </m.article>
-
-                    {/* KPI 2: Cash In */}
-                    <m.article
-                      variants={PORTAL_STAGGER_ITEM}
-                      className="p-card p-5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="p-t14 p-ink font-medium">
-                          Cash In (Diterima)
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInvoiceSearchQuery("");
-                            setActiveTab("invoices");
-                          }}
-                          aria-label="Lihat semua invoice"
-                          className="p-btn-arrow"
-                        >
-                          <ArrowUpRight size={15} aria-hidden="true" />
-                        </button>
-                      </div>
-                      <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
-                        <span>{recCompact.prefix}</span>
-                        <span>{recCompact.main}</span>
-                        <span className="p-muted font-semibold">{recCompact.suffix}</span>
-                      </p>
-                      <p className="p-t11 p-muted mt-3.5 tabular-nums">
-                        Rasio masuk {formatPercent(metrics.collectionRate)} dari{" "}
-                        {formatCompactIdr(metrics.totalPiutang).prefix}
-                        {formatCompactIdr(metrics.totalPiutang).main}
-                        {formatCompactIdr(metrics.totalPiutang).suffix} piutang
-                      </p>
-                    </m.article>
-
-                    {/* KPI 3: Cash Out */}
-                    <m.article
-                      variants={PORTAL_STAGGER_ITEM}
-                      className="p-card p-5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="p-t14 p-ink font-medium">
-                          Cash Out (Armada Tercatat)
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab("fleet")}
-                          aria-label="Lihat rincian biaya armada dan pajak"
-                          className="p-btn-arrow"
-                        >
-                          <ArrowUpRight size={15} aria-hidden="true" />
-                        </button>
-                      </div>
-                      <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
-                        <span>{cashOutCompact.prefix}</span>
-                        <span>{cashOutCompact.main}</span>
-                        <span className="p-muted font-semibold">
-                          {cashOutCompact.suffix}
-                        </span>
-                      </p>
-                      <p className="p-t11 p-muted mt-3.5 tabular-nums">
-                        Servis {formatCompactIdr(metrics.cashOutServisTotal).prefix}
-                        {formatCompactIdr(metrics.cashOutServisTotal).main}
-                        {formatCompactIdr(metrics.cashOutServisTotal).suffix} · Pajak{" "}
-                        {formatCompactIdr(metrics.cashOutPajakTotal).prefix}
-                        {formatCompactIdr(metrics.cashOutPajakTotal).main}
-                        {formatCompactIdr(metrics.cashOutPajakTotal).suffix} ({metrics.cashOutRecordCount} log)
-                      </p>
-                    </m.article>
-                  </m.div>
-
-              {/* Row 2: Sales Activity (8 cols) + Sale Performance Gauge (4 cols) */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="lg:col-span-8">
-                  <SalesActivityChart
-                    bars={metrics.monthlyBars}
-                    avgMonthlySales={metrics.avgMonthlySales}
-                    totalNettSales={metrics.totalNettSales}
-                    peakMonthLabel={metrics.peakMonthLabel}
-                    selectedMonth={selectedMonth}
-                    activeMonthLabel={metrics.activeMonthLabel}
-                    onSelectMonth={setSelectedMonth}
-                  />
-                </div>
-                <div className="lg:col-span-4">
-                  <TargetGauge
-                    achievedNett={metrics.totalNettSales}
-                    annualTarget={metrics.annualTarget}
-                    ratio={metrics.targetProgressRatio}
-                    cutoffAchieved={data.annualSummary.achievedYear}
-                    cutoffRatio={data.annualSummary.percentYear}
-                    activeMonthLabel={metrics.activeMonthLabel}
-                  />
+                <div>
+                  <h1 className="p-t22 p-ink font-semibold">
+                    {selectedInvoice
+                      ? "Invoice Detail"
+                      : activeTab === "dashboard" && selectedSalesDetail
+                        ? "Sales Detail"
+                        : TAB_TITLES[activeTab].title}
+                  </h1>
+                  <p className="p-t12 p-muted mt-0.5">
+                    {selectedInvoice
+                      ? `Invoice ${selectedInvoice.invNo} · ${selectedInvoice.clientName}`
+                      : activeTab === "dashboard" && selectedSalesDetail
+                        ? `Performance summary for ${selectedSalesDetail}`
+                        : TAB_TITLES[activeTab].subtitle}
+                  </p>
                 </div>
               </div>
 
-              {/* Row 3: Active Team Heatmap (4 cols) + Recent Invoices (8 cols) */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="lg:col-span-4">
-                  <SalesHeatmap
-                    rows={metrics.heatmapRows}
-                    columns={metrics.heatmapColumns}
-                  />
-                </div>
-
-                <section
-                  aria-label={
-                    recentPanelMode === "recent"
-                      ? "Invoice terbaru"
-                      : "Pembayaran jatuh tempo terdekat"
-                  }
-                  className="p-card flex flex-col justify-between overflow-hidden p-5 lg:col-span-8"
+              <div className="flex flex-wrap items-center gap-2.5">
+                <m.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleExportCsv}
+                  className="p-btn-export"
                 >
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <DownloadSimple size={15} weight="bold" aria-hidden="true" />
+                  <span>Export</span>
+                </m.button>
+
+                <m.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => {
+                    setSelectedInvoice(null);
+                    setActiveTab("invoices");
+                  }}
+                  aria-label="View invoice list"
+                  className="p-btn-circle hidden sm:inline-flex"
+                >
+                  <Receipt size={16} aria-hidden="true" />
+                </m.button>
+                <m.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => {
+                    setSelectedInvoice(null);
+                    setActiveTab("sales");
+                  }}
+                  aria-label="Sales targets settings"
+                  className="p-btn-circle hidden sm:inline-flex"
+                >
+                  <SlidersHorizontal size={16} aria-hidden="true" />
+                </m.button>
+              </div>
+            </div>
+          </header>
+
+          {/* Workspace Container */}
+          <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
+            <PortalViewTransition viewKey={mainViewKey}>
+              <div className="space-y-4">
+                {showSalesSubNav && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div
                       className="p-seg-tabs"
                       role="tablist"
-                      aria-label="Mode daftar invoice dasbor"
+                      aria-label="Sales workspace sections"
                     >
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={recentPanelMode === "recent"}
-                        data-active={recentPanelMode === "recent"}
-                        onClick={() => setRecentPanelMode("recent")}
-                        className="p-seg-tab cursor-pointer"
+                        aria-selected={activeTab === "sales"}
+                        data-active={activeTab === "sales"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("sales");
+                        }}
+                        className="p-seg-tab"
                       >
-                        Recent Invoices
+                        Sales &amp; Targets
                       </button>
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={recentPanelMode === "due"}
-                        data-active={recentPanelMode === "due"}
-                        onClick={() => setRecentPanelMode("due")}
-                        className="p-seg-tab cursor-pointer"
+                        aria-selected={activeTab === "invoices"}
+                        data-active={activeTab === "invoices"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("invoices");
+                        }}
+                        className="p-seg-tab"
                       >
-                        Jatuh Tempo Terdekat
+                        Invoices ({data.invoices.length})
                       </button>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab("invoices")}
-                      className="p-t12 p-charcoal inline-flex cursor-pointer items-center gap-1 font-medium hover:underline"
+                      onClick={() => {
+                        setSavedBanner(null);
+                        setSelectedInvoice(null);
+                        setActiveTab("new-invoice");
+                      }}
+                      className="p-btn-save"
                     >
-                      <span>Lihat Semua ({metrics.invoiceCount})</span>
-                      <ArrowUpRight size={13} aria-hidden="true" />
+                      <Plus size={13} weight="bold" aria-hidden="true" />
+                      <span>Create Invoice</span>
                     </button>
                   </div>
+                )}
 
-                  <div className="overflow-x-auto">
-                    <table
-                      className="w-full table-fixed border-collapse text-left max-sm:min-w-[480px]"
-                      style={
-                        recentTableWidth
-                          ? {
-                              width: `${recentTableWidth}px`,
-                              minWidth: `${recentTableWidth}px`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <TableColGroup widths={recentCols} />
-                      <thead>
-                        <tr className="p-table-head">
-                          <ResizableTh
-                            index={0}
-                            onStartResize={startRecentResize}
-                            onReset={resetRecentCol}
-                            className="px-3 py-2.5 font-medium"
-                            style={{ borderTopLeftRadius: "8px", borderBottomLeftRadius: "8px" }}
+                {selectedInvoice ? (
+                  <InvoiceDetailView
+                    invoice={selectedInvoice}
+                    draft={customDraftByInvNo.get(selectedInvoice.invNo)}
+                    onBack={() => setSelectedInvoice(null)}
+                  />
+                ) : (
+                  <>
+                    {activeTab === "dashboard" && selectedSalesDetail && (
+                      <SalesDetailView
+                        key={selectedSalesDetail}
+                        data={data}
+                        salesPerson={selectedSalesDetail}
+                        onOpenInvoicesForSales={handleOpenInvoicesForSales}
+                        onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+                      />
+                    )}
+
+                    {activeTab === "dashboard" && !selectedSalesDetail && (
+                      <>
+                        {/* Row 1: 3 KPI Cards */}
+                        <m.div
+                          variants={PORTAL_STAGGER_CONTAINER}
+                          initial="hidden"
+                          animate="visible"
+                          className="grid grid-cols-1 gap-4 md:grid-cols-3"
+                        >
+                          {/* KPI 1: Target & Nett Sales */}
+                          <m.article
+                            variants={PORTAL_STAGGER_ITEM}
+                            className="p-card p-card-mesh p-5"
                           >
-                            No. Invoice
-                          </ResizableTh>
-                          <ResizableTh
-                            index={1}
-                            onStartResize={startRecentResize}
-                            onReset={resetRecentCol}
-                            className="px-3 py-2.5 font-medium"
-                          >
-                            Klien / Sales
-                          </ResizableTh>
-                          <ResizableTh
-                            index={2}
-                            onStartResize={startRecentResize}
-                            onReset={resetRecentCol}
-                            className="px-3 py-2.5 font-medium"
-                          >
-                            Kategori
-                          </ResizableTh>
-                          <ResizableTh
-                            index={3}
-                            resizable={false}
-                            onStartResize={startRecentResize}
-                            onReset={resetRecentCol}
-                            className="px-3 py-2.5 text-right font-medium"
-                            style={{ borderTopRightRadius: "8px", borderBottomRightRadius: "8px" }}
-                          >
-                            {recentPanelMode === "recent"
-                              ? "Nett Sales"
-                              : "Sisa Tagihan"}
-                          </ResizableTh>
-                        </tr>
-                      </thead>
-                      <tbody className="p-table-body">
-                        {(recentPanelMode === "recent"
-                          ? metrics.recentInvoices.slice(0, 5).map((inv) => ({
-                              inv,
-                              subtitleDate: inv.invDate,
-                              amount: inv.nettSales,
-                            }))
-                          : upcomingDueInvoices.slice(0, 5).map((item) => ({
-                              inv: item.invoice,
-                              subtitleDate: item.dueDate
-                                ? `Jatuh tempo ${item.dueDate}`
-                                : `Terbit ${item.invoice.invDate} · Jatuh tempo —`,
-                              amount: item.remainingDue,
-                            }))
-                        ).map(({ inv, subtitleDate, amount }, idx) => {
-                          const statusMeta = getInvoiceStatusMeta(inv);
-                          return (
-                            <tr
-                              key={`${inv.invNo}-${idx}`}
-                              title={`Status: ${statusMeta.label}`}
-                              onClick={() => setSelectedInvoice(inv)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setSelectedInvoice(inv);
-                                }
-                              }}
-                              tabIndex={0}
-                              className={["cursor-pointer", statusMeta.rowClass]
-                                .filter(Boolean)
-                                .join(" ")}
-                            >
-                              <td className="truncate px-3 py-2.5">
-                                <p className="p-t12 p-ink truncate font-medium tabular-nums">
-                                  {inv.invNo}
-                                </p>
-                                <p className="p-t10 p-muted truncate tabular-nums">
-                                  {subtitleDate}
-                                </p>
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <p className="p-t12 p-ink truncate font-medium">
-                                  {inv.clientName}
-                                </p>
-                                <p className="p-t11 p-muted truncate">
-                                  {inv.projectName || "Umum"} · {inv.salesPerson}
-                                </p>
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <span className="p-chip">{inv.product}</span>
-                              </td>
-                              <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                                {formatIdr(amount)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {recentPanelMode === "due" &&
-                          upcomingDueInvoices.length === 0 && (
-                            <tr>
-                              <td
-                                colSpan={4}
-                                className="p-t12 p-muted px-4 py-8 text-center"
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="p-t14 p-ink font-medium">
+                                Target &amp; Realization
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("sales")}
+                                aria-label="View sales targets and team"
+                                className="p-btn-arrow"
+                                style={{ backgroundColor: "var(--p-surface)" }}
                               >
-                                <p>
-                                  Belum ada invoice belum lunas dengan tanggal
-                                  jatuh tempo (Due Date) tercatat.
-                                </p>
+                                <ArrowUpRight size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                            <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
+                              <span>{netCompact.prefix}</span>
+                              <span>{netCompact.main}</span>
+                              <span className="p-muted font-semibold">{netCompact.suffix}</span>
+                            </p>
+                            <p className="p-t11 p-muted mt-3.5 tabular-nums">
+                              Target {formatCompactIdr(metrics.annualTarget).prefix}
+                              {formatCompactIdr(metrics.annualTarget).main}
+                              {formatCompactIdr(metrics.annualTarget).suffix} ·{" "}
+                              {formatPercent(metrics.targetProgressRatio)} ({metrics.invoiceCount} inv)
+                            </p>
+                          </m.article>
+
+                          {/* KPI 2: Cash In */}
+                          <m.article
+                            variants={PORTAL_STAGGER_ITEM}
+                            className="p-card p-5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="p-t14 p-ink font-medium">
+                                Cash In (Received)
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInvoiceSearchQuery("");
+                                  setActiveTab("invoices");
+                                }}
+                                aria-label="View all invoices"
+                                className="p-btn-arrow"
+                              >
+                                <ArrowUpRight size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                            <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
+                              <span>{recCompact.prefix}</span>
+                              <span>{recCompact.main}</span>
+                              <span className="p-muted font-semibold">{recCompact.suffix}</span>
+                            </p>
+                            <p className="p-t11 p-muted mt-3.5 tabular-nums">
+                              Collection ratio {formatPercent(metrics.collectionRate)} of{" "}
+                              {formatCompactIdr(metrics.totalPiutang).prefix}
+                              {formatCompactIdr(metrics.totalPiutang).main}
+                              {formatCompactIdr(metrics.totalPiutang).suffix} receivable
+                            </p>
+                          </m.article>
+
+                          {/* KPI 3: Cash Out */}
+                          <m.article
+                            variants={PORTAL_STAGGER_ITEM}
+                            className="p-card p-5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="p-t14 p-ink font-medium">
+                                Cash Out (Operational)
+                              </p>
+                            </div>
+                            <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
+                              <span>{cashOutCompact.prefix}</span>
+                              <span>{cashOutCompact.main}</span>
+                              <span className="p-muted font-semibold">
+                                {cashOutCompact.suffix}
+                              </span>
+                            </p>
+                            <p className="p-t11 p-muted mt-3.5 tabular-nums">
+                              Service {formatCompactIdr(metrics.cashOutServisTotal).prefix}
+                              {formatCompactIdr(metrics.cashOutServisTotal).main}
+                              {formatCompactIdr(metrics.cashOutServisTotal).suffix} · Tax{" "}
+                              {formatCompactIdr(metrics.cashOutPajakTotal).prefix}
+                              {formatCompactIdr(metrics.cashOutPajakTotal).main}
+                              {formatCompactIdr(metrics.cashOutPajakTotal).suffix} ({metrics.cashOutRecordCount} logs)
+                            </p>
+                          </m.article>
+                        </m.div>
+
+                        {/* Row 2: Sales Activity (8 cols) + Sale Performance Gauge (4 cols) */}
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                          <div className="lg:col-span-8">
+                            <SalesActivityChart
+                              bars={metrics.monthlyBars}
+                              avgMonthlySales={metrics.avgMonthlySales}
+                              totalNettSales={metrics.totalNettSales}
+                              peakMonthLabel={metrics.peakMonthLabel}
+                              selectedMonth={selectedMonth}
+                              activeMonthLabel={metrics.activeMonthLabel}
+                              onSelectMonth={(monthKey) => {
+                                setSelectedMonth(monthKey);
+                                setRecentPage(1);
+                              }}
+                            />
+                          </div>
+                          <div className="lg:col-span-4">
+                            <TargetGauge
+                              achievedNett={metrics.totalNettSales}
+                              annualTarget={metrics.annualTarget}
+                              ratio={metrics.targetProgressRatio}
+                              cutoffAchieved={data.annualSummary.achievedYear}
+                              cutoffRatio={data.annualSummary.percentYear}
+                              activeMonthLabel={metrics.activeMonthLabel}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Row 3: Active Team Heatmap (4 cols) + Recent Invoices (8 cols) */}
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                          <div className="lg:col-span-4">
+                            <SalesHeatmap
+                              rows={metrics.heatmapRows}
+                              columns={metrics.heatmapColumns}
+                            />
+                          </div>
+
+                          <section
+                            aria-label={
+                              recentPanelMode === "recent"
+                                ? "Recent invoices"
+                                : "Upcoming due payments"
+                            }
+                            className="p-card flex flex-col justify-between overflow-hidden lg:col-span-8"
+                          >
+                            <div className="p-5 pb-3">
+                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                                <div
+                                  className="p-seg-tabs"
+                                  role="tablist"
+                                  aria-label="Dashboard invoice list mode"
+                                >
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={recentPanelMode === "recent"}
+                                    data-active={recentPanelMode === "recent"}
+                                    onClick={() => {
+                                      setRecentPanelMode("recent");
+                                      setRecentPage(1);
+                                    }}
+                                    className="p-seg-tab cursor-pointer"
+                                  >
+                                    Recent Invoices
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={recentPanelMode === "due"}
+                                    data-active={recentPanelMode === "due"}
+                                    onClick={() => {
+                                      setRecentPanelMode("due");
+                                      setRecentPage(1);
+                                    }}
+                                    className="p-seg-tab cursor-pointer"
+                                  >
+                                    Upcoming Due
+                                  </button>
+                                </div>
+
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setSavedBanner(null);
-                                    setActiveTab("new-invoice");
-                                  }}
-                                  className="p-btn-sm mt-3 inline-flex cursor-pointer"
+                                  onClick={() => setActiveTab("invoices")}
+                                  className="p-t12 p-charcoal inline-flex cursor-pointer items-center gap-1 font-medium hover:underline"
                                 >
-                                  + Buat Invoice Baru
+                                  <span>View All ({metrics.invoiceCount})</span>
+                                  <ArrowUpRight size={13} aria-hidden="true" />
                                 </button>
-                              </td>
-                            </tr>
-                          )}
-                      </tbody>
-                    </table>
-                  </div>
+                              </div>
 
-                  <div
-                    className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
-                    style={{ borderColor: "var(--p-border)" }}
-                  >
-                    <InvoiceStatusLegend compact />
-                    {recentPanelMode === "due" && (
-                      <span className="p-t10 p-muted">
-                        Prioritas jatuh tempo tercatat, lalu tagihan belum lunas
-                      </span>
+                              <div className="overflow-x-auto">
+                                <table
+                                  className="w-full table-fixed border-collapse text-left"
+                                  style={{
+                                    width: recentTableWidth ? `${recentTableWidth}px` : "100%",
+                                    minWidth: `${recentTableWidth ?? recentDefaultMinWidth}px`,
+                                  }}
+                                >
+                                  <TableColGroup widths={recentCols} />
+                                  <thead>
+                                    <tr className="p-table-head">
+                                      <ResizableTh
+                                        index={0}
+                                        onStartResize={startRecentResize}
+                                        onReset={resetRecentCol}
+                                        className="px-3 py-2.5 font-medium"
+                                        style={{ borderTopLeftRadius: "8px", borderBottomLeftRadius: "8px" }}
+                                      >
+                                        Invoice No.
+                                      </ResizableTh>
+                                      <ResizableTh
+                                        index={1}
+                                        onStartResize={startRecentResize}
+                                        onReset={resetRecentCol}
+                                        className="px-3 py-2.5 font-medium"
+                                      >
+                                        Client / Sales
+                                      </ResizableTh>
+                                      <ResizableTh
+                                        index={2}
+                                        onStartResize={startRecentResize}
+                                        onReset={resetRecentCol}
+                                        className="px-3 py-2.5 font-medium"
+                                      >
+                                        Category
+                                      </ResizableTh>
+                                      <ResizableTh
+                                        index={3}
+                                        resizable={false}
+                                        onStartResize={startRecentResize}
+                                        onReset={resetRecentCol}
+                                        className="px-3 py-2.5 text-right font-medium"
+                                        style={{ borderTopRightRadius: "8px", borderBottomRightRadius: "8px" }}
+                                      >
+                                        {recentPanelMode === "recent"
+                                          ? "Nett Sales"
+                                          : "Remaining Due"}
+                                      </ResizableTh>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="p-table-body">
+                                    {visibleRecentRows.map(({ inv, subtitleDate, amount }, idx) => {
+                                      const statusMeta = getInvoiceStatusMeta(inv);
+                                      return (
+                                        <tr
+                                          key={`${inv.invNo}-${idx}`}
+                                          title={`Status: ${getEnglishInvoiceStatusLabel(statusMeta.label)}`}
+                                          onClick={() => setSelectedInvoice(inv)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter" || e.key === " ") {
+                                              e.preventDefault();
+                                              setSelectedInvoice(inv);
+                                            }
+                                          }}
+                                          tabIndex={0}
+                                          className={["cursor-pointer", statusMeta.rowClass]
+                                            .filter(Boolean)
+                                            .join(" ")}
+                                        >
+                                          <td className="truncate px-3 py-2.5">
+                                            <p className="p-t12 p-ink truncate font-medium tabular-nums">
+                                              {inv.invNo}
+                                            </p>
+                                            <p className="p-t10 p-muted truncate tabular-nums">
+                                              {subtitleDate}
+                                            </p>
+                                          </td>
+                                          <td className="px-3 py-2.5">
+                                            <p className="p-t12 p-ink truncate font-medium">
+                                              {inv.clientName}
+                                            </p>
+                                            <p className="p-t11 p-muted truncate">
+                                              {inv.projectName || "General"} · {inv.salesPerson}
+                                            </p>
+                                          </td>
+                                          <td className="px-3 py-2.5">
+                                            <span className="p-chip">{inv.product}</span>
+                                          </td>
+                                          <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
+                                            {formatIdr(amount)}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                    {recentPanelMode === "due" &&
+                                      upcomingDueInvoices.length === 0 && (
+                                        <tr>
+                                          <td
+                                            colSpan={4}
+                                            className="p-t12 p-muted px-4 py-8 text-center"
+                                          >
+                                            <p>
+                                              No unpaid invoices with a recorded due date.
+                                            </p>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setSavedBanner(null);
+                                                setActiveTab("new-invoice");
+                                              }}
+                                              className="p-btn-sm mt-3 inline-flex cursor-pointer"
+                                            >
+                                              + Create New Invoice
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      )}
+                                  </tbody>
+                                </table>
+                              </div>
+
+                              <div
+                                className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+                                style={{ borderColor: "var(--p-border)" }}
+                              >
+                                <InvoiceStatusLegend compact />
+                                {recentPanelMode === "due" && (
+                                  <span className="p-t10 p-muted">
+                                    Prioritizes explicit due dates, then unpaid balances
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <NumberedPagination
+                              currentPage={safeRecentPage}
+                              totalPages={recentTotalPages}
+                              summaryText={`Page ${safeRecentPage} / ${recentTotalPages} · ${activeRecentRows.length} invoices`}
+                              onPageChange={setRecentPage}
+                            />
+                          </section>
+                        </div>
+                      </>
                     )}
-                  </div>
-                </section>
+
+                    {activeTab === "purchasing" && (
+                      <EmptyModuleView
+                        moduleName="PO/Purchasing"
+                        iconName="purchasing"
+                      />
+                    )}
+
+                    {activeTab === "inventory" && (
+                      <EmptyModuleView
+                        moduleName="Inventory"
+                        iconName="inventory"
+                      />
+                    )}
+
+                    {savedBanner && activeTab === "invoices" && (
+                      <div
+                        role="status"
+                        className="p-t12 flex items-center justify-between gap-3 px-4 py-3"
+                        style={{
+                          borderRadius: "12px",
+                          backgroundColor: "var(--p-status-ok-bg)",
+                          border: "1px solid var(--p-status-ok-border)",
+                          color: "var(--p-status-ok-text)",
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          <CheckCircle size={16} weight="fill" aria-hidden="true" />
+                          <span>{savedBanner}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSavedBanner(null)}
+                          aria-label="Dismiss notification"
+                          className="p-muted hover:text-inherit"
+                        >
+                          <X size={14} weight="bold" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+
+                    {activeTab === "invoices" && (
+                      <InvoicesView
+                        key={invoiceSearchQuery || "all"}
+                        invoices={metrics.filteredInvoices}
+                        category={category}
+                        initialQuery={invoiceSearchQuery}
+                        onCategoryChange={setCategory}
+                        onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+                      />
+                    )}
+
+                    {activeTab === "new-invoice" && (
+                      <InvoiceFormView
+                        data={data}
+                        onSaveDraft={(draft: InvoiceDraft) => {
+                          const created = buildInvoiceRecordFromDraft(
+                            draft,
+                            data.invoices.length
+                          );
+                          recordCustomerHistory(draft.customer, draft.invoiceDate);
+
+                          const nextList = [created, ...customInvoices];
+                          customInvoicesMemoryFallback = nextList;
+                          try {
+                            window.localStorage.setItem(
+                              CUSTOM_INVOICES_STORAGE_KEY,
+                              JSON.stringify(nextList)
+                            );
+                          } catch {
+                            // Fallback relies on customInvoicesMemoryFallback
+                          }
+                          window.dispatchEvent(new Event(CUSTOM_INVOICES_EVENT));
+
+                          const nextDetails: StoredCustomInvoice[] = [
+                            { record: created, draft },
+                            ...customInvoiceDetails.filter(
+                              (entry) => entry.record.invNo !== created.invNo
+                            ),
+                          ];
+                          customDetailsMemoryFallback = nextDetails;
+                          try {
+                            window.localStorage.setItem(
+                              CUSTOM_INVOICE_DETAILS_STORAGE_KEY,
+                              JSON.stringify(nextDetails)
+                            );
+                          } catch {
+                            // Fallback relies on customDetailsMemoryFallback
+                          }
+                          window.dispatchEvent(
+                            new Event(CUSTOM_INVOICE_DETAILS_EVENT)
+                          );
+
+                          setCategory("ALL");
+                          setInvoiceSearchQuery("");
+                          setSavedBanner(
+                            `Invoice ${created.invNo} for ${created.clientName} (${formatIdr(created.totalPiutang)}) saved and customer stored in history cache.`
+                          );
+                          setSelectedInvoice(null);
+                          setActiveTab("invoices");
+                        }}
+                        onDiscard={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("invoices");
+                        }}
+                      />
+                    )}
+
+                    {activeTab === "sales" && <SalesTargetsView data={data} />}
+
+                    {activeTab === "clients" && (
+                      <ClientsView
+                        invoices={metrics.filteredInvoices}
+                        category={category}
+                        onCategoryChange={setCategory}
+                      />
+                    )}
+
+                    {activeTab === "account" && <AccountView />}
+                  </>
+                )}
               </div>
-            </>
-          )}
-
-          {savedBanner && activeTab === "invoices" && (
-            <div
-              role="status"
-              className="p-t12 flex items-center justify-between gap-3 px-4 py-3"
-              style={{
-                borderRadius: "12px",
-                backgroundColor: "var(--p-status-ok-bg)",
-                border: "1px solid var(--p-status-ok-border)",
-                color: "var(--p-status-ok-text)",
-              }}
-            >
-              <span className="inline-flex items-center gap-2 font-medium">
-                <CheckCircle size={16} weight="fill" aria-hidden="true" />
-                <span>{savedBanner}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setSavedBanner(null)}
-                aria-label="Tutup notifikasi"
-                className="p-muted hover:text-inherit"
-              >
-                <X size={14} weight="bold" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-
-          {activeTab === "invoices" && (
-            <InvoicesView
-              key={invoiceSearchQuery || "all"}
-              invoices={metrics.filteredInvoices}
-              category={category}
-              initialQuery={invoiceSearchQuery}
-              onCategoryChange={setCategory}
-              onCreateInvoice={() => {
-                setSavedBanner(null);
-                setSelectedInvoice(null);
-                setActiveTab("new-invoice");
-              }}
-              onSelectInvoice={(inv) => setSelectedInvoice(inv)}
-            />
-          )}
-
-          {activeTab === "new-invoice" && (
-            <InvoiceFormView
-              data={data}
-              onSaveDraft={(draft: InvoiceDraft) => {
-                const created = buildInvoiceRecordFromDraft(
-                  draft,
-                  data.invoices.length
-                );
-                const nextList = [created, ...customInvoices];
-                customInvoicesMemoryFallback = nextList;
-                try {
-                  window.localStorage.setItem(
-                    CUSTOM_INVOICES_STORAGE_KEY,
-                    JSON.stringify(nextList)
-                  );
-                } catch {
-                  // Fallback relies on customInvoicesMemoryFallback
-                }
-                window.dispatchEvent(new Event(CUSTOM_INVOICES_EVENT));
-
-                const nextDetails: StoredCustomInvoice[] = [
-                  { record: created, draft },
-                  ...customInvoiceDetails.filter(
-                    (entry) => entry.record.invNo !== created.invNo
-                  ),
-                ];
-                customDetailsMemoryFallback = nextDetails;
-                try {
-                  window.localStorage.setItem(
-                    CUSTOM_INVOICE_DETAILS_STORAGE_KEY,
-                    JSON.stringify(nextDetails)
-                  );
-                } catch {
-                  // Fallback relies on customDetailsMemoryFallback
-                }
-                window.dispatchEvent(new Event(CUSTOM_INVOICE_DETAILS_EVENT));
-
-                setCategory("ALL");
-                setInvoiceSearchQuery("");
-                setSavedBanner(
-                  `Invoice ${created.invNo} untuk ${created.clientName} (${formatIdr(created.totalPiutang)}) berhasil disimpan.`
-                );
-                setSelectedInvoice(null);
-                setActiveTab("invoices");
-              }}
-              onDiscard={() => {
-                setSelectedInvoice(null);
-                setActiveTab("invoices");
-              }}
-            />
-          )}
-
-          {activeTab === "sales" && <SalesTargetsView data={data} />}
-
-          {activeTab === "fleet" && <FleetTaxView data={data} />}
-
-          {activeTab === "clients" && (
-            <ClientsView
-              invoices={metrics.filteredInvoices}
-              category={category}
-              onCategoryChange={setCategory}
-            />
-          )}
-
-              {activeTab === "account" && <AccountView />}
-                </>
-              )}
-            </div>
-          </PortalViewTransition>
-        </main>
+            </PortalViewTransition>
+          </main>
+        </div>
       </div>
-    </div>
     </PortalMotionProvider>
   );
 }

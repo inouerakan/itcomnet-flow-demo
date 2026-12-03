@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Check,
   Info,
@@ -28,6 +28,7 @@ import {
 } from "@/lib/portal/data";
 import { PORTAL_EASE, PORTAL_TRANSITION, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
+import { useFormAutoAdvance } from "./useFormAutoAdvance";
 
 interface InvoiceFormViewProps {
   data: PortalData;
@@ -102,7 +103,7 @@ function FieldLabel({
   required?: boolean;
 }) {
   return (
-    <div className="mb-1.5 flex items-center justify-between gap-2">
+    <div className="mb-1.5 flex min-h-[20px] items-center justify-between gap-2">
       <label htmlFor={htmlFor} className="p-t12 p-ink font-semibold">
         {label}
         {required && (
@@ -112,7 +113,7 @@ function FieldLabel({
         )}
       </label>
       {hint && (
-        <span title={hint} className="p-muted inline-flex items-center">
+        <span title={hint} className="p-muted inline-flex shrink-0 items-center">
           <Info size={13} aria-hidden="true" />
         </span>
       )}
@@ -125,7 +126,10 @@ export function InvoiceFormView({
   onSaveDraft,
   onDiscard,
 }: InvoiceFormViewProps) {
-  const customerListId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const { handleKeyDown, handlePointerDown, handleChange } =
+    useFormAutoAdvance(formRef);
+
   const options = useMemo(() => extractInvoiceFormOptions(data), [data]);
   const salespersonChoices = useMemo(() => {
     const list = new Set([...options.salespersons, "Bono"]);
@@ -142,9 +146,13 @@ export function InvoiceFormView({
   const {
     colWidths: lineCols,
     customTotalWidth: lineTableWidth,
+    defaultMinWidth: lineDefaultMinWidth,
     startResize: startLineResize,
     resetColumn: resetLineCol,
-  } = useResizableColumns([155, 200, 185, 155, 175, 122, 116, 140, 92, 185, 130, 42], 64);
+  } = useResizableColumns(
+    [184, 210, 195, 160, 175, 126, 122, 142, 96, 190, 134, 46],
+    64
+  );
 
   const totals = useMemo(() => computeInvoiceTotals(draft.lines), [draft.lines]);
 
@@ -184,10 +192,18 @@ export function InvoiceFormView({
 
   function handleAddLine() {
     setErrorMessage(null);
+    const nextIndex = draft.lines.length + 1;
+    const newLine = createEmptyLine(nextIndex);
     setDraft((prev) => ({
       ...prev,
-      lines: [...prev.lines, createEmptyLine(prev.lines.length + 1)],
+      lines: [...prev.lines, newLine],
     }));
+    window.requestAnimationFrame(() => {
+      const input = formRef.current?.querySelector<HTMLInputElement>(
+        `[data-product-line="${newLine.id}"]`
+      );
+      input?.focus();
+    });
   }
 
   function handleRemoveLine(lineId: string) {
@@ -260,7 +276,7 @@ export function InvoiceFormView({
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
       setErrorMessage(
-        firstIssue?.message ?? "Lengkapi kolom wajib sebelum menyimpan invoice."
+        firstIssue?.message ?? "Please complete all required fields before saving."
       );
       return;
     }
@@ -275,8 +291,15 @@ export function InvoiceFormView({
   }
 
   return (
-    <form onSubmit={handleSave} className="min-w-0 space-y-4">
-      {/* Top Action Bar (Customer Invoices / New · Draft Invoice · Save / Discard) */}
+    <form
+      ref={formRef}
+      onSubmit={handleSave}
+      onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
+      onChange={handleChange}
+      className="min-w-0 space-y-4"
+    >
+      {/* Top Action Bar */}
       <div className="p-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="p-t14 p-ink font-semibold">
@@ -321,188 +344,188 @@ export function InvoiceFormView({
         </div>
       )}
 
-      {/* Main 2-Column Header Form Card (matching Odoo Customer Invoice fields with Image 2 pill UI) */}
-      <section aria-label="Informasi utama invoice" className="p-card p-5 sm:p-6">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
-          {/* Left Column */}
-          <div className="space-y-4">
+      {/* Row-aligned 2-Column Header Form Card so every left/right dropdown & input aligns horizontally */}
+      <section aria-label="Invoice header details" className="p-card p-5 sm:p-6">
+        <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 md:grid-cols-2">
+          {/* Row 1 Left: Customer (plain text input — history saved automatically to cache database) */}
+          <div>
+            <FieldLabel
+              htmlFor="inv-customer"
+              label="Customer"
+              hint="Enter customer name; saved automatically to customer history cache"
+              required
+            />
+            <input
+              id="inv-customer"
+              type="text"
+              autoComplete="off"
+              data-required-field="true"
+              value={draft.customer}
+              onChange={(e) => updateHeader("customer", e.target.value)}
+              placeholder="Enter customer name..."
+              className="p-field-pill"
+            />
+            <p className="p-t11 p-muted mt-1.5">
+              Plain text entry — customer history is saved to cache on submit.
+            </p>
+          </div>
+
+          {/* Row 1 Right: Invoice Date & Due Date */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <FieldLabel
-                htmlFor="inv-customer"
-                label="Customer"
-                hint="Pilih nama entitas klien terdaftar atau ketik klien baru"
+                htmlFor="inv-date"
+                label="Invoice Date"
                 required
               />
               <input
-                id="inv-customer"
-                type="text"
-                list={customerListId}
-                value={draft.customer}
-                onChange={(e) => updateHeader("customer", e.target.value)}
-                placeholder="Pilih atau ketik nama customer..."
-                className="p-field-pill"
-              />
-              <datalist id={customerListId}>
-                {options.customers.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-              <p className="p-t11 p-muted mt-1.5">
-                Entitas klien tujuan penagihan invoice.
-              </p>
-            </div>
-
-            <div>
-              <FieldLabel
-                htmlFor="inv-payment-terms"
-                label="Payment Terms"
-                hint="Memengaruhi perhitungan jatuh tempo (Due Date) otomatis"
-              />
-              <select
-                id="inv-payment-terms"
-                value={draft.paymentTerms}
-                onChange={(e) => updateHeader("paymentTerms", e.target.value)}
-                className="p-field-pill"
-              >
-                {PAYMENT_TERMS_OPTIONS.map((term) => (
-                  <option key={term.label} value={term.label}>
-                    {term.label}
-                  </option>
-                ))}
-              </select>
-              <p className="p-t11 p-muted mt-1.5">
-                Termin pembayaran untuk menghitung jatuh tempo.
-              </p>
-            </div>
-
-            <div>
-              <FieldLabel
-                htmlFor="inv-faktur-no"
-                label="No. Faktur Pajak"
-              />
-              <input
-                id="inv-faktur-no"
-                type="text"
-                value={draft.noFakturPajak}
-                onChange={(e) => updateHeader("noFakturPajak", e.target.value)}
-                placeholder="Contoh: 010.000-26.00000000"
+                id="inv-date"
+                type="date"
+                data-required-field="true"
+                value={draft.invoiceDate}
+                onChange={(e) => updateHeader("invoiceDate", e.target.value)}
                 className="p-field-pill tabular-nums"
               />
             </div>
-
             <div>
-              <FieldLabel
-                htmlFor="inv-faktur-date"
-                label="Tgl. Faktur Pajak"
-              />
+              <FieldLabel htmlFor="inv-due-date" label="Due Date" />
               <input
-                id="inv-faktur-date"
+                id="inv-due-date"
                 type="date"
-                value={draft.tglFakturPajak}
-                onChange={(e) => updateHeader("tglFakturPajak", e.target.value)}
+                value={draft.dueDate}
+                onChange={(e) => updateHeader("dueDate", e.target.value)}
                 className="p-field-pill tabular-nums"
               />
             </div>
           </div>
 
-          {/* Right Column */}
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <FieldLabel
-                  htmlFor="inv-date"
-                  label="Invoice Date"
-                  required
-                />
-                <input
-                  id="inv-date"
-                  type="date"
-                  value={draft.invoiceDate}
-                  onChange={(e) => updateHeader("invoiceDate", e.target.value)}
-                  className="p-field-pill tabular-nums"
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="inv-due-date" label="Due Date" />
-                <input
-                  id="inv-due-date"
-                  type="date"
-                  value={draft.dueDate}
-                  onChange={(e) => updateHeader("dueDate", e.target.value)}
-                  className="p-field-pill tabular-nums"
-                />
-              </div>
-            </div>
+          {/* Row 2 Left: Payment Terms | Row 2 Right: Salesperson */}
+          <div>
+            <FieldLabel
+              htmlFor="inv-payment-terms"
+              label="Payment Terms"
+              hint="Automatically calculates Due Date from Invoice Date"
+            />
+            <select
+              id="inv-payment-terms"
+              value={draft.paymentTerms}
+              onChange={(e) => updateHeader("paymentTerms", e.target.value)}
+              className="p-field-pill"
+            >
+              {PAYMENT_TERMS_OPTIONS.map((term) => (
+                <option key={term.label} value={term.label}>
+                  {term.label}
+                </option>
+              ))}
+            </select>
+            <p className="p-t11 p-muted mt-1.5">
+              Payment term used to compute automatic due date.
+            </p>
+          </div>
 
-            <div>
-              <FieldLabel
-                htmlFor="inv-salesperson"
-                label="Salesperson"
-                required
-              />
-              <select
-                id="inv-salesperson"
-                value={draft.salesperson}
-                onChange={(e) => updateHeader("salesperson", e.target.value)}
-                className="p-field-pill"
-              >
-                {salespersonChoices.map((rep) => (
-                  <option key={rep} value={rep}>
-                    {rep}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <FieldLabel
+              htmlFor="inv-salesperson"
+              label="Salesperson"
+              hint="Assigned sales representative for this invoice"
+              required
+            />
+            <select
+              id="inv-salesperson"
+              data-required-field="true"
+              value={draft.salesperson}
+              onChange={(e) => updateHeader("salesperson", e.target.value)}
+              className="p-field-pill"
+            >
+              {salespersonChoices.map((rep) => (
+                <option key={rep} value={rep}>
+                  {rep}
+                </option>
+              ))}
+            </select>
+          </div>
 
-            <div>
-              <FieldLabel
-                htmlFor="inv-sales-channel"
-                label="Sales Channel"
-                hint="Divisi atau kanal penjualan terkait"
-                required
-              />
-              <select
-                id="inv-sales-channel"
-                value={draft.salesChannel}
-                onChange={(e) => updateHeader("salesChannel", e.target.value)}
-                className="p-field-pill"
-              >
-                {SALES_CHANNEL_OPTIONS.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {ch}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Row 3 Left: Tax Invoice No. | Row 3 Right: Sales Channel */}
+          <div>
+            <FieldLabel
+              htmlFor="inv-faktur-no"
+              label="Tax Invoice No."
+            />
+            <input
+              id="inv-faktur-no"
+              type="text"
+              value={draft.noFakturPajak}
+              onChange={(e) => updateHeader("noFakturPajak", e.target.value)}
+              placeholder="Example: 010.000-26.00000000"
+              className="p-field-pill tabular-nums"
+            />
+          </div>
 
-            <div>
-              <FieldLabel
-                htmlFor="inv-ttd"
-                label="TTD"
-                hint="Pejabat penandatangan pada dokumen invoice"
-                required
-              />
-              <select
-                id="inv-ttd"
-                value={draft.ttd}
-                onChange={(e) => updateHeader("ttd", e.target.value)}
-                className="p-field-pill"
-              >
-                {TTD_OPTIONS.map((person) => (
-                  <option key={person} value={person}>
-                    {person}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <FieldLabel
+              htmlFor="inv-sales-channel"
+              label="Sales Channel"
+              hint="Division or sales channel for this transaction"
+              required
+            />
+            <select
+              id="inv-sales-channel"
+              data-required-field="true"
+              value={draft.salesChannel}
+              onChange={(e) => updateHeader("salesChannel", e.target.value)}
+              className="p-field-pill"
+            >
+              {SALES_CHANNEL_OPTIONS.map((ch) => (
+                <option key={ch} value={ch}>
+                  {ch}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Row 4 Left: Tax Invoice Date | Row 4 Right: Authorized Signatory */}
+          <div>
+            <FieldLabel
+              htmlFor="inv-faktur-date"
+              label="Tax Invoice Date"
+            />
+            <input
+              id="inv-faktur-date"
+              type="date"
+              value={draft.tglFakturPajak}
+              onChange={(e) => updateHeader("tglFakturPajak", e.target.value)}
+              className="p-field-pill tabular-nums"
+            />
+          </div>
+
+          <div>
+            <FieldLabel
+              htmlFor="inv-ttd"
+              label="Authorized Signatory (TTD)"
+              hint="Official signatory printed on the invoice document"
+              required
+            />
+            <select
+              id="inv-ttd"
+              data-required-field="true"
+              value={draft.ttd}
+              onChange={(e) => updateHeader("ttd", e.target.value)}
+              className="p-field-pill"
+            >
+              {TTD_OPTIONS.map((person) => (
+                <option key={person} value={person}>
+                  {person}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       </section>
 
       {/* Bottom Tabbed Section (Invoice Lines | Other Info) */}
-      <section aria-label="Rincian item dan info tambahan invoice" className="p-card min-w-0 overflow-hidden p-5 sm:p-6">
+      <section aria-label="Invoice items and additional details" className="p-card min-w-0 overflow-hidden p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="p-seg-tabs" role="tablist" aria-label="Bagian detail invoice">
+          <div className="p-seg-tabs" role="tablist" aria-label="Invoice details section">
             <button
               type="button"
               role="tab"
@@ -526,7 +549,7 @@ export function InvoiceFormView({
           </div>
           {activeTab === "lines" && (
             <span className="p-t11 p-muted">
-              Geser tabel ke samping untuk mengisi seluruh kolom item
+              Product column stays pinned — scroll left to edit remaining columns
             </span>
           )}
         </div>
@@ -541,11 +564,10 @@ export function InvoiceFormView({
             <div className="min-w-0 overflow-x-auto pb-2">
               <table
                 className="w-full table-fixed border-collapse text-left"
-                style={
-                  lineTableWidth
-                    ? { width: `${lineTableWidth}px`, minWidth: `${lineTableWidth}px` }
-                    : { minWidth: "1697px" }
-                }
+                style={{
+                  width: lineTableWidth ? `${lineTableWidth}px` : "100%",
+                  minWidth: `${lineTableWidth ?? lineDefaultMinWidth}px`,
+                }}
               >
                 <TableColGroup widths={lineCols} />
                 <thead>
@@ -555,6 +577,7 @@ export function InvoiceFormView({
                   >
                     <ResizableTh
                       index={0}
+                      stickyLeft
                       onStartResize={startLineResize}
                       onReset={resetLineCol}
                       className="px-2.5 py-2.5 font-medium"
@@ -648,7 +671,7 @@ export function InvoiceFormView({
                       onReset={resetLineCol}
                       className="px-1 py-2.5 text-center font-medium"
                     >
-                      <span className="sr-only">Hapus</span>
+                      <span className="sr-only">Delete</span>
                     </ResizableTh>
                   </tr>
                 </thead>
@@ -658,15 +681,17 @@ export function InvoiceFormView({
                     const tagDraft = tagInputByRow[line.id] ?? "";
                     return (
                       <tr key={line.id}>
-                        <td className="px-2 py-2.5 align-top">
+                        <td className="p-sticky-col-cell px-2 py-2.5 align-top">
                           <input
                             type="text"
                             aria-label="Product"
+                            data-required-field="true"
+                            data-product-line={line.id}
                             value={line.product}
                             onChange={(e) =>
                               updateLine(line.id, { product: e.target.value })
                             }
-                            placeholder="Nama produk/jasa"
+                            placeholder="Product / service name"
                             className="p-cell-pill"
                           />
                         </td>
@@ -678,7 +703,7 @@ export function InvoiceFormView({
                             onChange={(e) =>
                               updateLine(line.id, { description: e.target.value })
                             }
-                            placeholder="Deskripsi singkat..."
+                            placeholder="Short description..."
                             className="p-cell-pill"
                           />
                         </td>
@@ -708,7 +733,7 @@ export function InvoiceFormView({
                                 analyticAccount: e.target.value,
                               })
                             }
-                            placeholder="Project / Divisi"
+                            placeholder="Project / Division"
                             className="p-cell-pill"
                           />
                         </td>
@@ -719,7 +744,7 @@ export function InvoiceFormView({
                                 <span>{tag}</span>
                                 <button
                                   type="button"
-                                  aria-label={`Hapus tag ${tag}`}
+                                  aria-label={`Remove tag ${tag}`}
                                   onClick={() =>
                                     handleRemoveAnalyticTag(line.id, tag)
                                   }
@@ -731,7 +756,8 @@ export function InvoiceFormView({
                             ))}
                             <input
                               type="text"
-                              aria-label="Tambah analytic tag"
+                              data-tag-input="true"
+                              aria-label="Add analytic tag"
                               value={tagDraft}
                               onChange={(e) =>
                                 setTagInputByRow((prev) => ({
@@ -740,7 +766,10 @@ export function InvoiceFormView({
                                 }))
                               }
                               onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === ",") {
+                                if (
+                                  (e.key === "Enter" && tagDraft.trim().length > 0) ||
+                                  e.key === ","
+                                ) {
                                   e.preventDefault();
                                   handleAddAnalyticTag(line.id, tagDraft);
                                 }
@@ -758,7 +787,7 @@ export function InvoiceFormView({
                           <div className="p-stepper w-full">
                             <button
                               type="button"
-                              aria-label="Kurangi quantity"
+                              aria-label="Decrease quantity"
                               disabled={line.quantity <= 1}
                               onClick={() =>
                                 updateLine(line.id, {
@@ -786,7 +815,7 @@ export function InvoiceFormView({
                             />
                             <button
                               type="button"
-                              aria-label="Tambah quantity"
+                              aria-label="Increase quantity"
                               onClick={() =>
                                 updateLine(line.id, {
                                   quantity: line.quantity + 1,
@@ -820,6 +849,7 @@ export function InvoiceFormView({
                             min={0}
                             step="1000"
                             aria-label="Unit Price"
+                            data-required-field="true"
                             value={line.unitPrice || ""}
                             onChange={(e) =>
                               updateLine(line.id, {
@@ -856,7 +886,7 @@ export function InvoiceFormView({
                                 <span>{taxId}</span>
                                 <button
                                   type="button"
-                                  aria-label={`Hapus pajak ${taxId}`}
+                                  aria-label={`Remove tax ${taxId}`}
                                   onClick={() => handleRemoveTax(line.id, taxId)}
                                   className="p-muted hover:text-inherit"
                                 >
@@ -865,14 +895,14 @@ export function InvoiceFormView({
                               </span>
                             ))}
                             <select
-                              aria-label="Tambah pajak"
+                              aria-label="Add tax"
                               value=""
                               onChange={(e) =>
                                 handleToggleTax(line.id, e.target.value)
                               }
                               className="p-t11 p-muted bg-transparent focus:outline-none"
                             >
-                              <option value="">+ Pajak</option>
+                              <option value="">+ Tax</option>
                               {TAX_OPTIONS.map((t) => (
                                 <option key={t.id} value={t.id}>
                                   {t.label}
@@ -889,7 +919,7 @@ export function InvoiceFormView({
                             type="button"
                             onClick={() => handleRemoveLine(line.id)}
                             disabled={draft.lines.length <= 1}
-                            aria-label="Hapus baris item"
+                            aria-label="Delete item row"
                             className="p-stepper-btn mt-1 disabled:opacity-25"
                           >
                             <Trash size={14} aria-hidden="true" />
@@ -905,6 +935,7 @@ export function InvoiceFormView({
             <div className="mt-4 flex flex-wrap items-start justify-between gap-4 border-t pt-4" style={{ borderColor: "var(--p-border)" }}>
               <button
                 type="button"
+                data-auto-advance="include"
                 onClick={handleAddLine}
                 className="p-btn-sm gap-1.5"
               >
@@ -912,7 +943,7 @@ export function InvoiceFormView({
                 <span>Add an item</span>
               </button>
 
-              {/* Right-aligned Odoo totals summary */}
+              {/* Right-aligned totals summary */}
               <div className="ml-auto w-full max-w-xs space-y-2">
                 <div className="p-t12 flex items-center justify-between gap-4">
                   <span className="p-muted">Untaxed Amount:</span>
@@ -949,15 +980,15 @@ export function InvoiceFormView({
             <div>
               <FieldLabel
                 htmlFor="inv-ref"
-                label="No. Invoice / Reference"
-                hint="Kosongkan untuk penomoran otomatis INV/2026/..."
+                label="Invoice No. / Reference"
+                hint="Leave blank for automatic INV/2026/... numbering"
               />
               <input
                 id="inv-ref"
                 type="text"
                 value={draft.reference}
                 onChange={(e) => updateHeader("reference", e.target.value)}
-                placeholder="Opsional (otomatis jika dikosongkan)"
+                placeholder="Optional (auto-generated if empty)"
                 className="p-field-pill"
               />
             </div>
@@ -985,7 +1016,7 @@ export function InvoiceFormView({
                 onChange={(e) =>
                   updateHeader("paymentReference", e.target.value)
                 }
-                placeholder="Nomor PO / referensi pembayaran..."
+                placeholder="PO number / payment reference..."
                 className="p-field-pill"
               />
             </div>
@@ -993,8 +1024,8 @@ export function InvoiceFormView({
             <div className="md:col-span-2">
               <FieldLabel
                 htmlFor="inv-note"
-                label="Internal Note / Catatan"
-                hint="Catatan tambahan pada invoice"
+                label="Internal Note"
+                hint="Additional notes on the invoice"
               />
               <textarea
                 id="inv-note"
@@ -1002,18 +1033,18 @@ export function InvoiceFormView({
                 maxLength={200}
                 value={draft.internalNote}
                 onChange={(e) => updateHeader("internalNote", e.target.value)}
-                placeholder="Tulis catatan internal atau keterangan termin..."
+                placeholder="Write internal notes or term remarks..."
                 className="p-textarea-soft resize-y"
               />
               <p className="p-t11 p-muted mt-1">
-                Maksimal 200 karakter ({draft.internalNote.length}/200).
+                Max 200 characters ({draft.internalNote.length}/200).
               </p>
             </div>
           </m.div>
         )}
       </section>
 
-      {/* Bottom Action Pair matching Image 2 (Accept -> orange Save, Cancel -> white Discard) */}
+      {/* Bottom Action Pair */}
       <div className="flex items-center justify-end gap-2.5 pt-1">
         <m.button
           type="button"

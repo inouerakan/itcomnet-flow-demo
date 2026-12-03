@@ -73,7 +73,7 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
                     // lebar lintasan (w-max) yang bergantung pada isinya sendiri sehingga petak
                     // membengkak; aspect-ratio pada item flex di Safari mengabaikan padding.
                     data-marquee-item=""
-                    className={`mr-2 h-28 w-42 shrink-0 border border-line bg-surface p-6 md:h-32 md:w-48 md:p-8 motion-reduce:mr-0 ${
+                    className={`mr-2 h-28 w-42 shrink-0 bg-transparent p-6 md:h-32 md:w-48 md:p-8 motion-reduce:mr-0 ${
                       isClone ? "motion-reduce:hidden" : ""
                     }`}
                   >

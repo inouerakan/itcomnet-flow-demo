@@ -67,11 +67,38 @@ test.describe("halaman tunggal", () => {
     await context.close();
   });
 
-  test("logo perusahaan di header", async ({ page }) => {
+  test("logo perusahaan dan nama PT. ITCOM NET INDOHADETAMA tampil di semua ukuran termasuk mobile", async ({ page }) => {
     await page.goto("/");
-    const home = page.getByRole("banner").getByRole("link", { name: /PT\. ITCOM NET INDOHADETAMA/ });
+    const banner = page.getByRole("banner");
+    const home = banner.getByRole("link", { name: /PT\. ITCOM NET INDOHADETAMA/ });
+    const menuBtn = banner.getByRole("button", { name: "Menu" });
     await expect(home).toBeVisible();
     await expect(home.locator("img")).toHaveAttribute("src", /itcom-logo/);
+    const nameEl = banner.getByText("PT. ITCOM NET INDOHADETAMA");
+    await expect(nameEl).toBeVisible();
+
+    const homeBox = await home.boundingBox();
+    const menuBox = await menuBtn.boundingBox();
+    expect(homeBox).not.toBeNull();
+    expect(menuBox).not.toBeNull();
+    expect((homeBox?.x ?? 0) + (homeBox?.width ?? 0)).toBeLessThanOrEqual((menuBox?.x ?? 0) + 1);
+  });
+
+  test("Experience & Partners: blok logo transparan tanpa latar putih dan tanpa border", async ({ page }) => {
+    await page.goto("/");
+    const expHighlightTile = page.locator("#experience [data-client-highlight], #experience .aspect-\\[3\\/2\\]").first();
+    const expMarqueeTile = page.locator("#experience [data-marquee-item]").first();
+    const partnerMarqueeTile = page.locator("#partners [data-marquee-item]").first();
+
+    for (const tile of [expHighlightTile, expMarqueeTile, partnerMarqueeTile]) {
+      await expect(tile).toBeVisible();
+      const styles = await tile.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, border: s.borderTopWidth };
+      });
+      expect(styles.bg).toBe("rgba(0, 0, 0, 0)");
+      expect(styles.border).toBe("0px");
+    }
   });
 
   test("menu menggulir ke seksi, memperbarui hash, dan memindah fokus", async ({ page }) => {
