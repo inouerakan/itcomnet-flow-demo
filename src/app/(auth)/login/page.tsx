@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { loginCopy } from "@/content/pages";
 import { safePortalRedirect } from "@/lib/auth/login";
+import { isPortalEnabled } from "@/lib/portal/feature";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: loginCopy.title,
@@ -15,6 +19,9 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ redirect?: string | string[] }>;
 }) {
+  if (!isPortalEnabled()) {
+    notFound();
+  }
   const params = await searchParams;
   const rawRedirect = Array.isArray(params.redirect) ? params.redirect[0] : params.redirect;
   const redirectTo = safePortalRedirect(rawRedirect);

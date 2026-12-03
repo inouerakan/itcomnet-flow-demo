@@ -3,6 +3,7 @@ import Link from "next/link";
 import { MotionGroup } from "@/components/motion/MotionGroup";
 import { sections, staffLogin, ui } from "@/content/navigation";
 import { company, toMailHref, toTelHref } from "@/lib/content";
+import { isPortalEnabled } from "@/lib/portal/feature";
 import { SectionLink } from "./SectionLink";
 
 const linkClass =
@@ -10,6 +11,7 @@ const linkClass =
 
 export function Footer() {
   const year = new Date().getFullYear();
+  const portalEnabled = isPortalEnabled();
 
   return (
     <footer className="relative z-[1] bg-orange text-ink">
@@ -56,12 +58,14 @@ export function Footer() {
                   </SectionLink>
                 </li>
               ))}
-              <li>
-                <Link href={staffLogin.href} prefetch={false} className={`${linkClass} label-mono`}>
-                  <CaretRightIcon size={16} aria-hidden="true" />
-                  <span>{staffLogin.label}</span>
-                </Link>
-              </li>
+              {portalEnabled ? (
+                <li>
+                  <Link href={staffLogin.href} prefetch={false} className={`${linkClass} label-mono`}>
+                    <CaretRightIcon size={16} aria-hidden="true" />
+                    <span>{staffLogin.label}</span>
+                  </Link>
+                </li>
+              ) : null}
             </ul>
           </nav>
         </div>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { staffLogin, ui } from "@/content/navigation";
 import { getHeadOffice } from "@/lib/content";
+import { isPortalEnabled } from "@/lib/portal/feature";
 import { BrandLogo } from "./BrandLogo";
 import { HeaderShell } from "./HeaderShell";
 import { MenuOverlay } from "./MenuOverlay";
@@ -8,6 +9,7 @@ import { StatusBar } from "./StatusBar";
 
 export function Header() {
   const headOffice = getHeadOffice();
+  const portalEnabled = isPortalEnabled();
 
   return (
     <HeaderShell>
@@ -25,14 +27,16 @@ export function Header() {
         </div>
 
         <div className="flex items-center gap-2 justify-self-end md:gap-3">
-          <Link
-            href={staffLogin.href}
-            prefetch={false}
-            className="label-mono hidden min-h-touch items-center px-2 underline-offset-4 opacity-80 hover:underline hover:opacity-100 sm:inline-flex"
-          >
-            {staffLogin.label}
-          </Link>
-          <MenuOverlay />
+          {portalEnabled ? (
+            <Link
+              href={staffLogin.href}
+              prefetch={false}
+              className="label-mono hidden min-h-touch items-center px-2 underline-offset-4 opacity-80 hover:underline hover:opacity-100 sm:inline-flex"
+            >
+              {staffLogin.label}
+            </Link>
+          ) : null}
+          <MenuOverlay showStaffLogin={portalEnabled} />
         </div>
       </div>
     </HeaderShell>

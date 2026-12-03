@@ -13,7 +13,7 @@ import { SectionLink } from "./SectionLink";
  * fokus terkunci di dalam dialog, Esc menutup, dan fokus kembali ke tombol pembuka.
  * Tautan seksi menutup menu lalu menggulir ke seksi; fokus pindah ke seksi tujuan.
  */
-export function MenuOverlay() {
+export function MenuOverlay({ showStaffLogin = false }: { showStaffLogin?: boolean }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const navigatingRef = useRef(false);
@@ -117,16 +117,18 @@ export function MenuOverlay() {
             </ol>
           </nav>
 
-          <div className="flex items-center justify-between border-t border-paper/15 py-6">
-            <Link
-              href={staffLogin.href}
-              prefetch={false}
-              onClick={closeForNavigation}
-              className="label-mono inline-flex min-h-touch items-center text-paper underline-offset-4 hover:text-orange hover:underline"
-            >
-              {staffLogin.label}
-            </Link>
-          </div>
+          {showStaffLogin ? (
+            <div className="flex items-center justify-between border-t border-paper/15 py-6">
+              <Link
+                href={staffLogin.href}
+                prefetch={false}
+                onClick={closeForNavigation}
+                className="label-mono inline-flex min-h-touch items-center text-paper underline-offset-4 hover:text-orange hover:underline"
+              >
+                {staffLogin.label}
+              </Link>
+            </div>
+          ) : null}
         </div>
       </dialog>
     </>

@@ -2,9 +2,10 @@
 
 import Image from "next/image";
 import { useRef } from "react";
+import { getProportionalLogoStyle, PROPORTIONAL_LOGO_BOX_CLASS } from "@/components/ui/logo-sizing";
 import { gsap, motionQueries, useGSAP } from "@/lib/gsap";
 
-type Logo = { name: string; logo: string };
+type Logo = { name: string; logo: string; width?: number; height?: number };
 
 /** Kecepatan pelan: piksel per detik. */
 const SPEED = 40;
@@ -65,19 +66,24 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
             <ul data-marquee-track="" className="flex w-max motion-reduce:w-full motion-reduce:flex-wrap motion-reduce:gap-2">
               {[...row, ...row].map((item, i) => {
                 const isClone = i >= row.length;
+                const proportionalStyle = getProportionalLogoStyle(item.width, item.height);
                 return (
                   <li
                     key={`${item.name}-${i}`}
                     aria-hidden={isClone || undefined}
-                    // Ukuran 3:2 eksplisit + padding tetap (≈16% lebar). Padding persen dihitung dari
-                    // lebar lintasan (w-max) yang bergantung pada isinya sendiri sehingga petak
-                    // membengkak; aspect-ratio pada item flex di Safari mengabaikan padding.
+                    // Petak 3:2 seragam dengan padding pengaman tipis agar logo berskala proporsional
+                    // (dari lebar PNG 325 / 500 / 700 px) tampil sesuai bobot visualnya tanpa terpotong.
                     data-marquee-item=""
-                    className={`mr-2 h-28 w-42 shrink-0 bg-transparent p-6 md:h-32 md:w-48 md:p-8 motion-reduce:mr-0 ${
+                    className={`mr-2 flex h-28 w-42 shrink-0 items-center justify-center bg-transparent ${
+                      proportionalStyle ? "p-2 md:p-3" : "p-6 md:p-8"
+                    } md:h-32 md:w-48 motion-reduce:mr-0 ${
                       isClone ? "motion-reduce:hidden" : ""
                     }`}
                   >
-                    <div className="relative h-full w-full">
+                    <div
+                      className={proportionalStyle ? PROPORTIONAL_LOGO_BOX_CLASS : "relative h-full w-full"}
+                      style={proportionalStyle}
+                    >
                       <Image src={item.logo} alt={isClone ? "" : item.name} fill sizes="12rem" className="object-contain" />
                     </div>
                   </li>

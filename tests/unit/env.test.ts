@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseServerEnv } from "@/lib/env";
+import { isPortalEnabled } from "@/lib/portal/feature";
 
 const valid = {
   DATABASE_URL: "postgres://user:pass@localhost:5432/itcomnet",
@@ -32,5 +33,33 @@ describe("parseServerEnv", () => {
 
   it("menolak variabel yang hilang", () => {
     expect(() => parseServerEnv({})).toThrow(/DATABASE_URL/);
+  });
+});
+
+describe("isPortalEnabled", () => {
+  const originalValue = process.env.ENABLE_PORTAL;
+
+  afterEach(() => {
+    if (originalValue === undefined) {
+      delete process.env.ENABLE_PORTAL;
+    } else {
+      process.env.ENABLE_PORTAL = originalValue;
+    }
+  });
+
+  it("bernilai false saat unset atau false", () => {
+    delete process.env.ENABLE_PORTAL;
+    expect(isPortalEnabled()).toBe(false);
+
+    process.env.ENABLE_PORTAL = "false";
+    expect(isPortalEnabled()).toBe(false);
+  });
+
+  it("bernilai true hanya saat ENABLE_PORTAL=true", () => {
+    process.env.ENABLE_PORTAL = "true";
+    expect(isPortalEnabled()).toBe(true);
+
+    process.env.ENABLE_PORTAL = " TRUE ";
+    expect(isPortalEnabled()).toBe(true);
   });
 });

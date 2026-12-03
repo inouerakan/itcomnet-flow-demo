@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { notFound } from "next/navigation";
+import { isPortalEnabled } from "@/lib/portal/feature";
 import "./portal.css";
+
+export const dynamic = "force-dynamic";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -23,6 +27,10 @@ export default function PortalLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  if (!isPortalEnabled()) {
+    notFound();
+  }
+
   return (
     <div className={`portal-theme ${plusJakarta.variable}`}>
       {children}

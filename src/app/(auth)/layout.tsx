@@ -1,5 +1,6 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/ssr";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { GridLines } from "@/components/layout/GridLines";
 import { SkipLink } from "@/components/layout/SkipLink";
@@ -7,6 +8,9 @@ import { StatusBar } from "@/components/layout/StatusBar";
 import { ui } from "@/content/navigation";
 import { loginCopy } from "@/content/pages";
 import { getHeadOffice } from "@/lib/content";
+import { isPortalEnabled } from "@/lib/portal/feature";
+
+export const dynamic = "force-dynamic";
 
 /**
  * Shell minimal untuk area autentikasi (/login).
@@ -14,6 +18,9 @@ import { getHeadOffice } from "@/lib/content";
  * tanpa animasi berat atau footer promosi.
  */
 export default function AuthLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  if (!isPortalEnabled()) {
+    notFound();
+  }
   const headOffice = getHeadOffice();
 
   return (

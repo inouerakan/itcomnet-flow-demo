@@ -101,6 +101,25 @@ test.describe("halaman tunggal", () => {
     }
   });
 
+  test("Experience & Partners: ukuran tampil logo proporsional mengikuti dimensi PNG baru", async ({ page }) => {
+    await page.goto("/");
+
+    const santosa = await page.locator('#experience img[alt="Santosa Hospital"]').boundingBox();
+    const borma = await page.locator('#experience img[alt="Borma Toserba"]').boundingBox();
+    const festlink = await page.locator('#experience img[alt="Festival Citylink"]').boundingBox();
+    expect(santosa).not.toBeNull();
+    expect(borma).not.toBeNull();
+    expect(festlink).not.toBeNull();
+    expect(santosa!.width).toBeGreaterThan(borma!.width);
+    expect(borma!.width).toBeGreaterThan(festlink!.width);
+
+    const ruijie = await page.locator('#partners img[alt="Ruijie"]').boundingBox();
+    const unv = await page.locator('#partners img[alt="UNV"]').boundingBox();
+    expect(ruijie).not.toBeNull();
+    expect(unv).not.toBeNull();
+    expect(ruijie!.width).toBeGreaterThan(unv!.width);
+  });
+
   test("menu menggulir ke seksi, memperbarui hash, dan memindah fokus", async ({ page }) => {
     await gotoSettled(page, "/");
     for (const id of ["experience", "about"] as const) {

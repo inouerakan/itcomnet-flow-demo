@@ -14,8 +14,10 @@ import {
   toMailHref,
   toTelHref,
 } from "@/lib/content";
+import { readPublicImageDimensions, withLogoDimensions } from "@/lib/content/logo-dimensions";
 import { companyContentSchema } from "@/lib/content/schema";
 import { splitHeroLines } from "@/lib/content/text";
+import { getProportionalLogoStyle } from "@/components/ui/logo-sizing";
 
 const publicDir = join(process.cwd(), "public");
 
@@ -56,6 +58,20 @@ describe("company.json", () => {
   it("PLN Nusantara Power memiliki 5 lokasi", () => {
     const pln = clients.find((c) => c.name === "PLN Nusantara Power");
     expect(pln?.sites).toHaveLength(5);
+  });
+
+  it("membaca dimensi PNG logo klien & partner serta menskalakan proporsional", () => {
+    const dims = readPublicImageDimensions("/logos/clients/santosa-hospital.png");
+    expect(dims).toEqual({ width: 700, height: 97 });
+
+    const enrichedClients = withLogoDimensions(clients);
+    const enrichedPartners = withLogoDimensions(technologyPartners);
+    expect(enrichedClients.every((c) => c.width && c.height)).toBe(true);
+    expect(enrichedPartners.every((p) => p.width && p.height)).toBe(true);
+
+    const style = getProportionalLogoStyle(dims?.width, dims?.height) as Record<string, string>;
+    expect(style["--logo-w-sm"]).toBe("140px");
+    expect(style["--logo-w-md"]).toBe("168px");
   });
 });
 

@@ -4,6 +4,7 @@ import { LogoTile } from "@/components/ui/LogoTile";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { experienceCopy } from "@/content/pages";
 import { clients } from "@/lib/content";
+import { withLogoDimensions } from "@/lib/content/logo-dimensions";
 import { slugify } from "@/lib/content/text";
 
 function splitIntoRows<T>(items: readonly T[], rowCount: number): T[][] {
@@ -24,8 +25,9 @@ function splitIntoRows<T>(items: readonly T[], rowCount: number): T[][] {
  * lalu 34 logo klien lainnya ditampilkan dalam 3 baris marquee berlawanan arah.
  */
 export function ExperienceSection() {
-  const highlighted = clients.filter((client) => client.sites && client.sites.length > 0);
-  const others = clients.filter((client) => !client.sites || client.sites.length === 0);
+  const clientsWithDimensions = withLogoDimensions(clients);
+  const highlighted = clientsWithDimensions.filter((client) => client.sites && client.sites.length > 0);
+  const others = clientsWithDimensions.filter((client) => !client.sites || client.sites.length === 0);
   const rows = splitIntoRows(others, 3);
 
   return (
@@ -38,8 +40,10 @@ export function ExperienceSection() {
             <LogoTile
               name={client.name}
               logo={client.logo}
+              width={client.width}
+              height={client.height}
               sizes="12rem"
-              className="h-28 w-42 shrink-0 !p-6 md:h-32 md:w-48 md:!p-8"
+              className="h-28 w-42 shrink-0 !p-2 md:h-32 md:w-48 md:!p-3"
             />
             <div className="min-w-0 flex-1">
               <h3 id={`client-${slugify(client.name)}`} className="text-h3">

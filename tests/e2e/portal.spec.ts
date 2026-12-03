@@ -12,6 +12,43 @@ function trackConsoleErrors(page: Page) {
   return errors;
 }
 
+if (process.env.ENABLE_PORTAL !== "true") {
+  test.describe("landing-page-only mode (default)", () => {
+    test("menyembunyikan tautan login dan portal dari landing page", async ({ page }) => {
+      const errors = trackConsoleErrors(page);
+      await gotoSettled(page, "/");
+
+      await expect(page.locator('a[href="/login"]')).toHaveCount(0);
+      await expect(page.locator('a[href^="/portal"]')).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Login" })).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+
+    test("mengembalikan HTTP 404 pada /login dan /portal tanpa membocorkan konten portal", async ({
+      page,
+      request,
+    }) => {
+      for (const route of ["/login", "/portal", "/portal/dashboard"]) {
+        const res = await request.get(route, { maxRedirects: 0 });
+        expect(res.status()).toBe(404);
+        const html = await res.text();
+        expect(html).not.toContain("Portal main menu");
+        expect(html).not.toContain("Customer Invoices");
+      }
+
+      const loginResponse = await page.goto("/login");
+      expect(loginResponse?.status()).toBe(404);
+      await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Back to Home" })).toBeVisible();
+
+      const portalResponse = await page.goto("/portal");
+      expect(portalResponse?.status()).toBe(404);
+      await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    });
+  });
+}
+
+if (process.env.ENABLE_PORTAL === "true") {
 test.describe("portal staff", () => {
   test("sidebar menu berbahasa Inggris, berurutan, tanpa Armada & Pajak dan Divisi, serta animasi buka-tutup", async ({
     page,
@@ -194,3 +231,4 @@ test.describe("portal staff", () => {
     await expect(page.locator("#login-password")).toBeFocused();
   });
 });
+}

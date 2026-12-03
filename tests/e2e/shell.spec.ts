@@ -55,8 +55,15 @@ test.describe("kerangka situs (Fase 0)", () => {
 
     // Semua isi menu terjangkau (dialog bisa digulir bila layar pendek).
     const login = dialog.getByRole("link", { name: "Login" });
-    await login.scrollIntoViewIfNeeded();
-    await expect(login).toBeInViewport();
+    if (process.env.ENABLE_PORTAL === "true") {
+      await login.scrollIntoViewIfNeeded();
+      await expect(login).toBeInViewport();
+    } else {
+      await expect(login).toHaveCount(0);
+      const contact = dialog.getByRole("link", { name: /Contact/ });
+      await contact.scrollIntoViewIfNeeded();
+      await expect(contact).toBeInViewport();
+    }
 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
