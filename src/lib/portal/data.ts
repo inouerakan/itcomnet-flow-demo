@@ -699,7 +699,7 @@ function getInitials(name: string): string {
   return `${first}${second}`.toUpperCase();
 }
 
-const QUARTER_DEFS: Array<{
+export const QUARTER_DEFS: Array<{
   quarter: "Q1" | "Q2" | "Q3" | "Q4";
   rangeLabel: string;
   months: readonly string[];
@@ -1084,6 +1084,8 @@ export const UOM_OPTIONS = [
   "Paket",
   "Bulan",
   "Meter",
+  "Box",
+  "Roll",
 ] as const;
 
 export const TAX_OPTIONS = [
@@ -1102,6 +1104,9 @@ export const TTD_OPTIONS = [
 
 export const invoiceLineDraftSchema = z.object({
   id: z.string(),
+  inventoryLotId: z.string().optional(),
+  supplierName: z.string().optional(),
+  buyUnitPrice: z.number().nonnegative().optional(),
   product: z.string().trim().min(1, "Product pada Invoice Lines wajib diisi"),
   description: z.string().trim().optional().default(""),
   account: z.string().trim().min(1, "Account wajib dipilih"),

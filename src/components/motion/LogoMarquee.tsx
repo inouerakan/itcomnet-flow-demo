@@ -60,10 +60,10 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
 
   return (
     <div ref={scope} className={className} data-motion-managed="">
-      <div className="flex flex-col gap-2 overflow-hidden">
+      <div className="flex flex-col gap-1 overflow-hidden md:gap-2">
         {rows.map((row, index) => (
           <div key={index} className="overflow-hidden">
-            <ul data-marquee-track="" className="flex w-max motion-reduce:w-full motion-reduce:flex-wrap motion-reduce:gap-2">
+            <ul data-marquee-track="" className="flex w-max motion-reduce:w-full motion-reduce:flex-wrap motion-reduce:gap-1.5 md:motion-reduce:gap-2">
               {[...row, ...row].map((item, i) => {
                 const isClone = i >= row.length;
                 const proportionalStyle = getProportionalLogoStyle(item.width, item.height);
@@ -71,12 +71,12 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
                   <li
                     key={`${item.name}-${i}`}
                     aria-hidden={isClone || undefined}
-                    // Petak 3:2 seragam dengan padding pengaman tipis agar logo berskala proporsional
-                    // (dari lebar PNG 325 / 500 / 700 px) tampil sesuai bobot visualnya tanpa terpotong.
+                    // Mobile: petak ringkas (88×56 + gap 6px) agar 3–4 logo terlihat sekaligus dalam 1 baris.
+                    // Desktop (md+): petak 3:2 192×128 dengan skala proporsional penuh.
                     data-marquee-item=""
-                    className={`mr-2 flex h-28 w-42 shrink-0 items-center justify-center bg-transparent ${
-                      proportionalStyle ? "p-2 md:p-3" : "p-6 md:p-8"
-                    } md:h-32 md:w-48 motion-reduce:mr-0 ${
+                    className={`mr-1.5 flex h-14 w-22 shrink-0 items-center justify-center bg-transparent ${
+                      proportionalStyle ? "px-1.5 py-1 md:p-3" : "px-2 py-1.5 md:p-8"
+                    } md:mr-2 md:h-32 md:w-48 motion-reduce:mr-0 ${
                       isClone ? "motion-reduce:hidden" : ""
                     }`}
                   >
@@ -84,7 +84,7 @@ export function LogoMarquee({ rows, className = "" }: { rows: Logo[][]; classNam
                       className={proportionalStyle ? PROPORTIONAL_LOGO_BOX_CLASS : "relative h-full w-full"}
                       style={proportionalStyle}
                     >
-                      <Image src={item.logo} alt={isClone ? "" : item.name} fill sizes="12rem" className="object-contain" />
+                      <Image src={item.logo} alt={isClone ? "" : item.name} fill sizes="(min-width: 768px) 12rem, 5.5rem" className="object-contain" />
                     </div>
                   </li>
                 );

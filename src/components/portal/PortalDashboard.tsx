@@ -43,6 +43,20 @@ import {
   type InvoiceRecord,
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
+import {
+  computePurchaseCashOutSummary,
+  getInventoryLotsServerSnapshot,
+  getInventoryLotsSnapshot,
+  getPurchaseOrdersServerSnapshot,
+  getPurchaseOrdersSnapshot,
+  recordInvoiceInventoryImpactInStore,
+  savePurchaseOrderToStore,
+  subscribeInventoryLots,
+  subscribePurchaseOrders,
+  togglePurchasePaymentStatusInStore,
+  type InventoryLot,
+} from "@/lib/portal/purchasing-inventory";
+import { InventoryView } from "./InventoryView";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
 import {
@@ -57,13 +71,13 @@ import {
 import {
   AccountView,
   ClientsView,
-  EmptyModuleView,
   getEnglishInvoiceStatusLabel,
   InvoiceStatusLegend,
   InvoicesView,
   NumberedPagination,
   SalesTargetsView,
 } from "./PortalSubViews";
+import { PurchasingView } from "./PurchasingView";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 import { SalesActivityChart, SalesHeatmap, TargetGauge } from "./SalesCharts";
 import { SalesDetailView } from "./SalesDetailView";
@@ -243,6 +257,16 @@ export function PortalDashboard() {
     getCustomInvoiceDetailsSnapshot,
     getCustomInvoiceDetailsServerSnapshot
   );
+  const purchaseOrders = useSyncExternalStore(
+    subscribePurchaseOrders,
+    getPurchaseOrdersSnapshot,
+    getPurchaseOrdersServerSnapshot
+  );
+  const inventoryLots = useSyncExternalStore(
+    subscribeInventoryLots,
+    getInventoryLotsSnapshot,
+    getInventoryLotsServerSnapshot
+  );
   const customDraftByInvNo = useMemo(() => {
     const map = new Map<string, InvoiceDraft>();
     for (const item of customInvoiceDetails) {
@@ -269,6 +293,8 @@ export function PortalDashboard() {
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(
     null
   );
+  const [preselectedInventoryLot, setPreselectedInventoryLot] =
+    useState<InventoryLot | null>(null);
   const [recentPanelMode, setRecentPanelMode] = useState<"recent" | "due">(
     "recent"
   );
@@ -360,9 +386,23 @@ export function PortalDashboard() {
     safeRecentPage * recentPageSize
   );
 
+  const purchasingCashOut = useMemo(
+    () =>
+      computePurchaseCashOutSummary(
+        purchaseOrders,
+        category,
+        selectedMonth ? [selectedMonth] : null
+      ),
+    [purchaseOrders, category, selectedMonth]
+  );
+
   const netCompact = formatCompactIdr(metrics.totalNettSales);
   const recCompact = formatCompactIdr(metrics.totalDiterima);
-  const cashOutCompact = formatCompactIdr(metrics.cashOutFleetTotal);
+  const cashOutCompact = formatCompactIdr(
+    metrics.cashOutFleetTotal + purchasingCashOut.paidTotal
+  );
+  const cashOutOpsCompact = formatCompactIdr(metrics.cashOutFleetTotal);
+  const cashOutPoCompact = formatCompactIdr(purchasingCashOut.paidTotal);
 
   function handleExportCsv() {
     const csv = buildInvoicesCsv(metrics.filteredInvoices);
@@ -381,6 +421,7 @@ export function PortalDashboard() {
     setActiveTab(tab);
     setSelectedSalesDetail(null);
     setSelectedInvoice(null);
+    setPreselectedInventoryLot(null);
     setInvoiceSearchQuery("");
     if (tab === "dashboard") {
       setCategory("ALL");
@@ -493,7 +534,14 @@ export function PortalDashboard() {
                       activeTab === "new-invoice"
                     : activeTab === item.id;
                 const badge =
-                  item.id === "sales" ? data.invoices.length : null;
+                  item.id === "sales"
+                    ? data.invoices.length
+                    : item.id === "purchasing" && purchaseOrders.length > 0
+                      ? purchaseOrders.length
+                      : item.id === "inventory" &&
+                          inventoryLots.filter((l) => l.remainingQty > 0).length > 0
+                        ? inventoryLots.filter((l) => l.remainingQty > 0).length
+                        : null;
 
                 return (
                   <li key={item.id}>
@@ -1033,6 +1081,7 @@ export function PortalDashboard() {
                       onClick={() => {
                         setSavedBanner(null);
                         setSelectedInvoice(null);
+                        setPreselectedInventoryLot(null);
                         setActiveTab("new-invoice");
                       }}
                       className="p-btn-save"
@@ -1143,8 +1192,17 @@ export function PortalDashboard() {
                           >
                             <div className="flex items-start justify-between gap-2">
                               <p className="p-t14 p-ink font-medium">
-                                Cash Out (Operational)
+                                Cash Out (Ops &amp; PO)
                               </p>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectTab("purchasing")}
+                                aria-label="Open PO/Purchasing workspace"
+                                className="p-btn-arrow cursor-pointer"
+                                style={{ backgroundColor: "var(--p-surface)" }}
+                              >
+                                <ArrowUpRight size={15} aria-hidden="true" />
+                              </button>
                             </div>
                             <p className="p-t28 p-ink mt-2.5 font-bold tabular-nums">
                               <span>{cashOutCompact.prefix}</span>
@@ -1154,12 +1212,12 @@ export function PortalDashboard() {
                               </span>
                             </p>
                             <p className="p-t11 p-muted mt-3.5 tabular-nums">
-                              Service {formatCompactIdr(metrics.cashOutServisTotal).prefix}
-                              {formatCompactIdr(metrics.cashOutServisTotal).main}
-                              {formatCompactIdr(metrics.cashOutServisTotal).suffix} · Tax{" "}
-                              {formatCompactIdr(metrics.cashOutPajakTotal).prefix}
-                              {formatCompactIdr(metrics.cashOutPajakTotal).main}
-                              {formatCompactIdr(metrics.cashOutPajakTotal).suffix} ({metrics.cashOutRecordCount} logs)
+                              Ops {cashOutOpsCompact.prefix}
+                              {cashOutOpsCompact.main}
+                              {cashOutOpsCompact.suffix} · PO{" "}
+                              {cashOutPoCompact.prefix}
+                              {cashOutPoCompact.main}
+                              {cashOutPoCompact.suffix} ({purchasingCashOut.paidCount} paid POs)
                             </p>
                           </m.article>
                         </m.div>
@@ -1400,16 +1458,29 @@ export function PortalDashboard() {
                     )}
 
                     {activeTab === "purchasing" && (
-                      <EmptyModuleView
-                        moduleName="PO/Purchasing"
-                        iconName="purchasing"
+                      <PurchasingView
+                        orders={purchaseOrders}
+                        lots={inventoryLots}
+                        onSavePurchaseOrder={(draft) => {
+                          savePurchaseOrderToStore(draft);
+                        }}
+                        onTogglePaymentStatus={(poId) => {
+                          togglePurchasePaymentStatusInStore(poId);
+                        }}
+                        onOpenInventory={() => handleSelectTab("inventory")}
                       />
                     )}
 
                     {activeTab === "inventory" && (
-                      <EmptyModuleView
-                        moduleName="Inventory"
-                        iconName="inventory"
+                      <InventoryView
+                        lots={inventoryLots}
+                        onOpenPurchasing={() => handleSelectTab("purchasing")}
+                        onUseLotInInvoice={(lot) => {
+                          setPreselectedInventoryLot(lot);
+                          setSavedBanner(null);
+                          setSelectedInvoice(null);
+                          setActiveTab("new-invoice");
+                        }}
                       />
                     )}
 
@@ -1452,13 +1523,21 @@ export function PortalDashboard() {
 
                     {activeTab === "new-invoice" && (
                       <InvoiceFormView
+                        key={preselectedInventoryLot?.id ?? "new-invoice"}
                         data={data}
+                        inventoryLots={inventoryLots}
+                        preselectedLot={preselectedInventoryLot}
                         onSaveDraft={(draft: InvoiceDraft) => {
                           const created = buildInvoiceRecordFromDraft(
                             draft,
                             data.invoices.length
                           );
                           recordCustomerHistory(draft.customer, draft.invoiceDate);
+                          const invImpact = recordInvoiceInventoryImpactInStore(
+                            draft.lines,
+                            created.invNo,
+                            created.invDate
+                          );
 
                           const nextList = [created, ...customInvoices];
                           customInvoicesMemoryFallback = nextList;
@@ -1493,20 +1572,42 @@ export function PortalDashboard() {
 
                           setCategory("ALL");
                           setInvoiceSearchQuery("");
+                          setPreselectedInventoryLot(null);
+                          const stockParts: string[] = [];
+                          if (invImpact.deductedCount > 0) {
+                            stockParts.push(
+                              `${invImpact.deductedCount} inventory stock lot(s) deducted`
+                            );
+                          }
+                          if (invImpact.manualRecordedCount > 0) {
+                            stockParts.push(
+                              `${invImpact.manualRecordedCount} manual item(s) logged to Inventory`
+                            );
+                          }
+                          const stockSuffix =
+                            stockParts.length > 0
+                              ? ` · ${stockParts.join(", ")}`
+                              : "";
                           setSavedBanner(
-                            `Invoice ${created.invNo} for ${created.clientName} (${formatIdr(created.totalPiutang)}) saved and customer stored in history cache.`
+                            `Invoice ${created.invNo} for ${created.clientName} (${formatIdr(created.totalPiutang)}) saved${stockSuffix}.`
                           );
                           setSelectedInvoice(null);
                           setActiveTab("invoices");
                         }}
                         onDiscard={() => {
+                          setPreselectedInventoryLot(null);
                           setSelectedInvoice(null);
                           setActiveTab("invoices");
                         }}
                       />
                     )}
 
-                    {activeTab === "sales" && <SalesTargetsView data={data} />}
+                    {activeTab === "sales" && (
+                      <SalesTargetsView
+                        data={data}
+                        purchaseOrders={purchaseOrders}
+                      />
+                    )}
 
                     {activeTab === "clients" && (
                       <ClientsView

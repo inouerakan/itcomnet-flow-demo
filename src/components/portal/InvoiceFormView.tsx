@@ -26,12 +26,18 @@ import {
   type InvoiceLineDraft,
   type PortalData,
 } from "@/lib/portal/data";
+import {
+  formatInventoryLotPickerLabel,
+  type InventoryLot,
+} from "@/lib/portal/purchasing-inventory";
 import { PORTAL_EASE, PORTAL_TRANSITION, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 import { useFormAutoAdvance } from "./useFormAutoAdvance";
 
 interface InvoiceFormViewProps {
   data: PortalData;
+  inventoryLots?: InventoryLot[];
+  preselectedLot?: InventoryLot | null;
   onSaveDraft: (draft: InvoiceDraft) => void;
   onDiscard: () => void;
 }
@@ -71,8 +77,23 @@ function createEmptyLine(index: number): InvoiceLineDraft {
   };
 }
 
-function createInitialDraft(defaultSalesperson: string): InvoiceDraft {
+function createInitialDraft(
+  defaultSalesperson: string,
+  preselectedLot?: InventoryLot | null
+): InvoiceDraft {
   const today = getTodayIso();
+  const initialLine = createEmptyLine(1);
+  if (preselectedLot) {
+    initialLine.inventoryLotId = preselectedLot.id;
+    initialLine.product = preselectedLot.itemName;
+    initialLine.uom = preselectedLot.uom;
+    initialLine.unitPrice = preselectedLot.buyUnitPrice;
+    initialLine.supplierName = preselectedLot.supplier;
+    initialLine.buyUnitPrice = preselectedLot.buyUnitPrice;
+    if (preselectedLot.category !== "General") {
+      initialLine.analyticAccount = preselectedLot.category;
+    }
+  }
   return {
     customer: "",
     paymentTerms: "30 Days",
@@ -81,9 +102,12 @@ function createInitialDraft(defaultSalesperson: string): InvoiceDraft {
     invoiceDate: today,
     dueDate: addDaysToIso(today, 30),
     salesperson: defaultSalesperson,
-    salesChannel: SALES_CHANNEL_OPTIONS[0],
+    salesChannel:
+      preselectedLot && preselectedLot.category !== "General"
+        ? preselectedLot.category
+        : SALES_CHANNEL_OPTIONS[0],
     ttd: TTD_OPTIONS[0],
-    lines: [createEmptyLine(1)],
+    lines: [initialLine],
     reference: "",
     journal: "Customer Invoices (IDR)",
     paymentReference: "",
@@ -123,6 +147,8 @@ function FieldLabel({
 
 export function InvoiceFormView({
   data,
+  inventoryLots = [],
+  preselectedLot = null,
   onSaveDraft,
   onDiscard,
 }: InvoiceFormViewProps) {
@@ -136,10 +162,20 @@ export function InvoiceFormView({
     return Array.from(list).sort((a, b) => a.localeCompare(b));
   }, [options.salespersons]);
 
+  const availableLots = useMemo(
+    () => inventoryLots.filter((lot) => lot.source === "po" && lot.remainingQty > 0),
+    [inventoryLots]
+  );
+  const lotById = useMemo(
+    () => new Map(inventoryLots.map((lot) => [lot.id, lot])),
+    [inventoryLots]
+  );
+
   const [draft, setDraft] = useState<InvoiceDraft>(() =>
-    createInitialDraft(salespersonChoices[0] ?? "Bono")
+    createInitialDraft(salespersonChoices[0] ?? "Bono", preselectedLot)
   );
   const [activeTab, setActiveTab] = useState<"lines" | "other">("lines");
+  const [manualModeByRow, setManualModeByRow] = useState<Record<string, boolean>>({});
   const [tagInputByRow, setTagInputByRow] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -150,7 +186,7 @@ export function InvoiceFormView({
     startResize: startLineResize,
     resetColumn: resetLineCol,
   } = useResizableColumns(
-    [184, 210, 195, 160, 175, 126, 122, 142, 96, 190, 134, 46],
+    [238, 200, 195, 160, 175, 126, 122, 142, 96, 190, 134, 46],
     64
   );
 
@@ -280,6 +316,25 @@ export function InvoiceFormView({
       );
       return;
     }
+
+    const requestedByLot = new Map<string, number>();
+    for (const line of parsed.data.lines) {
+      if (!line.inventoryLotId) continue;
+      requestedByLot.set(
+        line.inventoryLotId,
+        (requestedByLot.get(line.inventoryLotId) ?? 0) + line.quantity
+      );
+    }
+    for (const [lotId, reqQty] of requestedByLot.entries()) {
+      const lot = lotById.get(lotId);
+      if (lot && reqQty > lot.remainingQty) {
+        setErrorMessage(
+          `Total quantity (${reqQty} ${lot.uom}) for "${lot.itemName}" exceeds remaining stock (${lot.remainingQty} ${lot.uom}).`
+        );
+        return;
+      }
+    }
+
     setErrorMessage(null);
     onSaveDraft(parsed.data);
   }
@@ -682,18 +737,141 @@ export function InvoiceFormView({
                     return (
                       <tr key={line.id}>
                         <td className="p-sticky-col-cell px-2 py-2.5 align-top">
-                          <input
-                            type="text"
-                            aria-label="Product"
-                            data-required-field="true"
-                            data-product-line={line.id}
-                            value={line.product}
-                            onChange={(e) =>
-                              updateLine(line.id, { product: e.target.value })
-                            }
-                            placeholder="Product / service name"
-                            className="p-cell-pill"
-                          />
+                          {(() => {
+                            const selectedLot = line.inventoryLotId
+                              ? lotById.get(line.inventoryLotId)
+                              : undefined;
+                            const isManualMode =
+                              manualModeByRow[line.id] ||
+                              availableLots.length === 0 ||
+                              (!line.inventoryLotId && line.product.trim().length > 0);
+                            const pickerValue = selectedLot
+                              ? selectedLot.id
+                              : isManualMode
+                                ? "__manual__"
+                                : "";
+
+                            return (
+                              <div className="space-y-1.5">
+                                {availableLots.length > 0 && (
+                                  <select
+                                    aria-label="Select inventory product"
+                                    value={pickerValue}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (val === "__manual__") {
+                                        setManualModeByRow((prev) => ({
+                                          ...prev,
+                                          [line.id]: true,
+                                        }));
+                                        updateLine(line.id, {
+                                          inventoryLotId: undefined,
+                                          supplierName: undefined,
+                                          buyUnitPrice: undefined,
+                                        });
+                                        window.requestAnimationFrame(() => {
+                                          const input =
+                                            formRef.current?.querySelector<HTMLInputElement>(
+                                              `[data-product-line="${line.id}"]`
+                                            );
+                                          input?.focus();
+                                        });
+                                        return;
+                                      }
+                                      if (!val) {
+                                        setManualModeByRow((prev) => ({
+                                          ...prev,
+                                          [line.id]: false,
+                                        }));
+                                        updateLine(line.id, {
+                                          inventoryLotId: undefined,
+                                          product: "",
+                                          supplierName: undefined,
+                                          buyUnitPrice: undefined,
+                                        });
+                                        return;
+                                      }
+                                      const lot = lotById.get(val);
+                                      if (!lot) return;
+                                      setManualModeByRow((prev) => ({
+                                        ...prev,
+                                        [line.id]: false,
+                                      }));
+                                      updateLine(line.id, {
+                                        inventoryLotId: lot.id,
+                                        product: lot.itemName,
+                                        uom: lot.uom,
+                                        unitPrice: lot.buyUnitPrice,
+                                        supplierName: lot.supplier,
+                                        buyUnitPrice: lot.buyUnitPrice,
+                                        analyticAccount:
+                                          line.analyticAccount ||
+                                          (lot.category !== "General"
+                                            ? lot.category
+                                            : ""),
+                                      });
+                                    }}
+                                    className="p-cell-pill"
+                                  >
+                                    <option value="">
+                                      Choose from inventory...
+                                    </option>
+                                    {availableLots.map((lot) => (
+                                      <option key={lot.id} value={lot.id}>
+                                        {formatInventoryLotPickerLabel(lot)}
+                                      </option>
+                                    ))}
+                                    <option value="__manual__">
+                                      + Manual / Custom Item (syncs to Inventory)
+                                    </option>
+                                  </select>
+                                )}
+
+                                {isManualMode && (
+                                  <input
+                                    type="text"
+                                    aria-label="Product"
+                                    data-required-field="true"
+                                    data-product-line={line.id}
+                                    value={line.product}
+                                    onChange={(e) =>
+                                      updateLine(line.id, {
+                                        product: e.target.value,
+                                        inventoryLotId: undefined,
+                                      })
+                                    }
+                                    placeholder="Product / service name"
+                                    className="p-cell-pill"
+                                  />
+                                )}
+
+                                {selectedLot ? (
+                                  <p className="p-t10 p-muted px-1 leading-snug">
+                                    <span>
+                                      {selectedLot.supplier} · Buy{" "}
+                                      {formatIdr(selectedLot.buyUnitPrice)} ·{" "}
+                                      Stock {selectedLot.remainingQty}{" "}
+                                      {selectedLot.uom}
+                                    </span>
+                                    {line.quantity > selectedLot.remainingQty && (
+                                      <span
+                                        className="block font-medium"
+                                        style={{ color: "var(--p-accent)" }}
+                                      >
+                                        Qty exceeds remaining stock
+                                      </span>
+                                    )}
+                                  </p>
+                                ) : (
+                                  isManualMode && (
+                                    <p className="p-t10 p-muted px-1 leading-snug">
+                                      Manual items record to Inventory history on save
+                                    </p>
+                                  )
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-2 py-2.5 align-top">
                           <input

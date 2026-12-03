@@ -27,7 +27,7 @@ test.describe("kerangka situs (Fase 0)", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("PT. ITCOM NET");
     await expect(page.locator("#hero-title")).toContainText("Integration");
-    await expect(page.getByRole("contentinfo").getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute(
+    await expect(page.getByRole("contentinfo").getByRole("link", { name: /\+62 821-2002-2242/ })).toHaveAttribute(
       "href",
       "tel:+6282120022242",
     );

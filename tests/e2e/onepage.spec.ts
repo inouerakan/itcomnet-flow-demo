@@ -63,7 +63,7 @@ test.describe("halaman tunggal", () => {
     }
     const footer = page.getByRole("contentinfo");
     await expect(footer.getByRole("link", { name: "Offices" })).toHaveAttribute("href", "/#offices");
-    await expect(footer.getByRole("link", { name: /\+62 821 200 222 42/ })).toHaveAttribute("href", "tel:+6282120022242");
+    await expect(footer.getByRole("link", { name: /\+62 821-2002-2242/ })).toHaveAttribute("href", "tel:+6282120022242");
     await context.close();
   });
 
@@ -186,7 +186,7 @@ test.describe("halaman tunggal", () => {
     await page.goto("/");
     const contact = page.locator("#contact");
     await expect(contact.locator('a[href^="mailto:"]')).toHaveCount(0);
-    await expect(contact.getByRole("link", { name: "+62 22 5441 8755" })).toHaveAttribute("href", "tel:+622254418755");
+    await expect(contact.getByRole("link", { name: "+62 821-2002-2242" })).toHaveAttribute("href", "tel:+6282120022242");
     const footer = page.getByRole("contentinfo");
     await expect(footer.getByRole("link", { name: /ardian@indohadetama\.co\.id/ })).toHaveAttribute(
       "href",

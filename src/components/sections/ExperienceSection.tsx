@@ -35,15 +35,15 @@ export function ExperienceSection() {
       <SectionHeader section="experience" title={experienceCopy.title} titleId="experience-title" />
 
       {highlighted.map((client) => (
-        <div key={client.name} className="site-container pb-10">
-          <div className="flex flex-col items-start gap-8 border-y border-ink py-8 md:flex-row md:items-center">
+        <div key={client.name} className="site-container pb-6 md:pb-10">
+          <div className="flex flex-col items-start gap-4 border-y border-ink py-5 md:flex-row md:items-center md:gap-8 md:py-8">
             <LogoTile
               name={client.name}
               logo={client.logo}
               width={client.width}
               height={client.height}
-              sizes="12rem"
-              className="h-28 w-42 shrink-0 !p-2 md:h-32 md:w-48 md:!p-3"
+              sizes="(min-width: 768px) 12rem, 8rem"
+              className="h-20 w-32 shrink-0 !p-1.5 md:h-32 md:w-48 md:!p-3"
             />
             <div className="min-w-0 flex-1">
               <h3 id={`client-${slugify(client.name)}`} className="text-h3">

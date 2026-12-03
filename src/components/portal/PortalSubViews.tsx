@@ -5,10 +5,8 @@ import {
   CaretLeft,
   CaretRight,
   MagnifyingGlass,
-  Package,
   Plus,
   ShieldCheck,
-  ShoppingCartSimple,
   Truck,
   User,
 } from "@phosphor-icons/react";
@@ -28,6 +26,10 @@ import {
   type InvoiceStatusLabel,
   type PortalData,
 } from "@/lib/portal/data";
+import {
+  computePurchaseCashOutSummary,
+  type PurchaseOrderRecord,
+} from "@/lib/portal/purchasing-inventory";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 
@@ -488,7 +490,13 @@ export function InvoicesView({
   );
 }
 
-export function SalesTargetsView({ data }: { data: PortalData }) {
+export function SalesTargetsView({
+  data,
+  purchaseOrders = [],
+}: {
+  data: PortalData;
+  purchaseOrders?: PurchaseOrderRecord[];
+}) {
   const leaderboard = useMemo(() => computeSalesLeaderboard(data), [data]);
   const [cutOffPage, setCutOffPage] = useState(1);
   const cutOffPageSize = 6;
@@ -514,7 +522,9 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
   const financeSummary = useMemo(() => {
     const totalCashIn = data.invoices.reduce((s, i) => s + i.totalDiterima, 0);
     const totalNett = data.invoices.reduce((s, i) => s + i.nettSales, 0);
-    const totalCashOut = data.fleetRecords.reduce((s, f) => s + f.biaya, 0);
+    const fleetCashOut = data.fleetRecords.reduce((s, f) => s + f.biaya, 0);
+    const poCashOut = computePurchaseCashOutSummary(purchaseOrders, "ALL", null);
+    const totalCashOut = fleetCashOut + poCashOut.paidTotal;
     const targetYear = data.annualSummary.targetYear;
     return {
       targetYear,
@@ -522,9 +532,10 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
       targetRatio: targetYear > 0 ? totalNett / targetYear : 0,
       totalCashIn,
       totalCashOut,
+      poPaidCount: poCashOut.paidCount,
       netCashFlow: totalCashIn - totalCashOut,
     };
-  }, [data]);
+  }, [data, purchaseOrders]);
 
   const targetCompact = formatCompactIdr(financeSummary.targetYear);
   const cashInCompact = formatCompactIdr(financeSummary.totalCashIn);
@@ -563,14 +574,14 @@ export function SalesTargetsView({ data }: { data: PortalData }) {
           </p>
         </m.div>
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t11 p-muted">Cash Out (Operational)</p>
+          <p className="p-t11 p-muted">Cash Out (Ops &amp; PO)</p>
           <p className="p-t22 p-ink mt-1.5 font-bold tabular-nums">
             {cashOutCompact.prefix}
             {cashOutCompact.main}
             <span className="p-muted font-semibold">{cashOutCompact.suffix}</span>
           </p>
           <p className="p-t11 p-muted mt-1.5 tabular-nums">
-            {data.fleetRecords.length} recorded entries
+            {data.fleetRecords.length} ops logs + {financeSummary.poPaidCount} paid POs
           </p>
         </m.div>
         <m.div variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
@@ -1675,37 +1686,6 @@ export function ClientsView({
       />
     </div>
     </div>
-  );
-}
-
-export function EmptyModuleView({
-  moduleName,
-  iconName,
-}: {
-  moduleName: string;
-  iconName: "purchasing" | "inventory";
-}) {
-  const Icon = iconName === "purchasing" ? ShoppingCartSimple : Package;
-  return (
-    <section
-      aria-label={moduleName}
-      className="p-card flex min-h-[320px] flex-col items-center justify-center p-8 text-center"
-    >
-      <div
-        className="flex h-12 w-12 items-center justify-center rounded-full border"
-        style={{
-          borderColor: "var(--p-border)",
-          backgroundColor: "var(--p-bg)",
-          borderRadius: "9999px",
-        }}
-      >
-        <Icon size={22} style={{ color: "var(--p-muted)" }} aria-hidden="true" />
-      </div>
-      <h2 className="p-t18 p-ink mt-4 font-semibold">{moduleName}</h2>
-      <p className="p-t12 p-muted mt-1.5 max-w-sm">
-        This module is currently empty. Content and workflows for {moduleName} will be connected in a future update.
-      </p>
-    </section>
   );
 }
 

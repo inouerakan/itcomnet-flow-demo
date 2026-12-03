@@ -51,8 +51,14 @@ describe("company.json", () => {
     expect(text).not.toMatch(/lorem|ipsum|TODO|TBD/i);
   });
 
-  it("head office adalah Bandung", () => {
+  it("head office adalah Bandung dan PIC/nomor cabang sesuai", () => {
     expect(getHeadOffice().city).toBe("Bandung");
+    expect(offices.map((o) => o.contactPerson)).toEqual(["Ardian", "Luthfi", "Azhar"]);
+    expect(offices.map((o) => o.phone)).toEqual([
+      "+62 821-2002-2242",
+      "+62 812-6655-4263",
+      "+62 856-2420-5868",
+    ]);
   });
 
   it("PLN Nusantara Power memiliki 5 lokasi", () => {

@@ -16,11 +16,11 @@ const popupPlacement: Record<string, string> = {
   yogyakarta: "bottom-5 -translate-x-[35%] lg:-translate-x-[25%]",
 };
 
-/** Posisi label ringkas untuk layar mobile (<768px). */
+/** Posisi label ringkas untuk layar mobile (<768px) agar ketiga titik & label muat penuh di viewport 360px. */
 const mobileLabelPlacement: Record<string, string> = {
-  bandung: "right-full mr-3 items-end text-right -translate-y-1/2",
-  cirebon: "bottom-full mb-3 -translate-x-1/2 items-center text-center",
-  yogyakarta: "left-full ml-3 -translate-y-1/2",
+  bandung: "top-full mt-2 -translate-x-[22%] items-start text-left",
+  cirebon: "bottom-full mb-2 -translate-x-1/2 items-center text-center",
+  yogyakarta: "bottom-full mb-2 -translate-x-[78%] items-end text-right",
 };
 
 function formatCoordinate(office: Office): string {
@@ -49,7 +49,7 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
       const render = () => {
         const w =
           stage.clientWidth < 768
-            ? 145
+            ? 230
             : Math.max(230, Math.round((stage.clientWidth / Math.max(stage.clientHeight, 1)) * 155));
         const h = w * (stage.clientHeight / Math.max(stage.clientWidth, 1));
         svg.setAttribute("viewBox", `${JAVA_CLUSTER.cx - w / 2} ${JAVA_CLUSTER.cy - h / 2} ${w} ${h}`);
@@ -92,10 +92,10 @@ export function OfficesMapExperience({ offices }: { offices: Office[] }) {
   } as React.CSSProperties;
 
   return (
-    <div ref={scope} data-motion-managed="" className="relative pb-section">
+    <div ref={scope} data-motion-managed="" className="relative pb-6 md:pb-section">
       <div
         data-stage=""
-        className="relative h-[24rem] overflow-hidden border-y border-line md:h-[41rem] lg:h-[42rem]"
+        className="relative h-[16.5rem] overflow-hidden border-y border-line md:h-[41rem] lg:h-[42rem]"
         style={stageVars}
       >
         <svg

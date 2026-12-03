@@ -53,8 +53,7 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 - [ ] Foto asli resolusi tinggi **dan hak pakainya**. Beberapa gambar menampilkan merek lain (mis. "SHARP" pada foto panel surya, "Step Forward & Joy" pada foto laptop) sehingga mungkin foto stok atau milik pihak lain. Konfirmasi juga foto mana yang menunjukkan kantor mana.
 - [ ] Izin menampilkan logo klien dan partner di web publik.
 - [ ] Titik koordinat tiga kantor dari Google Maps.
-- [ ] Nomor telepon: kontak umum `+62 821 200 222 42` dan telepon Bandung `+62 22 5441 8755` sudah benar?
-- [ ] Pemegang nomor telepon tiap kantor (`contactPerson` di `src/content/company.json` pada Bandung, Cirebon, Yogyakarta) masih memakai nama sementara atas permintaan pemilik; perlu diganti dengan nama PIC resmi sebelum rilis.
+- [x] Nomor telepon kantor (`+62 821-2002-2242`, `+62 812-6655-4263`, `+62 856-2420-5868`) dan nama PIC (`Ardian`, `Luthfi`, `Azhar`) sudah diperbarui sesuai arahan pemilik proyek (3 Des 2026). Konfirmasi apakah telepon kantor tetap Bandung (`+62 22 5441 8755`) masih diperlukan di tempat terpisah.
 - [ ] Email publik: tetap `ardian@indohadetama.co.id` atau alamat umum (info@…)?
 - [ ] Persetujuan perbaikan teks (PROJECT_CONTEXT.md).
 - [ ] Deskripsi singkat tiap layanan (saat ini memakai draf penjelasan umum di `src/content/company.json` atas persetujuan sementara; perlu konfirmasi final dari klien).
