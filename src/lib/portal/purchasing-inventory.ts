@@ -30,6 +30,7 @@ export const purchaseLineDraftSchema = z.object({
 export const purchaseOrderDraftSchema = z.object({
   poNo: z.string().trim().optional().default(""),
   purchaseDate: z.string().trim().min(1, "Purchase date is required"),
+  dueDate: z.string().trim().optional().default(""),
   supplier: z.string().trim().min(1, "Supplier / store name is required"),
   paymentStatus: z.enum(PO_PAYMENT_STATUS),
   category: z.enum(PO_CATEGORY_OPTIONS),

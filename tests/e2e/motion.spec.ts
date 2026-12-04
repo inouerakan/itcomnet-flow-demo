@@ -13,9 +13,19 @@ function trackErrors(page: Page) {
 }
 
 /**
- * Gulir ke seksi lewat menu. Header selalu sticky; fokus keyboard ke tombol Menu lalu Enter membuka menu.
+ * Gulir ke seksi lewat navigasi header (tautan langsung di desktop ≥ 1024px atau Menu dialog di mobile).
  */
 async function openSection(page: Page, label: RegExp) {
+  if (isDesktop(page)) {
+    const link = page
+      .getByRole("banner")
+      .getByRole("navigation", { name: "Site navigation" })
+      .getByRole("link", { name: label });
+    await link.focus();
+    await expect(link).toBeInViewport();
+    await link.press("Enter");
+    return;
+  }
   const menu = page.getByRole("button", { name: "Menu" });
   await menu.focus();
   await expect(menu).toBeInViewport();

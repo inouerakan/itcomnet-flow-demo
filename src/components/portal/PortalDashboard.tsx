@@ -6,7 +6,7 @@ import {
   ArrowLeft,
   ArrowSquareOut,
   ArrowUpRight,
-  Buildings,
+  Bank,
   ChartBar,
   CheckCircle,
   DownloadSimple,
@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   SquaresFour,
   User,
+  UsersThree,
   X,
 } from "@phosphor-icons/react";
 import { z } from "zod";
@@ -30,17 +31,19 @@ import {
   buildInvoiceRecordFromDraft,
   buildInvoicesCsv,
   computeDashboardMetrics,
+  DEFAULT_PERIOD_SCOPE,
   formatCompactIdr,
   formatIdr,
   formatPercent,
   getInvoiceStatusMeta,
   getPortalData,
-  getUpcomingDueInvoices,
   invoiceDraftSchema,
   invoiceRecordSchema,
+  matchesPeriodScope,
   type CategoryFilter,
   type InvoiceDraft,
   type InvoiceRecord,
+  type PeriodScope,
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
 import {
@@ -56,9 +59,12 @@ import {
   togglePurchasePaymentStatusInStore,
   type InventoryLot,
 } from "@/lib/portal/purchasing-inventory";
+import { ChartFullscreenWorkspace } from "./ExpandableChartCard";
+import { FinanceView } from "./FinanceView";
 import { InventoryView } from "./InventoryView";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
+import { PeriodFilterBar } from "./PeriodFilterBar";
 import {
   AnimatePresence,
   PORTAL_EASE,
@@ -71,10 +77,10 @@ import {
 import {
   AccountView,
   ClientsView,
+  EmptyModuleView,
   getEnglishInvoiceStatusLabel,
   InvoiceStatusLegend,
   InvoicesView,
-  NumberedPagination,
   SalesTargetsView,
 } from "./PortalSubViews";
 import { PurchasingView } from "./PurchasingView";
@@ -90,18 +96,21 @@ type PortalTab =
   | "invoices"
   | "new-invoice"
   | "clients"
+  | "hr"
+  | "finance"
   | "account";
 
 const MAIN_NAV: Array<{
-  id: "dashboard" | "purchasing" | "inventory" | "sales" | "clients";
+  id: "dashboard" | "purchasing" | "inventory" | "sales" | "hr" | "finance";
   label: string;
   icon: typeof SquaresFour;
 }> = [
   { id: "dashboard", label: "Dashboard", icon: SquaresFour },
-  { id: "purchasing", label: "PO/Purchasing", icon: ShoppingCartSimple },
+  { id: "purchasing", label: "Purchasing", icon: ShoppingCartSimple },
   { id: "inventory", label: "Inventory", icon: Package },
   { id: "sales", label: "Sales", icon: ChartBar },
-  { id: "clients", label: "Client", icon: Buildings },
+  { id: "hr", label: "Human Resource", icon: UsersThree },
+  { id: "finance", label: "Finance", icon: Bank },
 ];
 
 const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
@@ -110,7 +119,7 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
     subtitle: "IT-Com Net sales recap & analytics overview",
   },
   purchasing: {
-    title: "PO/Purchasing",
+    title: "Purchasing",
     subtitle: "Purchase order & procurement workspace",
   },
   inventory: {
@@ -119,7 +128,7 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   sales: {
     title: "Sales",
-    subtitle: "Salesperson targets, invoices, and monthly cut-off recap",
+    subtitle: "Salesperson targets, invoices, client recap, and monthly cut-off",
   },
   invoices: {
     title: "Sales",
@@ -130,8 +139,16 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
     subtitle: "New customer invoice entry for finance & sales teams",
   },
   clients: {
-    title: "Client",
+    title: "Sales",
     subtitle: "Revenue and receivables summary per client entity",
+  },
+  hr: {
+    title: "Human Resource",
+    subtitle: "Employee directory, attendance, and HR workspace",
+  },
+  finance: {
+    title: "Finance",
+    subtitle: "General ledger, cashflow, and accounting workspace",
   },
   account: {
     title: "Account",
@@ -286,7 +303,8 @@ export function PortalDashboard() {
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const [periodScope, setPeriodScope] =
+    useState<PeriodScope>(DEFAULT_PERIOD_SCOPE);
   const [selectedSalesDetail, setSelectedSalesDetail] = useState<string | null>(
     null
   );
@@ -295,11 +313,6 @@ export function PortalDashboard() {
   );
   const [preselectedInventoryLot, setPreselectedInventoryLot] =
     useState<InventoryLot | null>(null);
-  const [recentPanelMode, setRecentPanelMode] = useState<"recent" | "due">(
-    "recent"
-  );
-  const [recentPage, setRecentPage] = useState(1);
-  const recentPageSize = 5;
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(
@@ -349,52 +362,23 @@ export function PortalDashboard() {
     resetColumn: resetRecentCol,
   } = useResizableColumns([160, 290, 96, 148]);
 
+  const selectedMonth =
+    periodScope.preset === "month" ? (periodScope.monthKey ?? null) : null;
+
   const metrics = useMemo(
-    () => computeDashboardMetrics(data, category, selectedMonth),
-    [data, category, selectedMonth]
+    () => computeDashboardMetrics(data, category, periodScope),
+    [data, category, periodScope]
   );
 
-  const upcomingDueInvoices = useMemo(
-    () => getUpcomingDueInvoices(data.invoices, customDraftByInvNo, category),
-    [data.invoices, customDraftByInvNo, category]
-  );
-
-  const activeRecentRows = useMemo(() => {
-    if (recentPanelMode === "recent") {
-      return metrics.recentInvoices.map((inv) => ({
-        inv,
-        subtitleDate: inv.invDate,
-        amount: inv.nettSales,
-      }));
-    }
-    return upcomingDueInvoices.map((item) => ({
-      inv: item.invoice,
-      subtitleDate: item.dueDate
-        ? `Due ${item.dueDate}`
-        : `Issued ${item.invoice.invDate} · Due —`,
-      amount: item.remainingDue,
-    }));
-  }, [metrics.recentInvoices, recentPanelMode, upcomingDueInvoices]);
-
-  const recentTotalPages = Math.max(
-    1,
-    Math.ceil(activeRecentRows.length / recentPageSize)
-  );
-  const safeRecentPage = Math.min(recentPage, recentTotalPages);
-  const visibleRecentRows = activeRecentRows.slice(
-    (safeRecentPage - 1) * recentPageSize,
-    safeRecentPage * recentPageSize
-  );
-
-  const purchasingCashOut = useMemo(
-    () =>
-      computePurchaseCashOutSummary(
-        purchaseOrders,
-        category,
-        selectedMonth ? [selectedMonth] : null
-      ),
-    [purchaseOrders, category, selectedMonth]
-  );
+  const purchasingCashOut = useMemo(() => {
+    const scoped =
+      periodScope.preset === "all"
+        ? purchaseOrders
+        : purchaseOrders.filter((po) =>
+            matchesPeriodScope(po.purchaseDate, periodScope)
+          );
+    return computePurchaseCashOutSummary(scoped, category, null);
+  }, [purchaseOrders, category, periodScope]);
 
   const netCompact = formatCompactIdr(metrics.totalNettSales);
   const recCompact = formatCompactIdr(metrics.totalDiterima);
@@ -425,8 +409,7 @@ export function PortalDashboard() {
     setInvoiceSearchQuery("");
     if (tab === "dashboard") {
       setCategory("ALL");
-      setSelectedMonth(null);
-      setRecentPage(1);
+      setPeriodScope(DEFAULT_PERIOD_SCOPE);
     }
     setMobileMenuOpen(false);
   }
@@ -531,7 +514,8 @@ export function PortalDashboard() {
                   item.id === "sales"
                     ? activeTab === "sales" ||
                       activeTab === "invoices" ||
-                      activeTab === "new-invoice"
+                      activeTab === "new-invoice" ||
+                      activeTab === "clients"
                     : activeTab === item.id;
                 const badge =
                   item.id === "sales"
@@ -864,11 +848,21 @@ export function PortalDashboard() {
     );
   }
 
+  const showPeriodFilterBar =
+    !selectedInvoice &&
+    (activeTab === "dashboard" ||
+      activeTab === "sales" ||
+      activeTab === "invoices" ||
+      activeTab === "clients" ||
+      activeTab === "finance");
+  const focusResetKey = `${activeTab}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
   const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
   const showSalesSubNav =
     !selectedInvoice &&
     !selectedSalesDetail &&
-    (activeTab === "sales" || activeTab === "invoices");
+    (activeTab === "sales" ||
+      activeTab === "invoices" ||
+      activeTab === "clients");
 
   return (
     <PortalMotionProvider>
@@ -944,8 +938,12 @@ export function PortalDashboard() {
           )}
         </AnimatePresence>
 
-        {/* Main Content (scrolls independently on desktop) */}
-        <div className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
+        {/* Main Content (confined right-hand workspace pane keeps desktop sidebar visible in fullscreen chart mode) */}
+        <ChartFullscreenWorkspace
+          resetKey={focusResetKey}
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          <div className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
           {/* Top Header */}
           <header className="p-topbar px-4 pt-5 pb-3 sm:px-6 lg:px-8">
             <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3">
@@ -968,7 +966,7 @@ export function PortalDashboard() {
                     <ArrowLeft size={16} aria-hidden="true" />
                   </button>
                 ) : (
-                  activeTab === "dashboard" &&
+                  (activeTab === "dashboard" || activeTab === "sales") &&
                   selectedSalesDetail && (
                     <button
                       type="button"
@@ -984,14 +982,16 @@ export function PortalDashboard() {
                   <h1 className="p-t22 p-ink font-semibold">
                     {selectedInvoice
                       ? "Invoice Detail"
-                      : activeTab === "dashboard" && selectedSalesDetail
+                      : (activeTab === "dashboard" || activeTab === "sales") &&
+                          selectedSalesDetail
                         ? "Sales Detail"
                         : TAB_TITLES[activeTab].title}
                   </h1>
                   <p className="p-t12 p-muted mt-0.5">
                     {selectedInvoice
                       ? `Invoice ${selectedInvoice.invNo} · ${selectedInvoice.clientName}`
-                      : activeTab === "dashboard" && selectedSalesDetail
+                      : (activeTab === "dashboard" || activeTab === "sales") &&
+                          selectedSalesDetail
                         ? `Performance summary for ${selectedSalesDetail}`
                         : TAB_TITLES[activeTab].subtitle}
                   </p>
@@ -1041,6 +1041,10 @@ export function PortalDashboard() {
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
             <PortalViewTransition viewKey={mainViewKey}>
               <div className="space-y-4">
+                {showPeriodFilterBar && (
+                  <PeriodFilterBar scope={periodScope} onChange={setPeriodScope} />
+                )}
+
                 {showSalesSubNav && (
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div
@@ -1074,6 +1078,19 @@ export function PortalDashboard() {
                       >
                         Invoices ({data.invoices.length})
                       </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "clients"}
+                        data-active={activeTab === "clients"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("clients");
+                        }}
+                        className="p-seg-tab"
+                      >
+                        Client
+                      </button>
                     </div>
 
                     <button
@@ -1100,15 +1117,18 @@ export function PortalDashboard() {
                   />
                 ) : (
                   <>
-                    {activeTab === "dashboard" && selectedSalesDetail && (
-                      <SalesDetailView
-                        key={selectedSalesDetail}
-                        data={data}
-                        salesPerson={selectedSalesDetail}
-                        onOpenInvoicesForSales={handleOpenInvoicesForSales}
-                        onSelectInvoice={(inv) => setSelectedInvoice(inv)}
-                      />
-                    )}
+                    {(activeTab === "dashboard" || activeTab === "sales") &&
+                      selectedSalesDetail && (
+                        <SalesDetailView
+                          key={selectedSalesDetail}
+                          data={data}
+                          salesPerson={selectedSalesDetail}
+                          periodScope={periodScope}
+                          onPeriodScopeChange={setPeriodScope}
+                          onOpenInvoicesForSales={handleOpenInvoicesForSales}
+                          onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+                        />
+                      )}
 
                     {activeTab === "dashboard" && !selectedSalesDetail && (
                       <>
@@ -1197,7 +1217,7 @@ export function PortalDashboard() {
                               <button
                                 type="button"
                                 onClick={() => handleSelectTab("purchasing")}
-                                aria-label="Open PO/Purchasing workspace"
+                                aria-label="Open Purchasing workspace"
                                 className="p-btn-arrow cursor-pointer"
                                 style={{ backgroundColor: "var(--p-surface)" }}
                               >
@@ -1214,10 +1234,10 @@ export function PortalDashboard() {
                             <p className="p-t11 p-muted mt-3.5 tabular-nums">
                               Ops {cashOutOpsCompact.prefix}
                               {cashOutOpsCompact.main}
-                              {cashOutOpsCompact.suffix} · PO{" "}
+                              {cashOutOpsCompact.suffix} · Purchasing{" "}
                               {cashOutPoCompact.prefix}
                               {cashOutPoCompact.main}
-                              {cashOutPoCompact.suffix} ({purchasingCashOut.paidCount} paid POs)
+                              {cashOutPoCompact.suffix} ({purchasingCashOut.paidCount} paid)
                             </p>
                           </m.article>
                         </m.div>
@@ -1226,16 +1246,23 @@ export function PortalDashboard() {
                         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                           <div className="lg:col-span-8">
                             <SalesActivityChart
-                              bars={metrics.monthlyBars}
-                              avgMonthlySales={metrics.avgMonthlySales}
+                              bars={metrics.scopedBars}
+                              granularity={metrics.scopedGranularity}
+                              avgSales={metrics.scopedAvgSales}
                               totalNettSales={metrics.totalNettSales}
-                              peakMonthLabel={metrics.peakMonthLabel}
+                              peakLabel={metrics.scopedPeakLabel}
                               selectedMonth={selectedMonth}
                               activeMonthLabel={metrics.activeMonthLabel}
                               onSelectMonth={(monthKey) => {
-                                setSelectedMonth(monthKey);
-                                setRecentPage(1);
+                                setPeriodScope(
+                                  monthKey
+                                    ? { preset: "month", monthKey }
+                                    : DEFAULT_PERIOD_SCOPE
+                                );
                               }}
+                              onResetScope={() =>
+                                setPeriodScope(DEFAULT_PERIOD_SCOPE)
+                              }
                             />
                           </div>
                           <div className="lg:col-span-4">
@@ -1256,51 +1283,19 @@ export function PortalDashboard() {
                             <SalesHeatmap
                               rows={metrics.heatmapRows}
                               columns={metrics.heatmapColumns}
+                              subtitle={metrics.heatmapSubtitle}
                             />
                           </div>
 
                           <section
-                            aria-label={
-                              recentPanelMode === "recent"
-                                ? "Recent invoices"
-                                : "Upcoming due payments"
-                            }
+                            aria-label="Recent invoices"
                             className="p-card flex flex-col justify-between overflow-hidden lg:col-span-8"
                           >
                             <div className="p-5 pb-3">
                               <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-                                <div
-                                  className="p-seg-tabs"
-                                  role="tablist"
-                                  aria-label="Dashboard invoice list mode"
-                                >
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={recentPanelMode === "recent"}
-                                    data-active={recentPanelMode === "recent"}
-                                    onClick={() => {
-                                      setRecentPanelMode("recent");
-                                      setRecentPage(1);
-                                    }}
-                                    className="p-seg-tab cursor-pointer"
-                                  >
-                                    Recent Invoices
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={recentPanelMode === "due"}
-                                    data-active={recentPanelMode === "due"}
-                                    onClick={() => {
-                                      setRecentPanelMode("due");
-                                      setRecentPage(1);
-                                    }}
-                                    className="p-seg-tab cursor-pointer"
-                                  >
-                                    Upcoming Due
-                                  </button>
-                                </div>
+                                <h3 className="p-t14 p-ink font-semibold">
+                                  Recent Invoices
+                                </h3>
 
                                 <button
                                   type="button"
@@ -1312,7 +1307,10 @@ export function PortalDashboard() {
                                 </button>
                               </div>
 
-                              <div className="overflow-x-auto">
+                              <div
+                                className="h-[280px] overflow-auto rounded-xl border"
+                                style={{ borderColor: "var(--p-border)" }}
+                              >
                                 <table
                                   className="w-full table-fixed border-collapse text-left"
                                   style={{
@@ -1322,13 +1320,12 @@ export function PortalDashboard() {
                                 >
                                   <TableColGroup widths={recentCols} />
                                   <thead>
-                                    <tr className="p-table-head">
+                                    <tr className="p-table-head sticky top-0 z-10">
                                       <ResizableTh
                                         index={0}
                                         onStartResize={startRecentResize}
                                         onReset={resetRecentCol}
                                         className="px-3 py-2.5 font-medium"
-                                        style={{ borderTopLeftRadius: "8px", borderBottomLeftRadius: "8px" }}
                                       >
                                         Invoice No.
                                       </ResizableTh>
@@ -1354,16 +1351,13 @@ export function PortalDashboard() {
                                         onStartResize={startRecentResize}
                                         onReset={resetRecentCol}
                                         className="px-3 py-2.5 text-right font-medium"
-                                        style={{ borderTopRightRadius: "8px", borderBottomRightRadius: "8px" }}
                                       >
-                                        {recentPanelMode === "recent"
-                                          ? "Nett Sales"
-                                          : "Remaining Due"}
+                                        Nett Sales
                                       </ResizableTh>
                                     </tr>
                                   </thead>
                                   <tbody className="p-table-body">
-                                    {visibleRecentRows.map(({ inv, subtitleDate, amount }, idx) => {
+                                    {metrics.recentInvoices.map((inv, idx) => {
                                       const statusMeta = getInvoiceStatusMeta(inv);
                                       return (
                                         <tr
@@ -1386,7 +1380,7 @@ export function PortalDashboard() {
                                               {inv.invNo}
                                             </p>
                                             <p className="p-t10 p-muted truncate tabular-nums">
-                                              {subtitleDate}
+                                              {inv.invDate}
                                             </p>
                                           </td>
                                           <td className="px-3 py-2.5">
@@ -1401,34 +1395,21 @@ export function PortalDashboard() {
                                             <span className="p-chip">{inv.product}</span>
                                           </td>
                                           <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                                            {formatIdr(amount)}
+                                            {formatIdr(inv.nettSales)}
                                           </td>
                                         </tr>
                                       );
                                     })}
-                                    {recentPanelMode === "due" &&
-                                      upcomingDueInvoices.length === 0 && (
-                                        <tr>
-                                          <td
-                                            colSpan={4}
-                                            className="p-t12 p-muted px-4 py-8 text-center"
-                                          >
-                                            <p>
-                                              No unpaid invoices with a recorded due date.
-                                            </p>
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setSavedBanner(null);
-                                                setActiveTab("new-invoice");
-                                              }}
-                                              className="p-btn-sm mt-3 inline-flex cursor-pointer"
-                                            >
-                                              + Create New Invoice
-                                            </button>
-                                          </td>
-                                        </tr>
-                                      )}
+                                    {metrics.recentInvoices.length === 0 && (
+                                      <tr>
+                                        <td
+                                          colSpan={4}
+                                          className="p-t12 p-muted px-4 py-16 text-center"
+                                        >
+                                          No invoices recorded for the selected period.
+                                        </td>
+                                      </tr>
+                                    )}
                                   </tbody>
                                 </table>
                               </div>
@@ -1438,20 +1419,20 @@ export function PortalDashboard() {
                                 style={{ borderColor: "var(--p-border)" }}
                               >
                                 <InvoiceStatusLegend compact />
-                                {recentPanelMode === "due" && (
-                                  <span className="p-t10 p-muted">
-                                    Prioritizes explicit due dates, then unpaid balances
-                                  </span>
-                                )}
                               </div>
                             </div>
 
-                            <NumberedPagination
-                              currentPage={safeRecentPage}
-                              totalPages={recentTotalPages}
-                              summaryText={`Page ${safeRecentPage} / ${recentTotalPages} · ${activeRecentRows.length} invoices`}
-                              onPageChange={setRecentPage}
-                            />
+                            <div
+                              className="p-t11 p-muted flex items-center justify-between border-t px-5 py-2.5"
+                              style={{
+                                borderColor: "var(--p-border)",
+                                backgroundColor: "var(--p-surface-subtle)",
+                              }}
+                            >
+                              <span className="tabular-nums">
+                                Showing {metrics.recentInvoices.length} invoices · Scroll to inspect all
+                              </span>
+                            </div>
                           </section>
                         </div>
                       </>
@@ -1461,6 +1442,8 @@ export function PortalDashboard() {
                       <PurchasingView
                         orders={purchaseOrders}
                         lots={inventoryLots}
+                        periodScope={periodScope}
+                        onPeriodScopeChange={setPeriodScope}
                         onSavePurchaseOrder={(draft) => {
                           savePurchaseOrderToStore(draft);
                         }}
@@ -1602,10 +1585,17 @@ export function PortalDashboard() {
                       />
                     )}
 
-                    {activeTab === "sales" && (
+                    {activeTab === "sales" && !selectedSalesDetail && (
                       <SalesTargetsView
                         data={data}
                         purchaseOrders={purchaseOrders}
+                        periodScope={periodScope}
+                        customDraftMap={customDraftByInvNo}
+                        onSelectSalesPerson={(salesName) =>
+                          setSelectedSalesDetail(salesName)
+                        }
+                        onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+                        onOpenPurchasing={() => handleSelectTab("purchasing")}
                       />
                     )}
 
@@ -1617,13 +1607,34 @@ export function PortalDashboard() {
                       />
                     )}
 
+                    {activeTab === "hr" && (
+                      <EmptyModuleView
+                        moduleName="Human Resource"
+                        iconName="hr"
+                      />
+                    )}
+
+                    {activeTab === "finance" && (
+                      <FinanceView
+                        data={data}
+                        purchaseOrders={purchaseOrders}
+                        periodScope={periodScope}
+                        onPeriodScopeChange={setPeriodScope}
+                        onSelectInvoice={(inv) => setSelectedInvoice(inv)}
+                        onTogglePurchasePaid={(poId) => {
+                          togglePurchasePaymentStatusInStore(poId);
+                        }}
+                      />
+                    )}
+
                     {activeTab === "account" && <AccountView />}
                   </>
                 )}
               </div>
             </PortalViewTransition>
           </main>
-        </div>
+          </div>
+        </ChartFullscreenWorkspace>
       </div>
     </PortalMotionProvider>
   );

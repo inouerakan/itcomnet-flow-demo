@@ -13,7 +13,13 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import { TAX_OPTIONS, formatIdr } from "@/lib/portal/data";
+import {
+  DEFAULT_PERIOD_SCOPE,
+  TAX_OPTIONS,
+  formatIdr,
+  matchesPeriodScope,
+  type PeriodScope,
+} from "@/lib/portal/data";
 import {
   PO_CATEGORY_OPTIONS,
   PO_PAYMENT_STATUS,
@@ -29,6 +35,7 @@ import {
   type PurchaseOrderDraft,
   type PurchaseOrderRecord,
 } from "@/lib/portal/purchasing-inventory";
+import { PeriodFilterBar } from "./PeriodFilterBar";
 import { PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 import { useFormAutoAdvance } from "./useFormAutoAdvance";
@@ -36,6 +43,8 @@ import { useFormAutoAdvance } from "./useFormAutoAdvance";
 interface PurchasingViewProps {
   orders: PurchaseOrderRecord[];
   lots: InventoryLot[];
+  periodScope?: PeriodScope;
+  onPeriodScopeChange?: (next: PeriodScope) => void;
   onSavePurchaseOrder: (draft: PurchaseOrderDraft) => void;
   onTogglePaymentStatus: (poId: string) => void;
   onOpenInventory: () => void;
@@ -69,6 +78,7 @@ function createInitialPurchaseDraft(): PurchaseOrderDraft {
   return {
     poNo: "",
     purchaseDate: getTodayIso(),
+    dueDate: "",
     supplier: "",
     paymentStatus: "paid",
     category: "ICT",
@@ -81,6 +91,8 @@ function createInitialPurchaseDraft(): PurchaseOrderDraft {
 export function PurchasingView({
   orders,
   lots,
+  periodScope: controlledPeriodScope,
+  onPeriodScopeChange,
   onSavePurchaseOrder,
   onTogglePaymentStatus,
   onOpenInventory,
@@ -88,6 +100,11 @@ export function PurchasingView({
   const formRef = useRef<HTMLFormElement>(null);
   const { handleKeyDown, handlePointerDown, handleChange } =
     useFormAutoAdvance(formRef);
+
+  const [internalPeriodScope, setInternalPeriodScope] =
+    useState<PeriodScope>(DEFAULT_PERIOD_SCOPE);
+  const periodScope = controlledPeriodScope ?? internalPeriodScope;
+  const setPeriodScope = onPeriodScopeChange ?? setInternalPeriodScope;
 
   const [subTab, setSubTab] = useState<"new" | "history">("new");
   const [draft, setDraft] = useState<PurchaseOrderDraft>(
@@ -136,6 +153,12 @@ export function PurchasingView({
   const filteredOrders = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
     return orders.filter((order) => {
+      if (
+        periodScope.preset !== "all" &&
+        !matchesPeriodScope(order.purchaseDate, periodScope)
+      ) {
+        return false;
+      }
       if (statusFilter !== "all" && order.paymentStatus !== statusFilter) {
         return false;
       }
@@ -151,7 +174,7 @@ export function PurchasingView({
         itemsHay.includes(q)
       );
     });
-  }, [orders, historyQuery, statusFilter]);
+  }, [orders, periodScope, historyQuery, statusFilter]);
 
   function updateHeader<K extends keyof PurchaseOrderDraft>(
     field: K,
@@ -245,9 +268,9 @@ export function PurchasingView({
         className="grid grid-cols-1 gap-4 md:grid-cols-3"
       >
         <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t12 p-muted">Total Purchase Orders</p>
+          <p className="p-t12 p-muted">Total Purchases</p>
           <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
-            {orders.length} POs
+            {orders.length} {orders.length === 1 ? "Purchase" : "Purchases"}
           </p>
           <p className="p-t11 p-muted mt-1 tabular-nums">
             {cashOutSummary.unpaidCount} unpaid ({formatIdr(cashOutSummary.unpaidTotal)})
@@ -260,7 +283,7 @@ export function PurchasingView({
             {formatIdr(cashOutSummary.paidTotal)}
           </p>
           <p className="p-t11 p-muted mt-1 tabular-nums">
-            {cashOutSummary.paidCount} paid POs connected to Dashboard Cash Out
+            {cashOutSummary.paidCount} paid {cashOutSummary.paidCount === 1 ? "purchase" : "purchases"} connected to Dashboard Cash Out
           </p>
         </m.article>
 
@@ -456,6 +479,22 @@ export function PurchasingView({
                   data-required-field="true"
                   value={draft.purchaseDate}
                   onChange={(e) => updateHeader("purchaseDate", e.target.value)}
+                  className="p-field-pill tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="po-due-date"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Due Date <span className="p-t10 p-muted font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="po-due-date"
+                  type="date"
+                  value={draft.dueDate}
+                  onChange={(e) => updateHeader("dueDate", e.target.value)}
                   className="p-field-pill tabular-nums"
                 />
               </div>
@@ -903,6 +942,8 @@ export function PurchasingView({
         </form>
       ) : (
         <div className="space-y-4">
+          <PeriodFilterBar scope={periodScope} onChange={setPeriodScope} />
+
           {/* History Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
@@ -946,8 +987,8 @@ export function PurchasingView({
           </div>
 
           {/* Purchase History Table */}
-          <div className="p-card overflow-hidden">
-            <div className="overflow-x-auto">
+          <div className="p-card flex flex-col justify-between overflow-hidden">
+            <div className="h-[400px] overflow-auto">
               <table
                 className="w-full table-fixed border-collapse text-left max-sm:min-w-[680px]"
                 style={
@@ -962,7 +1003,7 @@ export function PurchasingView({
                 <TableColGroup widths={histCols} />
                 <thead>
                   <tr
-                    className="p-table-head border-b"
+                    className="p-table-head sticky top-0 z-10 border-b"
                     style={{ borderColor: "var(--p-border)" }}
                   >
                     <ResizableTh
@@ -1038,8 +1079,15 @@ export function PurchasingView({
                       <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium tabular-nums">
                         {order.poNo}
                       </td>
-                      <td className="p-t12 p-muted truncate px-3 py-2.5 tabular-nums">
-                        {order.purchaseDate}
+                      <td className="px-3 py-2.5">
+                        <p className="p-t12 p-muted truncate tabular-nums">
+                          {order.purchaseDate}
+                        </p>
+                        {order.dueDate && (
+                          <p className="p-t10 p-muted truncate tabular-nums">
+                            Due {order.dueDate}
+                          </p>
+                        )}
                       </td>
                       <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
                         {order.supplier}
@@ -1092,6 +1140,17 @@ export function PurchasingView({
                   )}
                 </tbody>
               </table>
+            </div>
+            <div
+              className="p-t11 p-muted flex items-center justify-between border-t px-4 py-2.5"
+              style={{
+                borderColor: "var(--p-border)",
+                backgroundColor: "var(--p-surface-subtle)",
+              }}
+            >
+              <span className="tabular-nums">
+                Showing {filteredOrders.length} {filteredOrders.length === 1 ? "purchase" : "purchases"} · Scroll to inspect all
+              </span>
             </div>
           </div>
         </div>

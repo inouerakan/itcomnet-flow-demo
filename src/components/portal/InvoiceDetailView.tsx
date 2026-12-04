@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
 import {
   Buildings,
   CheckCircle,
@@ -22,7 +21,7 @@ import {
   type InvoiceDraft,
   type InvoiceRecord,
 } from "@/lib/portal/data";
-import { getEnglishInvoiceStatusLabel, NumberedPagination } from "./PortalSubViews";
+import { getEnglishInvoiceStatusLabel } from "./PortalSubViews";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 
 interface InvoiceDetailViewProps {
@@ -105,14 +104,6 @@ export function InvoiceDetailView({
   const statusMeta = getInvoiceStatusMeta(invoice);
   const statusLabelEn = getEnglishInvoiceStatusLabel(statusMeta.label);
   const lineItems = buildDisplayLines(invoice, draft);
-  const [itemPage, setItemPage] = useState(1);
-  const itemPageSize = 5;
-  const itemTotalPages = Math.max(1, Math.ceil(lineItems.length / itemPageSize));
-  const safeItemPage = Math.min(itemPage, itemTotalPages);
-  const visibleLineItems = lineItems.slice(
-    (safeItemPage - 1) * itemPageSize,
-    safeItemPage * itemPageSize
-  );
   const {
     colWidths: itemCols,
     customTotalWidth: itemTableWidth,
@@ -360,7 +351,7 @@ export function InvoiceDetailView({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="max-h-[340px] overflow-auto">
                 <table
                   className="w-full table-fixed border-collapse text-left"
                   style={{
@@ -371,7 +362,7 @@ export function InvoiceDetailView({
                   <TableColGroup widths={itemCols} />
                   <thead>
                     <tr
-                      className="p-table-head border-y"
+                      className="p-table-head sticky top-0 z-10 border-y"
                       style={{ borderColor: "var(--p-border)" }}
                     >
                       <ResizableTh
@@ -426,7 +417,7 @@ export function InvoiceDetailView({
                     </tr>
                   </thead>
                   <tbody className="p-table-body">
-                    {visibleLineItems.map((item) => (
+                    {lineItems.map((item) => (
                       <tr key={item.id}>
                         <td className="px-3 py-3 align-top">
                           <p className="p-t13 p-ink truncate font-medium">
@@ -470,13 +461,6 @@ export function InvoiceDetailView({
                   </tbody>
                 </table>
               </div>
-
-              <NumberedPagination
-                currentPage={safeItemPage}
-                totalPages={itemTotalPages}
-                summaryText={`Page ${safeItemPage} / ${itemTotalPages} · ${lineItems.length} items`}
-                onPageChange={setItemPage}
-              />
 
               {/* Order Summary Section */}
               <div

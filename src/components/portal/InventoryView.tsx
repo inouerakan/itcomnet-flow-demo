@@ -214,8 +214,8 @@ export function InventoryView({
       </div>
 
       {/* Inventory Stock Lots Table */}
-      <div className="p-card overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="p-card flex flex-col justify-between overflow-hidden">
+        <div className="h-[420px] overflow-auto">
           <table
             className="w-full table-fixed border-collapse text-left max-sm:min-w-[740px]"
             style={
@@ -230,7 +230,7 @@ export function InventoryView({
             <TableColGroup widths={invCols} />
             <thead>
               <tr
-                className="p-table-head border-b"
+                className="p-table-head sticky top-0 z-10 border-b"
                 style={{ borderColor: "var(--p-border)" }}
               >
                 <ResizableTh
@@ -408,7 +408,7 @@ export function InventoryView({
                       <Package size={24} className="p-muted" aria-hidden="true" />
                       <p>
                         No inventory stock lots recorded yet. Record purchases
-                        in <strong>PO/Purchasing</strong> or save a manual
+                        in <strong>Purchasing</strong> or save a manual
                         invoice line.
                       </p>
                     </div>
@@ -417,6 +417,17 @@ export function InventoryView({
               )}
             </tbody>
           </table>
+        </div>
+        <div
+          className="p-t11 p-muted flex items-center justify-between border-t px-4 py-2.5"
+          style={{
+            borderColor: "var(--p-border)",
+            backgroundColor: "var(--p-surface-subtle)",
+          }}
+        >
+          <span className="tabular-nums">
+            Showing {filteredLots.length} stock batches · Scroll to inspect all
+          </span>
         </div>
       </div>
     </div>

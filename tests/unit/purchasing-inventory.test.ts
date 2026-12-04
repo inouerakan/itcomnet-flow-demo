@@ -221,4 +221,49 @@ describe("PO/Purchasing & Inventory Integration", () => {
     expect(manualLot?.buyUnitPrice).toBe(1_500_000);
     expect(manualLot?.poNo).toBe("INV/2026/12/455");
   });
+
+  it("preserves optional dueDate on purchase orders while defaulting older entries safely", () => {
+    const withDue = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        purchaseDate: "2026-12-04",
+        dueDate: "2026-12-20",
+        supplier: "PT Sumber Kabel",
+        paymentStatus: "unpaid",
+        category: "FOA",
+        lines: [
+          {
+            id: "d1",
+            itemName: "ODP 16 Core",
+            category: "FOA",
+            quantity: 4,
+            uom: "Unit(s)",
+            buyUnitPrice: 250_000,
+            taxes: [],
+          },
+        ],
+      }),
+      0
+    ).order;
+
+    const withoutDue = purchaseOrderDraftSchema.parse({
+      purchaseDate: "2026-12-04",
+      supplier: "PT Tanpa Due",
+      paymentStatus: "unpaid",
+      category: "ICT",
+      lines: [
+        {
+          id: "d2",
+          itemName: "Patchcord",
+          category: "ICT",
+          quantity: 10,
+          uom: "Pcs",
+          buyUnitPrice: 25_000,
+          taxes: [],
+        },
+      ],
+    });
+
+    expect(withDue.dueDate).toBe("2026-12-20");
+    expect(withoutDue.dueDate).toBe("");
+  });
 });
