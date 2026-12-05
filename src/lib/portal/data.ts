@@ -1678,6 +1678,8 @@ export const invoiceDraftSchema = z.object({
   journal: z.string().trim().optional().default("Customer Invoices (IDR)"),
   paymentReference: z.string().trim().optional().default(""),
   internalNote: z.string().trim().optional().default(""),
+  missionOrderId: z.string().trim().optional().default(""),
+  clientPoNo: z.string().trim().optional().default(""),
 });
 
 export type InvoiceLineDraft = z.infer<typeof invoiceLineDraftSchema>;

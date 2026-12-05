@@ -47,6 +47,18 @@ import {
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
 import {
+  advanceMissionStatusInStore,
+  approveAndTakeMissionOrderInStore,
+  confirmPurchaseArrivalInStore,
+  fulfillDraftRequestWithMissionSyncInStore,
+  getMissionOrdersServerSnapshot,
+  getMissionOrdersSnapshot,
+  markMissionInvoicedInStore,
+  saveMissionOrderToStore,
+  subscribeMissionOrders,
+  type MissionOrderRecord,
+} from "@/lib/portal/mission-orders";
+import {
   computePurchaseCashOutSummary,
   getInventoryLotsServerSnapshot,
   getInventoryLotsSnapshot,
@@ -64,6 +76,7 @@ import { FinanceView } from "./FinanceView";
 import { InventoryView } from "./InventoryView";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
+import { OrderRequestsView } from "./OrderRequestsView";
 import { PeriodFilterBar } from "./PeriodFilterBar";
 import {
   AnimatePresence,
@@ -93,6 +106,7 @@ type PortalTab =
   | "purchasing"
   | "inventory"
   | "sales"
+  | "order-requests"
   | "invoices"
   | "new-invoice"
   | "clients"
@@ -128,7 +142,11 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   sales: {
     title: "Sales",
-    subtitle: "Salesperson targets, invoices, client recap, and monthly cut-off",
+    subtitle: "Salesperson targets, order requests, invoices, and client recap",
+  },
+  "order-requests": {
+    title: "Sales",
+    subtitle: "Client PO (Surat Misi) intake, stock tagging, and invoice conversion",
   },
   invoices: {
     title: "Sales",
@@ -284,6 +302,11 @@ export function PortalDashboard() {
     getInventoryLotsSnapshot,
     getInventoryLotsServerSnapshot
   );
+  const missionOrders = useSyncExternalStore(
+    subscribeMissionOrders,
+    getMissionOrdersSnapshot,
+    getMissionOrdersServerSnapshot
+  );
   const customDraftByInvNo = useMemo(() => {
     const map = new Map<string, InvoiceDraft>();
     for (const item of customInvoiceDetails) {
@@ -313,6 +336,8 @@ export function PortalDashboard() {
   );
   const [preselectedInventoryLot, setPreselectedInventoryLot] =
     useState<InventoryLot | null>(null);
+  const [preselectedMissionOrder, setPreselectedMissionOrder] =
+    useState<MissionOrderRecord | null>(null);
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(
@@ -406,6 +431,7 @@ export function PortalDashboard() {
     setSelectedSalesDetail(null);
     setSelectedInvoice(null);
     setPreselectedInventoryLot(null);
+    setPreselectedMissionOrder(null);
     setInvoiceSearchQuery("");
     if (tab === "dashboard") {
       setCategory("ALL");
@@ -513,6 +539,7 @@ export function PortalDashboard() {
                 const isActive =
                   item.id === "sales"
                     ? activeTab === "sales" ||
+                      activeTab === "order-requests" ||
                       activeTab === "invoices" ||
                       activeTab === "new-invoice" ||
                       activeTab === "clients"
@@ -861,8 +888,13 @@ export function PortalDashboard() {
     !selectedInvoice &&
     !selectedSalesDetail &&
     (activeTab === "sales" ||
+      activeTab === "order-requests" ||
       activeTab === "invoices" ||
       activeTab === "clients");
+  const completedMissionOrders = useMemo(
+    () => missionOrders.filter((mItem) => mItem.status === "completed"),
+    [missionOrders]
+  );
 
   return (
     <PortalMotionProvider>
@@ -1068,6 +1100,19 @@ export function PortalDashboard() {
                       <button
                         type="button"
                         role="tab"
+                        aria-selected={activeTab === "order-requests"}
+                        data-active={activeTab === "order-requests"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("order-requests");
+                        }}
+                        className="p-seg-tab"
+                      >
+                        Order Request ({missionOrders.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
                         aria-selected={activeTab === "invoices"}
                         data-active={activeTab === "invoices"}
                         onClick={() => {
@@ -1099,6 +1144,7 @@ export function PortalDashboard() {
                         setSavedBanner(null);
                         setSelectedInvoice(null);
                         setPreselectedInventoryLot(null);
+                        setPreselectedMissionOrder(null);
                         setActiveTab("new-invoice");
                       }}
                       className="p-btn-save"
@@ -1442,11 +1488,21 @@ export function PortalDashboard() {
                       <PurchasingView
                         orders={purchaseOrders}
                         lots={inventoryLots}
+                        missions={missionOrders}
                         periodScope={periodScope}
                         onPeriodScopeChange={setPeriodScope}
                         onSavePurchaseOrder={(draft) => {
                           savePurchaseOrderToStore(draft);
                         }}
+                        onFulfillDraftRequest={(draftPoId, submittedDraft) =>
+                          fulfillDraftRequestWithMissionSyncInStore(
+                            draftPoId,
+                            submittedDraft
+                          )
+                        }
+                        onConfirmPurchaseArrival={(poId, deltaMap) =>
+                          confirmPurchaseArrivalInStore(poId, deltaMap)
+                        }
                         onTogglePaymentStatus={(poId) => {
                           togglePurchasePaymentStatusInStore(poId);
                         }}
@@ -1460,6 +1516,7 @@ export function PortalDashboard() {
                         onOpenPurchasing={() => handleSelectTab("purchasing")}
                         onUseLotInInvoice={(lot) => {
                           setPreselectedInventoryLot(lot);
+                          setPreselectedMissionOrder(null);
                           setSavedBanner(null);
                           setSelectedInvoice(null);
                           setActiveTab("new-invoice");
@@ -1493,6 +1550,54 @@ export function PortalDashboard() {
                       </div>
                     )}
 
+                    {activeTab === "order-requests" && (
+                      <OrderRequestsView
+                        data={data}
+                        missions={missionOrders}
+                        inventoryLots={inventoryLots}
+                        onSaveMission={(draft, takeImmediately) => {
+                          const mission = saveMissionOrderToStore(draft);
+                          if (!takeImmediately) {
+                            return {
+                              mission,
+                              reservedLineCount: 0,
+                              shortfallLineCount: 0,
+                            };
+                          }
+                          const res = approveAndTakeMissionOrderInStore(
+                            mission.id
+                          );
+                          return {
+                            mission: res.updatedMission ?? mission,
+                            createdDraftPoNo: res.createdDraftPo?.poNo,
+                            reservedLineCount: res.reservedLineCount,
+                            shortfallLineCount: res.shortfallLineCount,
+                          };
+                        }}
+                        onTakeMission={(missionId) => {
+                          const res = approveAndTakeMissionOrderInStore(
+                            missionId
+                          );
+                          return {
+                            createdDraftPoNo: res.createdDraftPo?.poNo,
+                            reservedLineCount: res.reservedLineCount,
+                            shortfallLineCount: res.shortfallLineCount,
+                          };
+                        }}
+                        onAdvanceStatus={(missionId, nextStatus) => {
+                          advanceMissionStatusInStore(missionId, nextStatus);
+                        }}
+                        onConvertToInvoice={(mission) => {
+                          setPreselectedMissionOrder(mission);
+                          setPreselectedInventoryLot(null);
+                          setSavedBanner(null);
+                          setSelectedInvoice(null);
+                          setActiveTab("new-invoice");
+                        }}
+                        onOpenPurchasing={() => handleSelectTab("purchasing")}
+                      />
+                    )}
+
                     {activeTab === "invoices" && (
                       <InvoicesView
                         key={invoiceSearchQuery || "all"}
@@ -1506,10 +1611,16 @@ export function PortalDashboard() {
 
                     {activeTab === "new-invoice" && (
                       <InvoiceFormView
-                        key={preselectedInventoryLot?.id ?? "new-invoice"}
+                        key={
+                          preselectedMissionOrder?.id ??
+                          preselectedInventoryLot?.id ??
+                          "new-invoice"
+                        }
                         data={data}
                         inventoryLots={inventoryLots}
                         preselectedLot={preselectedInventoryLot}
+                        completedMissions={completedMissionOrders}
+                        preselectedMission={preselectedMissionOrder}
                         onSaveDraft={(draft: InvoiceDraft) => {
                           const created = buildInvoiceRecordFromDraft(
                             draft,
@@ -1519,8 +1630,18 @@ export function PortalDashboard() {
                           const invImpact = recordInvoiceInventoryImpactInStore(
                             draft.lines,
                             created.invNo,
-                            created.invDate
+                            created.invDate,
+                            {
+                              missionOrderId:
+                                draft.missionOrderId || undefined,
+                            }
                           );
+                          if (draft.missionOrderId) {
+                            markMissionInvoicedInStore(
+                              draft.missionOrderId,
+                              created.invNo
+                            );
+                          }
 
                           const nextList = [created, ...customInvoices];
                           customInvoicesMemoryFallback = nextList;
@@ -1556,6 +1677,7 @@ export function PortalDashboard() {
                           setCategory("ALL");
                           setInvoiceSearchQuery("");
                           setPreselectedInventoryLot(null);
+                          setPreselectedMissionOrder(null);
                           const stockParts: string[] = [];
                           if (invImpact.deductedCount > 0) {
                             stockParts.push(
@@ -1579,6 +1701,7 @@ export function PortalDashboard() {
                         }}
                         onDiscard={() => {
                           setPreselectedInventoryLot(null);
+                          setPreselectedMissionOrder(null);
                           setSelectedInvoice(null);
                           setActiveTab("invoices");
                         }}

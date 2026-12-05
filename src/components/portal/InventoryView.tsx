@@ -7,11 +7,7 @@ import {
   Plus,
 } from "@phosphor-icons/react";
 import { formatIdr } from "@/lib/portal/data";
-import {
-  PO_CATEGORY_OPTIONS,
-  type InventoryLot,
-  type PoCategory,
-} from "@/lib/portal/purchasing-inventory";
+import type { InventoryLot } from "@/lib/portal/purchasing-inventory";
 import { PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 
@@ -27,11 +23,8 @@ export function InventoryView({
   onUseLotInInvoice,
 }: InventoryViewProps) {
   const [query, setQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<"ALL" | PoCategory>(
-    "ALL"
-  );
   const [availabilityFilter, setAvailabilityFilter] = useState<
-    "all" | "in-stock" | "depleted"
+    "all" | "available" | "reserved" | "depleted"
   >("all");
 
   const {
@@ -53,13 +46,18 @@ export function InventoryView({
   const summary = useMemo(() => {
     let poLotsCount = 0;
     let manualEntriesCount = 0;
-    let totalRemainingUnits = 0;
+    let totalAvailableUnits = 0;
+    let totalReservedUnits = 0;
     let totalStockValue = 0;
 
     for (const lot of lots) {
       if (lot.source === "po") {
         poLotsCount += 1;
-        totalRemainingUnits += lot.remainingQty;
+        if (lot.allocationStatus === "reserved") {
+          totalReservedUnits += lot.remainingQty;
+        } else {
+          totalAvailableUnits += lot.remainingQty;
+        }
         totalStockValue += lot.remainingQty * lot.buyUnitPrice;
       } else {
         manualEntriesCount += 1;
@@ -69,7 +67,8 @@ export function InventoryView({
     return {
       poLotsCount,
       manualEntriesCount,
-      totalRemainingUnits,
+      totalAvailableUnits,
+      totalReservedUnits,
       totalStockValue,
     };
   }, [lots]);
@@ -77,10 +76,16 @@ export function InventoryView({
   const filteredLots = useMemo(() => {
     const q = query.trim().toLowerCase();
     return lots.filter((lot) => {
-      if (categoryFilter !== "ALL" && lot.category !== categoryFilter) {
+      if (
+        availabilityFilter === "available" &&
+        (lot.allocationStatus === "reserved" || lot.remainingQty <= 0)
+      ) {
         return false;
       }
-      if (availabilityFilter === "in-stock" && lot.remainingQty <= 0) {
+      if (
+        availabilityFilter === "reserved" &&
+        (lot.allocationStatus !== "reserved" || lot.remainingQty <= 0)
+      ) {
         return false;
       }
       if (availabilityFilter === "depleted" && lot.remainingQty > 0) {
@@ -91,10 +96,12 @@ export function InventoryView({
         lot.itemName.toLowerCase().includes(q) ||
         lot.sku.toLowerCase().includes(q) ||
         lot.supplier.toLowerCase().includes(q) ||
-        lot.poNo.toLowerCase().includes(q)
+        lot.poNo.toLowerCase().includes(q) ||
+        (lot.reservedForClientPoNo ?? "").toLowerCase().includes(q) ||
+        (lot.reservedClientName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [lots, query, categoryFilter, availabilityFilter]);
+  }, [lots, query, availabilityFilter]);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -116,12 +123,15 @@ export function InventoryView({
         </m.article>
 
         <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
-          <p className="p-t12 p-muted">Available Stock Units</p>
+          <p className="p-t12 p-muted">Available vs Reserved Stock</p>
           <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
-            {summary.totalRemainingUnits.toLocaleString("id-ID")} Units
+            {summary.totalAvailableUnits.toLocaleString("id-ID")} Free ·{" "}
+            <span style={{ color: "var(--p-accent)" }}>
+              {summary.totalReservedUnits.toLocaleString("id-ID")} Reserved
+            </span>
           </p>
           <p className="p-t11 p-muted mt-1">
-            Automatically deducted when selected in Create Invoice
+            Reserved stock is locked to its tagged Client PO
           </p>
         </m.article>
 
@@ -160,23 +170,6 @@ export function InventoryView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div
-            className="p-filter-group"
-            role="group"
-            aria-label="Filter inventory category"
-          >
-            {(["ALL", ...PO_CATEGORY_OPTIONS] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                data-active={categoryFilter === cat}
-                onClick={() => setCategoryFilter(cat)}
-                className="p-filter-pill cursor-pointer"
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
 
           <div
             className="p-filter-group"
@@ -186,7 +179,8 @@ export function InventoryView({
             {(
               [
                 { id: "all", label: "All" },
-                { id: "in-stock", label: "In Stock" },
+                { id: "available", label: "Available" },
+                { id: "reserved", label: "Reserved PO" },
                 { id: "depleted", label: "Depleted / History" },
               ] as const
             ).map((opt) => (
@@ -308,6 +302,7 @@ export function InventoryView({
                   .toUpperCase();
                 const variantCount = variantCountsByName.get(normName) ?? 1;
                 const isDepleted = lot.remainingQty <= 0;
+                const isReserved = lot.allocationStatus === "reserved";
                 const isManualHistory = lot.source === "invoice-manual";
 
                 return (
@@ -321,17 +316,35 @@ export function InventoryView({
                           : undefined
                     }
                   >
-                    <td className="px-3 py-2.5">
+                    <td className="min-w-0 px-3 py-2.5">
                       <p className="p-t12 p-ink truncate font-medium">
                         {lot.itemName}
                       </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                         {lot.sku && (
-                          <span className="p-t10 p-muted">{lot.sku}</span>
+                          <span className="p-t10 p-muted shrink-0">
+                            {lot.sku}
+                          </span>
                         )}
                         {variantCount > 1 && (
-                          <span className="p-pill-tag">
-                            {variantCount} supplier/price lots
+                          <span className="p-pill-tag shrink-0">
+                            {variantCount} lots
+                          </span>
+                        )}
+                        {isReserved && (
+                          <span
+                            className="p-badge-warn max-w-full tabular-nums"
+                            title={`Reserved · ${
+                              lot.reservedForClientPoNo || "-"
+                            }${
+                              lot.reservedClientName
+                                ? ` (${lot.reservedClientName})`
+                                : ""
+                            }`}
+                          >
+                            <span className="truncate">
+                              Reserved · {lot.reservedForClientPoNo || "-"}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -376,7 +389,9 @@ export function InventoryView({
                       {formatIdr(lot.remainingQty * lot.buyUnitPrice)}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      {onUseLotInInvoice && lot.remainingQty > 0 ? (
+                      {isReserved && lot.remainingQty > 0 ? (
+                        <span className="p-badge-warn">Locked to PO</span>
+                      ) : onUseLotInInvoice && lot.remainingQty > 0 ? (
                         <button
                           type="button"
                           onClick={() => onUseLotInInvoice(lot)}
@@ -418,8 +433,8 @@ export function InventoryView({
             </tbody>
           </table>
         </div>
-        <div
-          className="p-t11 p-muted flex items-center justify-between border-t px-4 py-2.5"
+<div
+          className="p-t11 p-muted flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5"
           style={{
             borderColor: "var(--p-border)",
             backgroundColor: "var(--p-surface-subtle)",
@@ -428,6 +443,33 @@ export function InventoryView({
           <span className="tabular-nums">
             Showing {filteredLots.length} stock batches · Scroll to inspect all
           </span>
+
+          <div
+            className="flex flex-wrap items-center gap-3.5"
+            aria-label="Row status legend"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="p-legend-swatch p-swatch-normal"
+                aria-hidden="true"
+              />
+              <span>Active Stock</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="p-legend-swatch p-swatch-terbit"
+                aria-hidden="true"
+              />
+              <span>Depleted / Empty</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="p-legend-swatch p-swatch-draft"
+                aria-hidden="true"
+              />
+              <span>Manual Invoice History</span>
+            </span>
+          </div>
         </div>
       </div>
     </div>

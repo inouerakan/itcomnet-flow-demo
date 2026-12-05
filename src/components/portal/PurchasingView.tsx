@@ -7,9 +7,12 @@ import {
   CheckCircle,
   MagnifyingGlass,
   Minus,
+  Package,
   Plus,
   ShoppingCartSimple,
+  Tag,
   Trash,
+  Truck,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -20,8 +23,10 @@ import {
   matchesPeriodScope,
   type PeriodScope,
 } from "@/lib/portal/data";
+import { type MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
   PO_CATEGORY_OPTIONS,
+  PO_DELIVERY_STATUS,
   PO_PAYMENT_STATUS,
   PO_UOM_OPTIONS,
   computePurchaseCashOutSummary,
@@ -31,6 +36,7 @@ import {
   purchaseOrderDraftSchema,
   type InventoryLot,
   type PoCategory,
+  type PoDeliveryStatus,
   type PurchaseLineDraft,
   type PurchaseOrderDraft,
   type PurchaseOrderRecord,
@@ -43,9 +49,18 @@ import { useFormAutoAdvance } from "./useFormAutoAdvance";
 interface PurchasingViewProps {
   orders: PurchaseOrderRecord[];
   lots: InventoryLot[];
+  missions?: MissionOrderRecord[];
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
   onSavePurchaseOrder: (draft: PurchaseOrderDraft) => void;
+  onFulfillDraftRequest?: (
+    draftPoId: string,
+    submittedDraft: PurchaseOrderDraft
+  ) => { promotedMission?: MissionOrderRecord | null };
+  onConfirmPurchaseArrival?: (
+    poId: string,
+    arrivedDeltaByLineId: Record<string, number>
+  ) => { promotedToReady?: boolean; updatedMission?: MissionOrderRecord | null };
   onTogglePaymentStatus: (poId: string) => void;
   onOpenInventory: () => void;
 }
@@ -68,6 +83,7 @@ function createEmptyPurchaseLine(
     sku: "",
     category,
     quantity: 1,
+    qtyReceived: 0,
     uom: PO_UOM_OPTIONS[0],
     buyUnitPrice: 0,
     taxes: ["PPN 11%"],
@@ -84,6 +100,10 @@ function createInitialPurchaseDraft(): PurchaseOrderDraft {
     category: "ICT",
     reference: "",
     notes: "",
+    poOrigin: "manual",
+    missionOrderId: "",
+    clientPoNo: "",
+    markReceivedNow: false,
     lines: [createEmptyPurchaseLine(1, "ICT")],
   };
 }
@@ -91,9 +111,12 @@ function createInitialPurchaseDraft(): PurchaseOrderDraft {
 export function PurchasingView({
   orders,
   lots,
+  missions = [],
   periodScope: controlledPeriodScope,
   onPeriodScopeChange,
   onSavePurchaseOrder,
+  onFulfillDraftRequest,
+  onConfirmPurchaseArrival,
   onTogglePaymentStatus,
   onOpenInventory,
 }: PurchasingViewProps) {
@@ -106,7 +129,29 @@ export function PurchasingView({
   const periodScope = controlledPeriodScope ?? internalPeriodScope;
   const setPeriodScope = onPeriodScopeChange ?? setInternalPeriodScope;
 
-  const [subTab, setSubTab] = useState<"new" | "history">("new");
+  const draftRequests = useMemo(
+    () => orders.filter((o) => o.isDraftRequest),
+    [orders]
+  );
+  const activeOrders = useMemo(
+    () => orders.filter((o) => !o.isDraftRequest),
+    [orders]
+  );
+  const waitingMissions = useMemo(
+    () => missions.filter((mItem) => mItem.status === "waiting_procurement"),
+    [missions]
+  );
+
+  const [subTab, setSubTab] = useState<"new" | "requests" | "history">(
+    draftRequests.length > 0 ? "requests" : "new"
+  );
+  const [fulfillingDraftId, setFulfillingDraftId] = useState<string | null>(
+    null
+  );
+  const [receivingPoId, setReceivingPoId] = useState<string | null>(null);
+  const [receiveQtyMap, setReceiveQtyMap] = useState<Record<string, number>>(
+    {}
+  );
   const [draft, setDraft] = useState<PurchaseOrderDraft>(
     createInitialPurchaseDraft
   );
@@ -115,6 +160,9 @@ export function PurchasingView({
 
   const [historyQuery, setHistoryQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid">(
+    "all"
+  );
+  const [deliveryFilter, setDeliveryFilter] = useState<"all" | PoDeliveryStatus>(
     "all"
   );
 
@@ -148,11 +196,11 @@ export function PurchasingView({
     customTotalWidth: histTableWidth,
     startResize: startHistResize,
     resetColumn: resetHistCol,
-  } = useResizableColumns([126, 96, 175, 220, 84, 126, 105, 122]);
+  } = useResizableColumns([145, 102, 165, 210, 78, 130, 122, 98, 158]);
 
   const filteredOrders = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
-    return orders.filter((order) => {
+    return activeOrders.filter((order) => {
       if (
         periodScope.preset !== "all" &&
         !matchesPeriodScope(order.purchaseDate, periodScope)
@@ -160,6 +208,12 @@ export function PurchasingView({
         return false;
       }
       if (statusFilter !== "all" && order.paymentStatus !== statusFilter) {
+        return false;
+      }
+      if (
+        deliveryFilter !== "all" &&
+        order.deliveryStatus !== deliveryFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -171,10 +225,17 @@ export function PurchasingView({
         order.poNo.toLowerCase().includes(q) ||
         order.supplier.toLowerCase().includes(q) ||
         order.reference.toLowerCase().includes(q) ||
+        (order.clientPoNo ?? "").toLowerCase().includes(q) ||
         itemsHay.includes(q)
       );
     });
-  }, [orders, periodScope, historyQuery, statusFilter]);
+  }, [
+    activeOrders,
+    periodScope,
+    historyQuery,
+    statusFilter,
+    deliveryFilter,
+  ]);
 
   function updateHeader<K extends keyof PurchaseOrderDraft>(
     field: K,
@@ -239,6 +300,61 @@ export function PurchasingView({
     }));
   }
 
+  function handleStartFulfillDraft(reqOrder: PurchaseOrderRecord) {
+    setErrorMessage(null);
+    setFulfillingDraftId(reqOrder.id);
+    setDraft({
+      poNo: "",
+      purchaseDate: reqOrder.purchaseDate || getTodayIso(),
+      dueDate: reqOrder.dueDate || "",
+      supplier: "",
+      paymentStatus: "unpaid",
+      category: reqOrder.category,
+      reference: reqOrder.reference,
+      notes: reqOrder.notes,
+      poOrigin: "mission-request",
+      missionOrderId: reqOrder.missionOrderId ?? "",
+      clientPoNo: reqOrder.clientPoNo ?? "",
+      markReceivedNow: false,
+      lines: reqOrder.lines.map((l) => ({
+        ...l,
+        qtyReceived: 0,
+      })),
+    });
+    setSubTab("new");
+  }
+
+  function handleOpenReceivePanel(order: PurchaseOrderRecord) {
+    const initial: Record<string, number> = {};
+    for (const line of order.lines) {
+      initial[line.id] = Math.max(0, line.quantity - (line.qtyReceived ?? 0));
+    }
+    setReceiveQtyMap(initial);
+    setReceivingPoId(order.id);
+  }
+
+  function handleConfirmArrivalSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!receivingPoId || !onConfirmPurchaseArrival) return;
+    const res = onConfirmPurchaseArrival(receivingPoId, receiveQtyMap);
+    const po = activeOrders.find((o) => o.id === receivingPoId);
+    setReceivingPoId(null);
+    setReceiveQtyMap({});
+    if (res.promotedToReady && res.updatedMission) {
+      setSavedNotice(
+        `Arrival confirmed for ${po?.poNo ?? "PO"}. Inventory stocked & tagged for PO Client ${res.updatedMission.clientPoNo} — ${res.updatedMission.missionNo} is now Ready to Install!`
+      );
+    } else if (po?.clientPoNo) {
+      setSavedNotice(
+        `Arrival confirmed for ${po.poNo}. Arriving units added to Inventory & tagged for PO Client ${po.clientPoNo}.`
+      );
+    } else {
+      setSavedNotice(
+        `Arrival confirmed for ${po?.poNo ?? "PO"}. Confirmed units added to Available Inventory.`
+      );
+    }
+  }
+
   function handleSave(event: React.FormEvent) {
     event.preventDefault();
     const parsed = purchaseOrderDraftSchema.safeParse(draft);
@@ -251,12 +367,33 @@ export function PurchasingView({
       return;
     }
     setErrorMessage(null);
+
+    if (fulfillingDraftId && onFulfillDraftRequest) {
+      const res = onFulfillDraftRequest(fulfillingDraftId, parsed.data);
+      const syncMsg = res.promotedMission
+        ? ` Linked ${res.promotedMission.missionNo} is now Ready to Install!`
+        : parsed.data.markReceivedNow
+          ? " Stock recorded in Inventory."
+          : " Delivery status set to Belum Dikirim — confirm arrival once goods reach warehouse.";
+      setSavedNotice(
+        `PO Supplier issued for ${parsed.data.supplier} (${parsed.data.clientPoNo ? `PO Client ${parsed.data.clientPoNo}` : "Surat Misi"}).${syncMsg}`
+      );
+      setFulfillingDraftId(null);
+      setDraft(createInitialPurchaseDraft());
+      setSubTab("history");
+      return;
+    }
+
     onSavePurchaseOrder(parsed.data);
     setSavedNotice(
-      `Purchase order from ${parsed.data.supplier} (${parsed.data.lines.length} item line${parsed.data.lines.length > 1 ? "s" : ""}) saved to Inventory${parsed.data.paymentStatus === "paid" ? " and added to Cash Out" : ""}.`
+      `PO Supplier (${parsed.data.supplier}, ${parsed.data.lines.length} item line${parsed.data.lines.length > 1 ? "s" : ""}) created with status "${parsed.data.markReceivedNow ? "Sudah Datang (Inventory updated)" : "Belum Dikirim"}".${parsed.data.paymentStatus === "paid" ? " Added to Cash Out." : ""}`
     );
     setDraft(createInitialPurchaseDraft());
   }
+
+  const receivingOrder = receivingPoId
+    ? activeOrders.find((o) => o.id === receivingPoId)
+    : undefined;
 
   return (
     <div className="min-w-0 space-y-4">
@@ -270,10 +407,11 @@ export function PurchasingView({
         <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
           <p className="p-t12 p-muted">Total Purchases</p>
           <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
-            {orders.length} {orders.length === 1 ? "Purchase" : "Purchases"}
+            {activeOrders.length}{" "}
+            {activeOrders.length === 1 ? "Purchase" : "Purchases"}
           </p>
           <p className="p-t11 p-muted mt-1 tabular-nums">
-            {cashOutSummary.unpaidCount} unpaid ({formatIdr(cashOutSummary.unpaidTotal)})
+            {draftRequests.length} incoming request · {cashOutSummary.unpaidCount} unpaid ({formatIdr(cashOutSummary.unpaidTotal)})
           </p>
         </m.article>
 
@@ -308,12 +446,25 @@ export function PurchasingView({
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === "new"}
-            data-active={subTab === "new"}
-            onClick={() => setSubTab("new")}
+            aria-selected={subTab === "requests"}
+            data-active={subTab === "requests"}
+            onClick={() => setSubTab("requests")}
             className="p-seg-tab cursor-pointer"
           >
-            New Purchase Order
+            Draft Requests ({draftRequests.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "new"}
+            data-active={subTab === "new"}
+            onClick={() => {
+              setFulfillingDraftId(null);
+              setSubTab("new");
+            }}
+            className="p-seg-tab cursor-pointer"
+          >
+            New PO Supplier
           </button>
           <button
             type="button"
@@ -323,7 +474,7 @@ export function PurchasingView({
             onClick={() => setSubTab("history")}
             className="p-seg-tab cursor-pointer"
           >
-            Purchase History ({orders.length})
+            PO Supplier Tracking ({activeOrders.length})
           </button>
         </div>
 
@@ -363,7 +514,69 @@ export function PurchasingView({
         </div>
       )}
 
-      {subTab === "new" ? (
+      {subTab === "requests" ? (
+        <div className="space-y-3">
+          {draftRequests.length === 0 ? (
+            <div className="p-card p-8 text-center">
+              <Package size={26} className="p-muted mx-auto" aria-hidden="true" />
+              <p className="p-t14 p-ink mt-3 font-semibold">
+                No pending Draft PO Requests from Sales
+              </p>
+              <p className="p-t12 p-muted mt-1">
+                Whenever Sales approves (Taken) a Surat Misi with missing warehouse stock, a Draft PO Request appears here automatically.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSubTab("new")}
+                className="p-btn-sm mt-4 inline-flex cursor-pointer"
+              >
+                Create Manual PO Supplier
+              </button>
+            </div>
+          ) : (
+            draftRequests.map((req) => (
+              <article
+                key={req.id}
+                className="p-card flex flex-wrap items-center justify-between gap-4 p-5"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="p-t14 p-ink font-semibold tabular-nums">
+                      {req.poNo}
+                    </span>
+                    {req.clientPoNo && (
+                      <span className="p-chip tabular-nums">
+                        <Tag size={11} aria-hidden="true" />
+                        <span>PO Client: {req.clientPoNo}</span>
+                      </span>
+                    )}
+                    <span className="p-badge-warn">Draft Request (Shortfall)</span>
+                  </div>
+                  <p className="p-t12 p-charcoal">
+                    {req.notes || `Triggered from ${req.reference || "Surat Misi"}`}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {req.lines.map((l) => (
+                      <span key={l.id} className="p-pill-tag tabular-nums">
+                        {l.itemName}: {l.quantity} {l.uom}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleStartFulfillDraft(req)}
+                  className="p-btn-save cursor-pointer"
+                >
+                  <span>Complete &amp; Issue PO Supplier</span>
+                  <ArrowRight size={13} weight="bold" aria-hidden="true" />
+                </button>
+              </article>
+            ))
+          )}
+        </div>
+      ) : subTab === "new" ? (
         <form
           ref={formRef}
           onSubmit={handleSave}
@@ -381,10 +594,19 @@ export function PurchasingView({
                 aria-hidden="true"
               />
               <span className="p-t14 p-ink font-semibold">
-                Purchase Orders / New Stock Entry
+                {fulfillingDraftId
+                  ? "Complete Draft PO Request → PO Supplier"
+                  : "PO Supplier / New Procurement Entry"}
               </span>
+              {draft.clientPoNo && (
+                <span className="p-chip tabular-nums">
+                  PO Client: {draft.clientPoNo}
+                </span>
+              )}
               <span className="p-badge-muted">
-                {draft.paymentStatus === "paid" ? "Paid · Cash Out" : "Unpaid"}
+                {draft.markReceivedNow
+                  ? "Sudah Datang · Auto-Inventory"
+                  : "Belum Dikirim (Confirm Arrival Later)"}
               </span>
             </div>
 
@@ -393,6 +615,7 @@ export function PurchasingView({
                 type="button"
                 whileTap={{ scale: 0.97 }}
                 onClick={() => {
+                  setFulfillingDraftId(null);
                   setDraft(createInitialPurchaseDraft());
                   setErrorMessage(null);
                 }}
@@ -406,7 +629,9 @@ export function PurchasingView({
                 className="p-btn-save cursor-pointer"
               >
                 <Check size={14} weight="bold" aria-hidden="true" />
-                <span>Save Purchase Order</span>
+                <span>
+                  {fulfillingDraftId ? "Issue PO Supplier" : "Save PO Supplier"}
+                </span>
               </m.button>
             </div>
           </div>
@@ -582,6 +807,69 @@ export function PurchasingView({
                   placeholder="Optional receipt or supplier invoice number..."
                   className="p-field-pill"
                 />
+              </div>
+
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="po-mission-link"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Link to Surat Misi / Client PO{" "}
+                  <span className="p-t10 p-muted font-normal">(Optional — auto-tags arriving goods)</span>
+                </label>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <select
+                    id="po-mission-link"
+                    disabled={Boolean(fulfillingDraftId)}
+                    value={draft.missionOrderId ?? ""}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const matched = waitingMissions.find(
+                        (mItem) => mItem.id === nextId
+                      );
+                      setDraft((prev) => ({
+                        ...prev,
+                        missionOrderId: nextId,
+                        clientPoNo: matched?.clientPoNo ?? "",
+                        poOrigin: nextId ? "mission-request" : "manual",
+                      }));
+                    }}
+                    className="p-field-pill"
+                  >
+                    <option value="">
+                      General Stock Replenishment (No Client PO tag)
+                    </option>
+                    {waitingMissions.map((mItem) => (
+                      <option key={mItem.id} value={mItem.id}>
+                        {mItem.missionNo} · PO Client {mItem.clientPoNo} ({mItem.clientName})
+                      </option>
+                    ))}
+                  </select>
+
+                  <label
+                    className="p-t12 p-ink flex cursor-pointer items-center gap-2.5 rounded-full border px-4 py-2"
+                    style={{
+                      borderColor: draft.markReceivedNow
+                        ? "var(--p-status-ok-border)"
+                        : "var(--p-border)",
+                      backgroundColor: draft.markReceivedNow
+                        ? "var(--p-status-ok-bg)"
+                        : "var(--p-surface-subtle)",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.markReceivedNow)}
+                      onChange={(e) =>
+                        updateHeader("markReceivedNow", e.target.checked)
+                      }
+                      className="h-4 w-4 cursor-pointer accent-[var(--p-accent)]"
+                    />
+                    <span>
+                      Items already arrived at warehouse (enter Inventory now)
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div className="md:col-span-2">
@@ -956,7 +1244,7 @@ export function PurchasingView({
                 type="search"
                 value={historyQuery}
                 onChange={(e) => setHistoryQuery(e.target.value)}
-                placeholder="Search PO number, supplier, or item..."
+                placeholder="Search PO, Client PO, supplier, or item..."
                 aria-label="Search purchase history"
                 className="p-t13 p-ink w-full border py-2 pr-3 pl-9 focus:outline-none"
                 style={{
@@ -967,30 +1255,157 @@ export function PurchasingView({
               />
             </div>
 
-            <div
-              className="p-filter-group"
-              role="group"
-              aria-label="Filter payment status"
-            >
-              {(["all", "paid", "unpaid"] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  data-active={statusFilter === st}
-                  onClick={() => setStatusFilter(st)}
-                  className="p-filter-pill cursor-pointer capitalize"
-                >
-                  {st}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="p-filter-group"
+                role="group"
+                aria-label="Filter delivery status"
+              >
+                {(
+                  [
+                    { id: "all", label: "All Delivery" },
+                    ...PO_DELIVERY_STATUS.map((st) => ({
+                      id: st,
+                      label:
+                        st === "pending"
+                          ? "Belum Dikirim"
+                          : st === "partial"
+                            ? "Partial"
+                            : "Sudah Datang",
+                    })),
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-active={deliveryFilter === opt.id}
+                    onClick={() => setDeliveryFilter(opt.id)}
+                    className="p-filter-pill cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="p-filter-group"
+                role="group"
+                aria-label="Filter payment status"
+              >
+                {(["all", "paid", "unpaid"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    data-active={statusFilter === st}
+                    onClick={() => setStatusFilter(st)}
+                    className="p-filter-pill cursor-pointer capitalize"
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+
+          {/* Inline Warehouse Receipt Confirmation Panel (supports Partial & Full arrival) */}
+          {receivingOrder && (
+            <form
+              onSubmit={handleConfirmArrivalSubmit}
+              className="p-card space-y-3 p-5"
+              aria-label="Confirm goods arrival panel"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Truck size={18} className="p-ink" aria-hidden="true" />
+                  <h3 className="p-t14 p-ink font-semibold">
+                    Confirm Goods Arrival — {receivingOrder.poNo}
+                  </h3>
+                  {receivingOrder.clientPoNo && (
+                    <span className="p-chip tabular-nums">
+                      Auto-tag PO Client: {receivingOrder.clientPoNo}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceivingPoId(null)}
+                  aria-label="Close arrival confirmation"
+                  className="p-btn-circle"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {receivingOrder.lines.map((line) => {
+                  const receivedSoFar = line.qtyReceived ?? 0;
+                  const maxRem = Math.max(0, line.quantity - receivedSoFar);
+                  return (
+                    <div
+                      key={line.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+                      style={{ borderColor: "var(--p-border)" }}
+                    >
+                      <div className="min-w-0">
+                        <p className="p-t13 p-ink font-medium">
+                          {line.itemName}
+                        </p>
+                        <p className="p-t11 p-muted tabular-nums">
+                          Ordered {line.quantity} {line.uom} · Already received{" "}
+                          {receivedSoFar} · Remaining {maxRem}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor={`arr-${line.id}`}
+                          className="p-t11 p-muted"
+                        >
+                          Arriving Now:
+                        </label>
+                        <input
+                          id={`arr-${line.id}`}
+                          type="number"
+                          min={0}
+                          max={maxRem}
+                          value={receiveQtyMap[line.id] ?? 0}
+                          onChange={(e) =>
+                            setReceiveQtyMap((prev) => ({
+                              ...prev,
+                              [line.id]: Math.min(
+                                maxRem,
+                                Math.max(0, Number(e.target.value) || 0)
+                              ),
+                            }))
+                          }
+                          className="p-cell-pill w-24 text-right tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReceivingPoId(null)}
+                  className="p-btn-discard cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="p-btn-save cursor-pointer">
+                  <Check size={14} weight="bold" aria-hidden="true" />
+                  <span>Confirm Receipt &amp; Update Inventory</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Purchase History Table */}
           <div className="p-card flex flex-col justify-between overflow-hidden">
             <div className="h-[400px] overflow-auto">
               <table
-                className="w-full table-fixed border-collapse text-left max-sm:min-w-[680px]"
+                className="w-full table-fixed border-collapse text-left max-sm:min-w-[780px]"
                 style={
                   histTableWidth
                     ? {
@@ -1012,7 +1427,7 @@ export function PurchasingView({
                       onReset={resetHistCol}
                       className="px-3 py-2.5 font-medium"
                     >
-                      PO No.
+                      PO No. / Client PO
                     </ResizableTh>
                     <ResizableTh
                       index={1}
@@ -1050,12 +1465,20 @@ export function PurchasingView({
                       index={5}
                       onStartResize={startHistResize}
                       onReset={resetHistCol}
+                      className="px-3 py-2.5 text-center font-medium"
+                    >
+                      Delivery Status
+                    </ResizableTh>
+                    <ResizableTh
+                      index={6}
+                      onStartResize={startHistResize}
+                      onReset={resetHistCol}
                       className="px-3 py-2.5 text-right font-medium"
                     >
                       Grand Total
                     </ResizableTh>
                     <ResizableTh
-                      index={6}
+                      index={7}
                       onStartResize={startHistResize}
                       onReset={resetHistCol}
                       className="px-3 py-2.5 text-center font-medium"
@@ -1063,7 +1486,7 @@ export function PurchasingView({
                       Cash Out
                     </ResizableTh>
                     <ResizableTh
-                      index={7}
+                      index={8}
                       resizable={false}
                       onStartResize={startHistResize}
                       onReset={resetHistCol}
@@ -1074,67 +1497,114 @@ export function PurchasingView({
                   </tr>
                 </thead>
                 <tbody className="p-table-body">
-                  {filteredOrders.map((order) => (
-                    <tr key={order.id}>
-                      <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium tabular-nums">
-                        {order.poNo}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <p className="p-t12 p-muted truncate tabular-nums">
-                          {order.purchaseDate}
-                        </p>
-                        {order.dueDate && (
-                          <p className="p-t10 p-muted truncate tabular-nums">
-                            Due {order.dueDate}
+                  {filteredOrders.map((order) => {
+                    const totalOrdered = order.lines.reduce(
+                      (s, l) => s + l.quantity,
+                      0
+                    );
+                    const totalReceived = order.lines.reduce(
+                      (s, l) => s + (l.qtyReceived ?? 0),
+                      0
+                    );
+                    const deliveryLabel =
+                      order.deliveryStatus === "received"
+                        ? "Sudah Datang"
+                        : order.deliveryStatus === "partial"
+                          ? `Partial (${totalReceived}/${totalOrdered})`
+                          : "Belum Dikirim";
+                    const deliveryBadge =
+                      order.deliveryStatus === "received"
+                        ? "p-badge-ok"
+                        : order.deliveryStatus === "partial"
+                          ? "p-badge-warn"
+                          : "p-badge-muted";
+
+                    return (
+                      <tr key={order.id}>
+                        <td className="px-3 py-2.5">
+                          <p className="p-t12 p-ink truncate font-medium tabular-nums">
+                            {order.poNo}
                           </p>
-                        )}
-                      </td>
-                      <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
-                        {order.supplier}
-                      </td>
-                      <td className="p-t12 p-charcoal truncate px-3 py-2.5">
-                        {order.lines
-                          .map((l) => `${l.itemName} (${l.quantity} ${l.uom})`)
-                          .join(", ")}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className="p-chip">{order.category}</span>
-                      </td>
-                      <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                        {formatIdr(order.grandTotal)}
-                      </td>
-                      <td className="px-3 py-2.5 text-center">
-                        <span
-                          className={
-                            order.paymentStatus === "paid"
-                              ? "p-badge-ok"
-                              : "p-badge-warn"
-                          }
-                        >
-                          {order.paymentStatus === "paid" ? "Paid" : "Unpaid"}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onTogglePaymentStatus(order.id)}
-                          className="p-btn-sm cursor-pointer"
-                        >
-                          {order.paymentStatus === "paid"
-                            ? "Set Unpaid"
-                            : "Mark Paid"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          {order.clientPoNo && (
+                            <p className="p-t10 p-muted truncate tabular-nums">
+                              PO Client: {order.clientPoNo}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <p className="p-t12 p-muted truncate tabular-nums">
+                            {order.purchaseDate}
+                          </p>
+                          {order.dueDate && (
+                            <p className="p-t10 p-muted truncate tabular-nums">
+                              Due {order.dueDate}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
+                          {order.supplier}
+                        </td>
+                        <td className="p-t12 p-charcoal truncate px-3 py-2.5">
+                          {order.lines
+                            .map(
+                              (l) => `${l.itemName} (${l.quantity} ${l.uom})`
+                            )
+                            .join(", ")}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="p-chip">{order.category}</span>
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span className={deliveryBadge}>{deliveryLabel}</span>
+                        </td>
+                        <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
+                          {formatIdr(order.grandTotal)}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span
+                            className={
+                              order.paymentStatus === "paid"
+                                ? "p-badge-ok"
+                                : "p-badge-warn"
+                            }
+                          >
+                            {order.paymentStatus === "paid" ? "Paid" : "Unpaid"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {order.deliveryStatus !== "received" &&
+                              onConfirmPurchaseArrival && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenReceivePanel(order)}
+                                  className="p-btn-sm cursor-pointer"
+                                >
+                                  Receive
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={() => onTogglePaymentStatus(order.id)}
+                              className="p-btn-sm cursor-pointer"
+                            >
+                              {order.paymentStatus === "paid"
+                                ? "Set Unpaid"
+                                : "Mark Paid"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {filteredOrders.length === 0 && (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={9}
                         className="p-t13 p-muted px-4 py-10 text-center"
                       >
-                        No purchase orders recorded yet. Switch to &ldquo;New
-                        Purchase Order&rdquo; to log stock purchases.
+                        No PO Supplier orders recorded yet. Switch to &ldquo;New
+                        PO Supplier&rdquo; to log procurement orders.
                       </td>
                     </tr>
                   )}

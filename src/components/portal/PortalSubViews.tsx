@@ -436,7 +436,9 @@ export function SalesTargetsView({
   const todayIso = new Date().toISOString().slice(0, 10);
 
   const unpaidPurchases = useMemo(() => {
-    const unpaid = purchaseOrders.filter((po) => po.paymentStatus === "unpaid");
+    const unpaid = purchaseOrders.filter(
+      (po) => !po.isDraftRequest && po.paymentStatus === "unpaid"
+    );
     const withDue = unpaid
       .filter((po) => Boolean(po.dueDate?.trim()))
       .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));

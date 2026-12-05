@@ -179,7 +179,7 @@ export function computeFinanceOverview(
   }
 
   for (const po of purchaseOrders) {
-    if (po.paymentStatus !== "paid") continue;
+    if (po.isDraftRequest || po.paymentStatus !== "paid") continue;
     const idx = monthIndexFromIso(po.purchaseDate);
     if (idx >= 0) {
       const point = monthlyCashFlow[idx];
@@ -204,11 +204,12 @@ export function computeFinanceOverview(
         matchesPeriodScope(f.tanggal, periodScope)
       )
     : data.fleetRecords;
+  const confirmedPos = purchaseOrders.filter((po) => !po.isDraftRequest);
   const scopedPos = isFiltered
-    ? purchaseOrders.filter((po) =>
+    ? confirmedPos.filter((po) =>
         matchesPeriodScope(po.purchaseDate, periodScope)
       )
-    : purchaseOrders;
+    : confirmedPos;
 
   const { granularity: scopedGranularity, specs: cashFlowSpecs } =
     buildPeriodChartSkeleton(periodScope);
@@ -422,6 +423,7 @@ export function buildUnifiedCashOutLedger(
   }
 
   for (const po of purchaseOrders) {
+    if (po.isDraftRequest) continue;
     entries.push({
       id: `po-${po.id}`,
       date: po.purchaseDate,

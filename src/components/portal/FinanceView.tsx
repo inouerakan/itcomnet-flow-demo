@@ -7,19 +7,6 @@ import {
   MagnifyingGlass,
 } from "@phosphor-icons/react";
 import {
-  CATEGORY_FILTERS,
-  DEFAULT_PERIOD_SCOPE,
-  formatCompactIdr,
-  formatIdr,
-  formatPercent,
-  formatShortAxisIdr,
-  matchesPeriodScope,
-  type CategoryFilter,
-  type InvoiceRecord,
-  type PeriodScope,
-  type PortalData,
-} from "@/lib/portal/data";
-import {
   buildCashInReceiptsLedger,
   buildUnifiedCashOutLedger,
   computeFinanceOverview,
@@ -34,6 +21,17 @@ import {
   TableColGroup,
   useResizableColumns,
 } from "./ResizableTable";
+import {
+  DEFAULT_PERIOD_SCOPE,
+  formatCompactIdr,
+  formatIdr,
+  formatPercent,
+  formatShortAxisIdr,
+  matchesPeriodScope,
+  type InvoiceRecord,
+  type PeriodScope,
+  type PortalData,
+} from "@/lib/portal/data";
 
 interface FinanceViewProps {
   data: PortalData;
@@ -90,7 +88,6 @@ export function FinanceView({
 
   // Cash In filters (defaults to received funds only)
   const [cashInQuery, setCashInQuery] = useState("");
-  const [cashInCategory, setCashInCategory] = useState<CategoryFilter>("ALL");
   const [cashInStatus, setCashInStatus] =
     useState<CashInStatusFilter>("received");
 
@@ -151,9 +148,6 @@ export function FinanceView({
       ) {
         return false;
       }
-      if (cashInCategory !== "ALL" && entry.division !== cashInCategory) {
-        return false;
-      }
       if (cashInStatus === "received") {
         if (entry.cashInAmount <= 0) return false;
       } else if (entry.settlementKind !== cashInStatus) {
@@ -166,7 +160,7 @@ export function FinanceView({
         entry.projectContext.toLowerCase().includes(q)
       );
     });
-  }, [cashInLedger, periodScope, cashInCategory, cashInStatus, cashInQuery]);
+  }, [cashInLedger, periodScope, cashInStatus, cashInQuery]);
 
   // Count strictly Cash In entries (> 0) for tab pill label
   const receivedCashInTabCount = useMemo(() => {
@@ -1043,24 +1037,6 @@ export function FinanceView({
                   backgroundColor: "var(--p-surface)",
                 }}
               />
-            </div>
-
-            <div
-              className="p-filter-group"
-              role="group"
-              aria-label="Filter Cash In division"
-            >
-              {CATEGORY_FILTERS.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  data-active={cashInCategory === cat}
-                  onClick={() => setCashInCategory(cat)}
-                  className="p-filter-pill cursor-pointer"
-                >
-                  {cat}
-                </button>
-              ))}
             </div>
 
             <div
