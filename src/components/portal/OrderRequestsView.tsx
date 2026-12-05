@@ -6,9 +6,11 @@ import {
   Check,
   CheckCircle,
   ClipboardText,
+  Eye,
   FileText,
   MagnifyingGlass,
   Package,
+  PencilSimple,
   Play,
   Plus,
   Receipt,
@@ -20,10 +22,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import {
+  DEFAULT_PERIOD_SCOPE,
   UOM_OPTIONS,
   extractInvoiceFormOptions,
   formatIdr,
+  matchesPeriodScope,
   type DivisionCode,
+  type PeriodScope,
   type PortalData,
 } from "@/lib/portal/data";
 import {
@@ -51,6 +56,8 @@ interface OrderRequestsViewProps {
   data: PortalData;
   missions: MissionOrderRecord[];
   inventoryLots: InventoryLot[];
+  periodScope?: PeriodScope;
+  onPeriodScopeChange?: (next: PeriodScope) => void;
   onSaveMission: (
     draft: MissionOrderDraft,
     takeImmediately: boolean
@@ -60,6 +67,16 @@ interface OrderRequestsViewProps {
     reservedLineCount: number;
     shortfallLineCount: number;
   };
+  onUpdateMission: (
+    missionId: string,
+    draft: MissionOrderDraft
+  ) => {
+    mission: MissionOrderRecord | null;
+    createdDraftPoNo?: string;
+    reservedLineCount: number;
+    shortfallLineCount: number;
+  };
+  onCancelMission: (missionId: string) => void;
   onTakeMission: (missionId: string) => {
     createdDraftPoNo?: string;
     reservedLineCount: number;
@@ -106,6 +123,7 @@ function createInitialMissionDraft(
   return {
     clientPoNo: "",
     clientPoAttachmentName: "",
+    clientPoAttachmentDataUrl: "",
     clientName: "",
     projectName: "",
     projectSite: "",
@@ -134,7 +152,11 @@ export function OrderRequestsView({
   data,
   missions,
   inventoryLots,
+  periodScope = DEFAULT_PERIOD_SCOPE,
+  onPeriodScopeChange,
   onSaveMission,
+  onUpdateMission,
+  onCancelMission,
   onTakeMission,
   onAdvanceStatus,
   onConvertToInvoice,
@@ -165,6 +187,11 @@ export function OrderRequestsView({
   const [statusFilter, setStatusFilter] = useState<"all" | MissionOrderStatus>(
     "all"
   );
+  const [editingMission, setEditingMission] =
+    useState<MissionOrderRecord | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [previewAttachmentMission, setPreviewAttachmentMission] =
+    useState<MissionOrderRecord | null>(null);
 
   // Catalog suggestions aggregated from available warehouse PO lots
   const catalogItems = useMemo(() => {
@@ -195,12 +222,19 @@ export function OrderRequestsView({
     );
   }, [inventoryLots]);
 
+  const scopedMissions = useMemo(() => {
+    if (periodScope.preset === "all") return missions;
+    return missions.filter((mItem) =>
+      matchesPeriodScope(mItem.requestDate, periodScope)
+    );
+  }, [missions, periodScope]);
+
   const kpiCounts = useMemo(() => {
     let draftCount = 0;
     let waitingCount = 0;
     let readyOrProgress = 0;
     let completedCount = 0;
-    for (const mItem of missions) {
+    for (const mItem of scopedMissions) {
       if (mItem.status === "draft") draftCount += 1;
       else if (mItem.status === "waiting_procurement") waitingCount += 1;
       else if (
@@ -213,17 +247,17 @@ export function OrderRequestsView({
       }
     }
     return {
-      total: missions.length,
+      total: scopedMissions.length,
       draftCount,
       waitingCount,
       readyOrProgress,
       completedCount,
     };
-  }, [missions]);
+  }, [scopedMissions]);
 
   const filteredMissions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return missions.filter((mItem) => {
+    return scopedMissions.filter((mItem) => {
       if (statusFilter !== "all" && mItem.status !== statusFilter) {
         return false;
       }
@@ -240,7 +274,7 @@ export function OrderRequestsView({
         linesHay.includes(q)
       );
     });
-  }, [missions, statusFilter, query]);
+  }, [scopedMissions, statusFilter, query]);
 
   function getAvailableWarehouseQty(itemName: string, sku: string): number {
     if (!itemName.trim() && !sku.trim()) return 0;
@@ -298,7 +332,47 @@ export function OrderRequestsView({
     const file = e.target.files?.[0];
     if (!file) return;
     const kb = Math.max(1, Math.round(file.size / 1024));
-    updateHeader("clientPoAttachmentName", `${file.name} (${kb} KB)`);
+    const label = `${file.name} (${kb} KB)`;
+    updateHeader("clientPoAttachmentName", label);
+
+    if (file.size <= 1_500_000) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          updateHeader("clientPoAttachmentDataUrl", reader.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    } else {
+      updateHeader("clientPoAttachmentDataUrl", "");
+    }
+  }
+
+  function handleStartEditMission(mission: MissionOrderRecord) {
+    setErrorMessage(null);
+    setEditingMission(mission);
+    setDraft({
+      clientPoNo: mission.clientPoNo,
+      clientPoAttachmentName: mission.clientPoAttachmentName ?? "",
+      clientPoAttachmentDataUrl: mission.clientPoAttachmentDataUrl ?? "",
+      clientName: mission.clientName,
+      projectName: mission.projectName ?? "",
+      projectSite: mission.projectSite ?? "",
+      division: mission.division,
+      salesPerson: mission.salesPerson,
+      requestDate: mission.requestDate,
+      targetDeadline: mission.targetDeadline ?? "",
+      notes: mission.notes ?? "",
+      lines: mission.lines.map((l) => ({ ...l })),
+    });
+    setSubMode("new");
+  }
+
+  function handleCancelEditForm() {
+    setEditingMission(null);
+    setErrorMessage(null);
+    setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
+    setSubMode("queue");
   }
 
   function handleSubmit(takeImmediately: boolean) {
@@ -309,6 +383,23 @@ export function OrderRequestsView({
         firstIssue?.message ??
           "Please fill in Client PO number, Customer, Salesperson, and requested items."
       );
+      return;
+    }
+
+    if (editingMission) {
+      const updated = onUpdateMission(editingMission.id, parsed.data);
+      if (updated.mission) {
+        setStatusNotice({
+          text: updated.createdDraftPoNo
+            ? `${updated.mission.missionNo} updated & stock re-checked. Draft PO Request ${updated.createdDraftPoNo} generated for shortfall items.`
+            : `${updated.mission.missionNo} (PO Client ${updated.mission.clientPoNo}) updated successfully.`,
+          showPurchasingShortcut: Boolean(updated.createdDraftPoNo),
+        });
+      }
+      setEditingMission(null);
+      setErrorMessage(null);
+      setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
+      setSubMode("queue");
       return;
     }
 
@@ -330,6 +421,9 @@ export function OrderRequestsView({
       });
     }
 
+    if (periodScope.preset !== "all") {
+      onPeriodScopeChange?.(DEFAULT_PERIOD_SCOPE);
+    }
     setErrorMessage(null);
     setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
     setSubMode("queue");
@@ -422,7 +516,7 @@ export function OrderRequestsView({
             onClick={() => setSubMode("queue")}
             className="p-seg-tab cursor-pointer"
           >
-            Surat Misi Queue ({missions.length})
+            Surat Misi Queue ({scopedMissions.length})
           </button>
           <button
             type="button"
@@ -504,27 +598,53 @@ export function OrderRequestsView({
                 aria-hidden="true"
               />
               <span className="p-t14 p-ink font-semibold">
-                Surat Misi / Client PO Intake
+                {editingMission
+                  ? `Edit Surat Misi · ${editingMission.missionNo}`
+                  : "Surat Misi / Client PO Intake"}
               </span>
-              <span className="p-badge-muted">Single Source of Truth</span>
+              <span className="p-badge-muted">
+                {editingMission ? "Editing Mode" : "Single Source of Truth"}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleSubmit(false)}
-                className="p-btn-discard cursor-pointer"
-              >
-                Save as Draft
-              </button>
-              <m.button
-                type="submit"
-                whileTap={{ scale: 0.97 }}
-                className="p-btn-save cursor-pointer"
-              >
-                <Check size={14} weight="bold" aria-hidden="true" />
-                <span>Save &amp; Taken (Check Stock)</span>
-              </m.button>
+              {editingMission ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditForm}
+                    className="p-btn-discard cursor-pointer"
+                  >
+                    Cancel Edit
+                  </button>
+                  <m.button
+                    type="submit"
+                    whileTap={{ scale: 0.97 }}
+                    className="p-btn-save cursor-pointer"
+                  >
+                    <Check size={14} weight="bold" aria-hidden="true" />
+                    <span>Save Changes</span>
+                  </m.button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmit(false)}
+                    className="p-btn-discard cursor-pointer"
+                  >
+                    Save as Draft
+                  </button>
+                  <m.button
+                    type="submit"
+                    whileTap={{ scale: 0.97 }}
+                    className="p-btn-save cursor-pointer"
+                  >
+                    <Check size={14} weight="bold" aria-hidden="true" />
+                    <span>Save &amp; Taken (Check Stock)</span>
+                  </m.button>
+                </>
+              )}
             </div>
           </div>
 
@@ -1066,6 +1186,7 @@ export function OrderRequestsView({
                   { id: "on_progress", label: "Progress" },
                   { id: "completed", label: "Completed" },
                   { id: "invoiced", label: "Invoiced" },
+                  { id: "cancelled", label: "Cancelled" },
                 ] as const
               ).map((opt) => (
                 <button
@@ -1118,7 +1239,7 @@ export function OrderRequestsView({
                     className="p-card space-y-3 p-5"
                     aria-label={`Surat Misi ${mission.missionNo}`}
                   >
-<div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="p-t14 p-ink font-semibold tabular-nums">
@@ -1129,13 +1250,15 @@ export function OrderRequestsView({
                           </span>
                           <span className="p-chip">{mission.division}</span>
                           {mission.clientPoAttachmentName && (
-                            <span
-                              className="p-chip inline-flex items-center gap-1"
-                              title={mission.clientPoAttachmentName}
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAttachmentMission(mission)}
+                              className="p-chip inline-flex cursor-pointer items-center gap-1 hover:opacity-80"
+                              title={`Preview ${mission.clientPoAttachmentName}`}
                             >
-                              <FileText size={11} aria-hidden="true" />
+                              <Eye size={11} aria-hidden="true" />
                               <span>PO File</span>
-                            </span>
+                            </button>
                           )}
                         </div>
                         <p className="p-t13 p-ink font-medium">
@@ -1238,6 +1361,56 @@ export function OrderRequestsView({
                               Invoice: {mission.convertedInvoiceNo}
                             </span>
                           )}
+                        {(mission.status === "draft" ||
+                          mission.status === "waiting_procurement" ||
+                          mission.status === "ready_to_install") && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditMission(mission)}
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1"
+                          >
+                            <PencilSimple size={12} aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        {mission.status !== "invoiced" &&
+                          mission.status !== "cancelled" &&
+                          (confirmCancelId === mission.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onCancelMission(mission.id);
+                                  setConfirmCancelId(null);
+                                  setStatusNotice({
+                                    text: `${mission.missionNo} cancelled and any reserved stock was released back to Inventory.`,
+                                  });
+                                }}
+                                className="p-btn-sm cursor-pointer font-semibold"
+                                style={{
+                                  borderColor: "var(--p-accent)",
+                                  color: "var(--p-accent-hover)",
+                                }}
+                              >
+                                Confirm Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCancelId(null)}
+                                className="p-btn-sm cursor-pointer"
+                              >
+                                Keep
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelId(mission.id)}
+                              className="p-btn-sm cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          ))}
                       </div>
                     </div>
 
@@ -1306,7 +1479,8 @@ export function OrderRequestsView({
                             {line.itemName} ({line.qtyRequested} {line.uom})
                           </span>
                           {line.kind === "goods" &&
-                            mission.status !== "draft" && (
+                            mission.status !== "draft" &&
+                            mission.status !== "cancelled" && (
                               <span
                                 className={
                                   (line.qtyShortfall ?? 0) > 0
@@ -1330,6 +1504,104 @@ export function OrderRequestsView({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {previewAttachmentMission && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Client PO attachment preview"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(17, 24, 39, 0.45)" }}
+          onClick={() => setPreviewAttachmentMission(null)}
+        >
+          <div
+            className="p-card w-full max-w-2xl space-y-4 p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="p-t14 p-ink truncate font-semibold">
+                  {previewAttachmentMission.clientPoAttachmentName}
+                </p>
+                <p className="p-t11 p-muted">
+                  {previewAttachmentMission.missionNo} · PO Client{" "}
+                  {previewAttachmentMission.clientPoNo}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {previewAttachmentMission.clientPoAttachmentDataUrl && (
+                  <a
+                    href={previewAttachmentMission.clientPoAttachmentDataUrl}
+                    download={
+                      previewAttachmentMission.clientPoAttachmentName?.replace(
+                        /\s*\(\d+\s*KB\)$/,
+                        ""
+                      ) || `${previewAttachmentMission.clientPoNo}.pdf`
+                    }
+                    className="p-btn-sm"
+                  >
+                    Download
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewAttachmentMission(null)}
+                  aria-label="Close attachment preview"
+                  className="p-btn-circle"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {previewAttachmentMission.clientPoAttachmentDataUrl ? (
+              previewAttachmentMission.clientPoAttachmentDataUrl.startsWith(
+                "data:image/"
+              ) ? (
+                <div
+                  className="max-h-[70vh] overflow-auto rounded-xl border p-2 text-center"
+                  style={{ borderColor: "var(--p-border)" }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewAttachmentMission.clientPoAttachmentDataUrl}
+                    alt={previewAttachmentMission.clientPoAttachmentName}
+                    className="mx-auto max-h-[65vh] rounded-lg object-contain"
+                  />
+                </div>
+              ) : (
+                <iframe
+                  title={previewAttachmentMission.clientPoAttachmentName}
+                  src={previewAttachmentMission.clientPoAttachmentDataUrl}
+                  className="h-[68vh] w-full rounded-xl border"
+                  style={{ borderColor: "var(--p-border)" }}
+                />
+              )
+            ) : (
+              <div
+                className="rounded-xl border p-6 text-center"
+                style={{
+                  borderColor: "var(--p-border)",
+                  backgroundColor: "var(--p-surface-subtle)",
+                }}
+              >
+                <FileText
+                  size={28}
+                  className="p-muted mx-auto"
+                  aria-hidden="true"
+                />
+                <p className="p-t13 p-ink mt-2 font-medium">
+                  File metadata recorded (
+                  {previewAttachmentMission.clientPoAttachmentName})
+                </p>
+                <p className="p-t11 p-muted mt-1">
+                  Inline preview is available for newly uploaded PDF/Image files up to 1.5 MB.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -10,6 +10,7 @@ import {
   persistInventoryLots,
   persistPurchaseOrders,
   reserveAvailableLotsForMission,
+  releaseReservedLotFromList,
   type InventoryLot,
   type PoCategory,
   type PurchaseLineDraft,
@@ -28,6 +29,7 @@ export const MISSION_STATUS_VALUES = [
   "on_progress",
   "completed",
   "invoiced",
+  "cancelled",
 ] as const;
 export type MissionOrderStatus = (typeof MISSION_STATUS_VALUES)[number];
 
@@ -48,6 +50,7 @@ export const missionOrderLineSchema = z.object({
 export const missionOrderDraftSchema = z.object({
   clientPoNo: z.string().trim().min(1, "Client PO number is required"),
   clientPoAttachmentName: z.string().trim().optional().default(""),
+  clientPoAttachmentDataUrl: z.string().optional().default(""),
   clientName: z.string().trim().min(1, "Client / Customer name is required"),
   projectName: z.string().trim().optional().default(""),
   projectSite: z.string().trim().optional().default(""),
@@ -95,6 +98,8 @@ export function getMissionStatusMeta(status: MissionOrderStatus): {
       return { label: "Completed (Ready to Invoice)", badgeClass: "p-badge-ok", stepIndex: 5 };
     case "invoiced":
       return { label: "Invoiced", badgeClass: "p-badge-muted", stepIndex: 6 };
+    case "cancelled":
+      return { label: "Cancelled", badgeClass: "p-badge-muted", stepIndex: 0 };
   }
 }
 
@@ -661,4 +666,192 @@ export function markMissionInvoicedInStore(
     persistMissionOrders(nextMissions);
   }
   return updated;
+}
+
+function releaseAllMissionLots(
+  lots: readonly InventoryLot[],
+  missionId: string
+): InventoryLot[] {
+  let working = lots.map((l) => ({ ...l }));
+  for (const lot of lots) {
+    if (
+      lot.allocationStatus === "reserved" &&
+      lot.reservedMissionId === missionId
+    ) {
+      working = releaseReservedLotFromList(working, lot.id).nextLots;
+    }
+  }
+  return working;
+}
+
+export function updateMissionOrderInStore(
+  missionId: string,
+  draft: MissionOrderDraft
+): {
+  updatedMission: MissionOrderRecord | null;
+  createdDraftPo: PurchaseOrderRecord | null;
+  reservedLineCount: number;
+  shortfallLineCount: number;
+} {
+  const missions = getMissionOrdersSnapshot();
+  const existing = missions.find((m) => m.id === missionId);
+  if (
+    !existing ||
+    existing.status === "on_progress" ||
+    existing.status === "completed" ||
+    existing.status === "invoiced" ||
+    existing.status === "cancelled"
+  ) {
+    return {
+      updatedMission: null,
+      createdDraftPo: null,
+      reservedLineCount: 0,
+      shortfallLineCount: 0,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const baseEdited: MissionOrderRecord = {
+    ...existing,
+    ...draft,
+    lines: draft.lines.map((line) => ({
+      ...line,
+      qtyReserved: 0,
+      qtyShortfall: line.kind === "goods" ? line.qtyRequested : 0,
+      reservedLotIds: [],
+      linkedPoId: "",
+    })),
+    updatedAt: nowIso,
+  };
+
+  if (existing.status === "draft") {
+    persistMissionOrders(
+      missions.map((m) => (m.id === missionId ? baseEdited : m))
+    );
+    return {
+      updatedMission: baseEdited,
+      createdDraftPo: null,
+      reservedLineCount: 0,
+      shortfallLineCount: 0,
+    };
+  }
+
+  // Re-evaluate stock & draft PO requests for an already-taken Surat Misi
+  const releasedLots = releaseAllMissionLots(
+    getInventoryLotsSnapshot(),
+    missionId
+  );
+  const cleanedOrders = getPurchaseOrdersSnapshot().filter(
+    (po) => !(po.isDraftRequest && po.missionOrderId === missionId)
+  );
+
+  const reTaken = takeMissionOrderWithStockAndProcurement({
+    mission: { ...baseEdited, status: "draft" },
+    currentLots: releasedLots,
+    currentOrdersCount: cleanedOrders.length,
+  });
+
+  persistInventoryLots(reTaken.nextLots);
+  persistPurchaseOrders(
+    reTaken.createdDraftPo
+      ? [reTaken.createdDraftPo, ...cleanedOrders]
+      : cleanedOrders
+  );
+  persistMissionOrders(
+    missions.map((m) => (m.id === missionId ? reTaken.updatedMission : m))
+  );
+
+  return {
+    updatedMission: reTaken.updatedMission,
+    createdDraftPo: reTaken.createdDraftPo,
+    reservedLineCount: reTaken.reservedLineCount,
+    shortfallLineCount: reTaken.shortfallLineCount,
+  };
+}
+
+export function cancelMissionOrderInStore(
+  missionId: string,
+  reason?: string
+): MissionOrderRecord | null {
+  const missions = getMissionOrdersSnapshot();
+  const target = missions.find((m) => m.id === missionId);
+  if (
+    !target ||
+    target.status === "invoiced" ||
+    target.status === "cancelled"
+  ) {
+    return null;
+  }
+
+  const releasedLots = releaseAllMissionLots(
+    getInventoryLotsSnapshot(),
+    missionId
+  );
+  const cleanedOrders = getPurchaseOrdersSnapshot().filter(
+    (po) => !(po.isDraftRequest && po.missionOrderId === missionId)
+  );
+
+  const nowIso = new Date().toISOString();
+  const cancelledMission: MissionOrderRecord = {
+    ...target,
+    status: "cancelled",
+    progressNotes: reason?.trim()
+      ? `Cancelled: ${reason.trim()}`
+      : target.progressNotes,
+    lines: target.lines.map((l) => ({
+      ...l,
+      qtyReserved: 0,
+      qtyShortfall: 0,
+      reservedLotIds: [],
+      linkedPoId: "",
+    })),
+    updatedAt: nowIso,
+  };
+
+  persistInventoryLots(releasedLots);
+  persistPurchaseOrders(cleanedOrders);
+  persistMissionOrders(
+    missions.map((m) => (m.id === missionId ? cancelledMission : m))
+  );
+  return cancelledMission;
+}
+
+export function releaseReservedLotAndSyncMissionInStore(lotId: string): {
+  releasedLot: InventoryLot | null;
+  syncedMission: MissionOrderRecord | null;
+} {
+  const currentLots = getInventoryLotsSnapshot();
+  const { nextLots, releasedLot } = releaseReservedLotFromList(
+    currentLots,
+    lotId
+  );
+  if (!releasedLot) {
+    return { releasedLot: null, syncedMission: null };
+  }
+
+  persistInventoryLots(nextLots);
+
+  if (!releasedLot.reservedMissionId) {
+    return { releasedLot, syncedMission: null };
+  }
+
+  const missions = getMissionOrdersSnapshot();
+  const linked = missions.find((m) => m.id === releasedLot.reservedMissionId);
+  if (!linked || linked.status === "invoiced" || linked.status === "cancelled") {
+    return { releasedLot, syncedMission: null };
+  }
+
+  const recomputed = recomputeMissionAllocationFromLots(linked, nextLots);
+  const hasShortfall = recomputed.lines.some(
+    (l) => l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
+  );
+  const syncedMission: MissionOrderRecord =
+    hasShortfall && recomputed.status === "ready_to_install"
+      ? { ...recomputed, status: "waiting_procurement" }
+      : recomputed;
+
+  persistMissionOrders(
+    missions.map((m) => (m.id === linked.id ? syncedMission : m))
+  );
+  return { releasedLot, syncedMission };
 }

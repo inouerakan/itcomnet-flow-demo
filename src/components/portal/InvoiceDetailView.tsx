@@ -1,14 +1,20 @@
 "use client";
 
 import Image from "next/image";
+import { useState } from "react";
 import {
   Buildings,
+  Check,
   CheckCircle,
   CurrencyDollar,
   FileText,
+  Plus,
   Printer,
   Receipt,
+  Trash,
   User,
+  WarningCircle,
+  X,
 } from "@phosphor-icons/react";
 import { BRAND_LOGO } from "@/components/layout/BrandLogo";
 import { company, getHeadOffice } from "@/lib/content";
@@ -19,6 +25,8 @@ import {
   getInvoiceStatusMeta,
   TAX_OPTIONS,
   type InvoiceDraft,
+  type InvoicePaymentEntry,
+  type InvoicePaymentLog,
   type InvoiceRecord,
 } from "@/lib/portal/data";
 import { getEnglishInvoiceStatusLabel } from "./PortalSubViews";
@@ -27,6 +35,12 @@ import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTabl
 interface InvoiceDetailViewProps {
   invoice: InvoiceRecord;
   draft?: InvoiceDraft;
+  paymentLog?: InvoicePaymentLog;
+  onRecordPayment?: (
+    entry: Omit<InvoicePaymentEntry, "id">,
+    taxPatch?: { noFakturPajak?: string; tglFakturPajak?: string }
+  ) => void;
+  onDeletePayment?: (paymentId: string) => void;
   onBack: () => void;
 }
 
@@ -41,6 +55,14 @@ interface NormalizedLineItem {
   discountAmount: number;
   taxLabels: string[];
   subtotal: number;
+}
+
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 function buildDisplayLines(
@@ -99,6 +121,9 @@ function formatPlainNumber(value: number): string {
 export function InvoiceDetailView({
   invoice,
   draft,
+  paymentLog,
+  onRecordPayment,
+  onDeletePayment,
 }: InvoiceDetailViewProps) {
   const headOffice = getHeadOffice();
   const statusMeta = getInvoiceStatusMeta(invoice);
@@ -111,6 +136,7 @@ export function InvoiceDetailView({
     startResize: startItemResize,
     resetColumn: resetItemCol,
   } = useResizableColumns([230, 112, 128, 76, 118, 132]);
+
   const dppValue = invoice.dpp > 0 ? invoice.dpp : invoice.nettSales;
   const grossBeforeDiscount = lineItems.reduce(
     (sum, item) => sum + Math.round(item.qty * item.unitPrice),
@@ -125,12 +151,74 @@ export function InvoiceDetailView({
     invoice.totalPiutang - invoice.totalDiterima
   );
   const paidPercent = Math.round(statusMeta.progressRatio * 100);
-  const noFakturPajak = draft?.noFakturPajak?.trim() || "—";
-  const tglFakturPajak = draft?.tglFakturPajak?.trim() || "—";
+  const noFakturPajak =
+    paymentLog?.noFakturPajak?.trim() || draft?.noFakturPajak?.trim() || "—";
+  const tglFakturPajak =
+    paymentLog?.tglFakturPajak?.trim() || draft?.tglFakturPajak?.trim() || "—";
   const paymentTerms = draft?.paymentTerms?.trim() || "—";
-  const dueDate = draft?.dueDate?.trim() || "—";
+  const dueDate = invoice.dueDate?.trim() || draft?.dueDate?.trim() || "—";
   const ttdName = draft?.ttd?.trim() || "—";
   const referenceNo = draft?.reference?.trim() || invoice.invNo;
+
+  const paymentEntries = paymentLog?.entries ?? [];
+  const recordedEntriesSum = paymentEntries.reduce((s, e) => s + e.amount, 0);
+  const priorImportedReceived = Math.max(
+    0,
+    Math.round(invoice.totalDiterima - recordedEntriesSum)
+  );
+
+  // Record Payment Modal State
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [payAmount, setPayAmount] = useState<number>(0);
+  const [payDate, setPayDate] = useState<string>(getTodayIso);
+  const [payNote, setPayNote] = useState("");
+  const [payFakturNo, setPayFakturNo] = useState("");
+  const [payFakturDate, setPayFakturDate] = useState("");
+  const [payError, setPayError] = useState<string | null>(null);
+
+  function openPaymentModal() {
+    setPayAmount(remainingDue);
+    setPayDate(getTodayIso());
+    setPayNote("");
+    setPayFakturNo(noFakturPajak !== "—" ? noFakturPajak : "");
+    setPayFakturDate(tglFakturPajak !== "—" ? tglFakturPajak : "");
+    setPayError(null);
+    setShowPaymentModal(true);
+  }
+
+  function handleSavePayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onRecordPayment) return;
+
+    const cleanAmount = Math.round(Number(payAmount) || 0);
+    if (cleanAmount <= 0) {
+      setPayError("Payment amount must be greater than Rp 0.");
+      return;
+    }
+    if (remainingDue > 0 && cleanAmount > remainingDue) {
+      setPayError(
+        `Amount exceeds remaining due (${formatIdr(remainingDue)}).`
+      );
+      return;
+    }
+    if (!payDate.trim()) {
+      setPayError("Please select a payment date.");
+      return;
+    }
+
+    onRecordPayment(
+      {
+        date: payDate.trim(),
+        amount: cleanAmount,
+        note: payNote.trim(),
+      },
+      {
+        noFakturPajak: payFakturNo.trim(),
+        tglFakturPajak: payFakturDate.trim(),
+      }
+    );
+    setShowPaymentModal(false);
+  }
 
   const steps = [
     {
@@ -190,10 +278,25 @@ export function InvoiceDetailView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {onRecordPayment && remainingDue > 0 && (
+              <button
+                type="button"
+                onClick={openPaymentModal}
+                className="p-btn-save cursor-pointer"
+              >
+                <Plus size={14} weight="bold" aria-hidden="true" />
+                <span>Record Payment</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}
-              className="p-btn-save cursor-pointer"
+              className="p-t12 p-ink inline-flex cursor-pointer items-center gap-1.5 border px-4 py-2 font-medium transition hover:opacity-85"
+              style={{
+                borderRadius: "9999px",
+                borderColor: "var(--p-border)",
+                backgroundColor: "var(--p-surface)",
+              }}
             >
               <Printer size={14} weight="bold" aria-hidden="true" />
               <span>Print Invoice</span>
@@ -201,7 +304,7 @@ export function InvoiceDetailView({
           </div>
         </div>
 
-        {/* Main 12-col Content Grid (Image 3 structure: 8 cols left + 4 cols right) */}
+        {/* Main 12-col Content Grid */}
         <div className="grid gap-5 lg:grid-cols-12">
           {/* LEFT 8 COLS */}
           <div className="space-y-5 lg:col-span-8">
@@ -515,16 +618,28 @@ export function InvoiceDetailView({
             </div>
           </div>
 
-          {/* RIGHT 4 COLS — Real Payment & Tax Summary ONLY (no fake timestamps) */}
+          {/* RIGHT 4 COLS — Payment & Tax Summary + Simple Payment History */}
           <div className="space-y-5 lg:col-span-4">
             <div className="p-card p-5 space-y-5">
-              <div>
-                <h3 className="p-t15 p-ink font-semibold">
-                  Payment &amp; Tax Summary
-                </h3>
-                <p className="p-t12 p-muted mt-0.5">
-                  Settlement status and administrative details
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="p-t15 p-ink font-semibold">
+                    Payment &amp; Tax Summary
+                  </h3>
+                  <p className="p-t12 p-muted mt-0.5">
+                    Settlement status and administrative details
+                  </p>
+                </div>
+                {onRecordPayment && remainingDue > 0 && (
+                  <button
+                    type="button"
+                    onClick={openPaymentModal}
+                    className="p-btn-sm inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium"
+                  >
+                    <Plus size={12} weight="bold" aria-hidden="true" />
+                    <span>Payment</span>
+                  </button>
+                )}
               </div>
 
               {/* Settlement Progress Box */}
@@ -582,8 +697,91 @@ export function InvoiceDetailView({
                 </div>
               </div>
 
+              {/* Simple Payment History */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="p-t12 p-ink font-semibold">Payment History</h4>
+                  <span className="p-t11 p-muted tabular-nums">
+                    {paymentEntries.length + (priorImportedReceived > 0 ? 1 : 0)}{" "}
+                    record(s)
+                  </span>
+                </div>
+
+                {paymentEntries.length === 0 && priorImportedReceived === 0 ? (
+                  <p
+                    className="p-t11 p-muted rounded-xl border px-3.5 py-2.5"
+                    style={{ borderColor: "var(--p-border)" }}
+                  >
+                    No payments recorded yet.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {paymentEntries.map((entry) => (
+                      <li
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                        style={{ borderColor: "var(--p-border)" }}
+                      >
+                        <div className="min-w-0">
+                          <p className="p-t12 p-ink p-mono font-medium">
+                            {entry.date}
+                          </p>
+                          <p className="p-t11 p-muted truncate">
+                            {entry.note || "Payment received"}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className="p-t12 p-mono font-semibold"
+                            style={{ color: "var(--p-status-ok-text)" }}
+                          >
+                            +{formatIdr(entry.amount)}
+                          </span>
+                          {onDeletePayment && (
+                            <button
+                              type="button"
+                              onClick={() => onDeletePayment(entry.id)}
+                              title="Remove payment entry"
+                              aria-label={`Remove payment of ${formatIdr(entry.amount)}`}
+                              className="p-muted inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition hover:text-inherit"
+                            >
+                              <Trash size={13} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+
+                    {priorImportedReceived > 0 && (
+                      <li
+                        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                        style={{
+                          borderColor: "var(--p-border)",
+                          backgroundColor: "var(--p-surface-subtle)",
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <p className="p-t11 p-ink font-medium">
+                            Initial Recorded Balance
+                          </p>
+                          <p className="p-t10 p-muted">
+                            Imported from sales recap
+                          </p>
+                        </div>
+                        <span className="p-t12 p-ink p-mono font-semibold">
+                          {formatIdr(priorImportedReceived)}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </div>
+
               {/* Administrative & Tax Metadata */}
-              <dl className="space-y-3">
+              <dl
+                className="space-y-3 border-t pt-4"
+                style={{ borderColor: "var(--p-border)" }}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <dt className="p-t12 p-muted">Reference</dt>
                   <dd className="p-t12 p-ink p-mono text-right font-medium">
@@ -651,6 +849,185 @@ export function InvoiceDetailView({
           </div>
         </div>
       </div>
+
+      {/* Record Payment Modal */}
+      {showPaymentModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Record Invoice Payment"
+          className="p-screen-only fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(17, 24, 39, 0.45)" }}
+          onClick={() => setShowPaymentModal(false)}
+        >
+          <form
+            onSubmit={handleSavePayment}
+            className="p-card w-full max-w-md space-y-4 p-5 sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="p-t15 p-ink font-semibold">Record Payment</h2>
+                <p className="p-t11 p-muted">
+                  {invoice.invNo} · Remaining {formatIdr(remainingDue)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                aria-label="Close record payment modal"
+                className="p-btn-circle inline-flex shrink-0 items-center justify-center p-0"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            {payError && (
+              <div
+                role="alert"
+                className="p-t12 flex items-center gap-2 px-3.5 py-2.5"
+                style={{
+                  borderRadius: "10px",
+                  backgroundColor: "var(--p-heat-1)",
+                  border: "1px solid var(--p-bar-hover-stripe)",
+                  color: "var(--p-accent-hover)",
+                }}
+              >
+                <WarningCircle size={15} weight="fill" aria-hidden="true" />
+                <span>{payError}</span>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="inv-pay-amount"
+                    className="p-t12 p-ink font-semibold"
+                  >
+                    Amount Received (Rp){" "}
+                    <span style={{ color: "var(--p-accent)" }}>*</span>
+                  </label>
+                  {remainingDue > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayAmount(remainingDue);
+                        setPayError(null);
+                      }}
+                      className="p-t11 p-ink cursor-pointer font-medium underline hover:opacity-80"
+                    >
+                      Pay Full Remaining
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="inv-pay-amount"
+                  type="number"
+                  min={1}
+                  max={remainingDue > 0 ? remainingDue : undefined}
+                  value={payAmount || ""}
+                  onChange={(e) => {
+                    setPayAmount(Math.max(0, Number(e.target.value) || 0));
+                    setPayError(null);
+                  }}
+                  placeholder="0"
+                  className="p-field-pill text-right tabular-nums"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="inv-pay-date"
+                    className="p-t12 p-ink mb-1 block font-semibold"
+                  >
+                    Payment Date{" "}
+                    <span style={{ color: "var(--p-accent)" }}>*</span>
+                  </label>
+                  <input
+                    id="inv-pay-date"
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="p-field-pill tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="inv-pay-note"
+                    className="p-t12 p-ink mb-1 block font-semibold"
+                  >
+                    Note / Ref
+                  </label>
+                  <input
+                    id="inv-pay-note"
+                    type="text"
+                    value={payNote}
+                    onChange={(e) => setPayNote(e.target.value)}
+                    placeholder="e.g. DP 50% / Transfer BCA"
+                    className="p-field-pill"
+                  />
+                </div>
+              </div>
+
+              <div
+                className="grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2"
+                style={{ borderColor: "var(--p-border)" }}
+              >
+                <div>
+                  <label
+                    htmlFor="inv-pay-faktur"
+                    className="p-t11 p-muted mb-1 block font-medium"
+                  >
+                    Tax Invoice No. (Optional)
+                  </label>
+                  <input
+                    id="inv-pay-faktur"
+                    type="text"
+                    value={payFakturNo}
+                    onChange={(e) => setPayFakturNo(e.target.value)}
+                    placeholder="e.g. 010.004-26..."
+                    className="p-field-pill tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="inv-pay-faktur-date"
+                    className="p-t11 p-muted mb-1 block font-medium"
+                  >
+                    Tax Invoice Date
+                  </label>
+                  <input
+                    id="inv-pay-faktur-date"
+                    type="date"
+                    value={payFakturDate}
+                    onChange={(e) => setPayFakturDate(e.target.value)}
+                    className="p-field-pill tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="flex items-center justify-end gap-2 border-t pt-4"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                className="p-btn-discard cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="p-btn-save cursor-pointer">
+                <Check size={14} weight="bold" aria-hidden="true" />
+                <span>Save Payment</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════
           PRINT A4 FAKTUR LAYOUT (Visible ONLY during window.print())

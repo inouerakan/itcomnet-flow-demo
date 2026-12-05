@@ -1909,6 +1909,22 @@ export interface StoredCustomInvoice {
   draft?: InvoiceDraft;
 }
 
+export const invoicePaymentEntrySchema = z.object({
+  id: z.string(),
+  date: z.string().trim().min(1),
+  amount: z.number().positive(),
+  note: z.string().trim().optional().default(""),
+});
+
+export const invoicePaymentLogSchema = z.object({
+  entries: z.array(invoicePaymentEntrySchema).default([]),
+  noFakturPajak: z.string().trim().optional().default(""),
+  tglFakturPajak: z.string().trim().optional().default(""),
+});
+
+export type InvoicePaymentEntry = z.infer<typeof invoicePaymentEntrySchema>;
+export type InvoicePaymentLog = z.infer<typeof invoicePaymentLogSchema>;
+
 export interface UpcomingDueInvoice {
   invoice: InvoiceRecord;
   dueDate: string | null;

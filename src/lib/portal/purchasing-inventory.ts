@@ -103,6 +103,20 @@ export type PurchaseOrderDraft = z.infer<typeof purchaseOrderDraftSchema>;
 export type PurchaseOrderRecord = z.infer<typeof purchaseOrderRecordSchema>;
 export type InventoryLot = z.infer<typeof inventoryLotSchema>;
 
+export const stockAdjustmentDraftSchema = z.object({
+  mode: z.enum(["in", "out"]),
+  lotId: z.string().optional().default(""),
+  itemName: z.string().trim().min(1, "Item name is required"),
+  sku: z.string().trim().optional().default(""),
+  category: z.enum(PO_CATEGORY_OPTIONS),
+  uom: z.string().trim().min(1),
+  quantity: z.number().min(1, "Adjustment quantity must be at least 1"),
+  buyUnitPrice: z.number().nonnegative().default(0),
+  reason: z.string().trim().optional().default(""),
+});
+
+export type StockAdjustmentDraft = z.infer<typeof stockAdjustmentDraftSchema>;
+
 export function computePurchaseLineSubtotal(
   line: Pick<PurchaseLineDraft, "quantity" | "buyUnitPrice">
 ): number {
@@ -885,4 +899,128 @@ export function recordInvoiceInventoryImpactInStore(
     );
   persistInventoryLots(nextLots);
   return { deductedCount, manualRecordedCount };
+}
+
+export function releaseReservedLotFromList(
+  currentLots: readonly InventoryLot[],
+  lotId: string
+): {
+  nextLots: InventoryLot[];
+  releasedLot: InventoryLot | null;
+} {
+  const target = currentLots.find((l) => l.id === lotId);
+  if (!target || target.allocationStatus !== "reserved") {
+    return { nextLots: currentLots.map((l) => ({ ...l })), releasedLot: null };
+  }
+
+  const nowIso = new Date().toISOString();
+  const siblingIdx = currentLots.findIndex(
+    (l) =>
+      l.id !== target.id &&
+      l.source === "po" &&
+      l.poId === target.poId &&
+      l.allocationStatus === "available" &&
+      l.buyUnitPrice === target.buyUnitPrice &&
+      l.uom === target.uom &&
+      normalizeStockKey(l.itemName) === normalizeStockKey(target.itemName)
+  );
+
+  if (siblingIdx >= 0) {
+    const nextLots = currentLots
+      .filter((l) => l.id !== target.id)
+      .map((l) =>
+        l.id === currentLots[siblingIdx]!.id
+          ? {
+              ...l,
+              initialQty: l.initialQty + target.initialQty,
+              remainingQty: l.remainingQty + target.remainingQty,
+              soldQty: l.soldQty + target.soldQty,
+              lastUpdatedAt: nowIso,
+            }
+          : { ...l }
+      );
+    return { nextLots, releasedLot: target };
+  }
+
+  const nextLots = currentLots.map((l) =>
+    l.id === target.id
+      ? {
+          ...l,
+          allocationStatus: "available" as const,
+          reservedForClientPoNo: "",
+          reservedMissionId: "",
+          reservedClientName: "",
+          lastUpdatedAt: nowIso,
+        }
+      : { ...l }
+  );
+  return { nextLots, releasedLot: target };
+}
+
+export function releaseReservedStockInStore(lotId: string): InventoryLot | null {
+  const currentLots = getInventoryLotsSnapshot();
+  const { nextLots, releasedLot } = releaseReservedLotFromList(currentLots, lotId);
+  if (releasedLot) {
+    persistInventoryLots(nextLots);
+  }
+  return releasedLot;
+}
+
+export function recordStockAdjustmentInStore(
+  draft: StockAdjustmentDraft
+): InventoryLot | null {
+  const currentLots = getInventoryLotsSnapshot();
+  const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+
+  if (draft.mode === "out") {
+    const target = currentLots.find((l) => l.id === draft.lotId);
+    if (!target || target.allocationStatus !== "available" || target.remainingQty <= 0) {
+      return null;
+    }
+    const deduct = Math.min(target.remainingQty, Math.round(draft.quantity));
+    let updatedLot: InventoryLot | null = null;
+    const nextLots = currentLots.map((l) => {
+      if (l.id !== target.id) return { ...l };
+      updatedLot = {
+        ...l,
+        initialQty: Math.max(l.soldQty, l.initialQty - deduct),
+        remainingQty: Math.max(0, l.remainingQty - deduct),
+        lastUpdatedAt: nowIso,
+      };
+      return updatedLot;
+    });
+    persistInventoryLots(nextLots);
+    return updatedLot;
+  }
+
+  const seq = String(currentLots.length + 1).padStart(3, "0");
+  const adjId = `adj-${Date.now()}-${seq}`;
+  const newLot: InventoryLot = {
+    id: adjId,
+    source: "po",
+    poId: adjId,
+    poNo: `ADJ/2026/${today.slice(5, 7)}/${seq}`,
+    purchaseDate: today,
+    supplier: draft.reason.trim()
+      ? `Adjustment · ${draft.reason.trim()}`
+      : "Stock Opname / Opening Balance",
+    itemName: draft.itemName.trim(),
+    sku: (draft.sku ?? "").trim(),
+    category: draft.category,
+    uom: draft.uom,
+    buyUnitPrice: Math.round(Math.max(0, draft.buyUnitPrice)),
+    initialQty: Math.round(draft.quantity),
+    remainingQty: Math.round(draft.quantity),
+    soldQty: 0,
+    paymentStatus: "paid",
+    allocationStatus: "available",
+    reservedForClientPoNo: "",
+    reservedMissionId: "",
+    reservedClientName: "",
+    lastUpdatedAt: nowIso,
+  };
+
+  persistInventoryLots([newLot, ...currentLots]);
+  return newLot;
 }

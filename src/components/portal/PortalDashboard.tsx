@@ -38,10 +38,13 @@ import {
   getInvoiceStatusMeta,
   getPortalData,
   invoiceDraftSchema,
+  invoicePaymentLogSchema,
   invoiceRecordSchema,
   matchesPeriodScope,
   type CategoryFilter,
   type InvoiceDraft,
+  type InvoicePaymentEntry,
+  type InvoicePaymentLog,
   type InvoiceRecord,
   type PeriodScope,
   type StoredCustomInvoice,
@@ -49,13 +52,16 @@ import {
 import {
   advanceMissionStatusInStore,
   approveAndTakeMissionOrderInStore,
+  cancelMissionOrderInStore,
   confirmPurchaseArrivalInStore,
   fulfillDraftRequestWithMissionSyncInStore,
   getMissionOrdersServerSnapshot,
   getMissionOrdersSnapshot,
   markMissionInvoicedInStore,
+  releaseReservedLotAndSyncMissionInStore,
   saveMissionOrderToStore,
   subscribeMissionOrders,
+  updateMissionOrderInStore,
   type MissionOrderRecord,
 } from "@/lib/portal/mission-orders";
 import {
@@ -65,11 +71,13 @@ import {
   getPurchaseOrdersServerSnapshot,
   getPurchaseOrdersSnapshot,
   recordInvoiceInventoryImpactInStore,
+  recordStockAdjustmentInStore,
   savePurchaseOrderToStore,
   subscribeInventoryLots,
   subscribePurchaseOrders,
   togglePurchasePaymentStatusInStore,
   type InventoryLot,
+  type StockAdjustmentDraft,
 } from "@/lib/portal/purchasing-inventory";
 import { ChartFullscreenWorkspace } from "./ExpandableChartCard";
 import { FinanceView } from "./FinanceView";
@@ -275,6 +283,59 @@ function getCustomInvoiceDetailsServerSnapshot(): StoredCustomInvoice[] {
   return EMPTY_CUSTOM_INVOICE_DETAILS;
 }
 
+const INVOICE_PAYMENTS_STORAGE_KEY = "itcom-portal-invoice-payments";
+const INVOICE_PAYMENTS_EVENT = "itcom-portal-invoice-payments-change";
+const EMPTY_INVOICE_PAYMENTS: Record<string, InvoicePaymentLog> = {};
+let invoicePaymentsMemoryFallback: Record<string, InvoicePaymentLog> =
+  EMPTY_INVOICE_PAYMENTS;
+let cachedRawInvoicePayments: string | null = null;
+let cachedParsedInvoicePayments: Record<string, InvoicePaymentLog> =
+  EMPTY_INVOICE_PAYMENTS;
+
+function subscribeInvoicePayments(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(INVOICE_PAYMENTS_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(INVOICE_PAYMENTS_EVENT, callback);
+  };
+}
+
+function getInvoicePaymentsSnapshot(): Record<string, InvoicePaymentLog> {
+  try {
+    const raw = window.localStorage.getItem(INVOICE_PAYMENTS_STORAGE_KEY);
+    if (!raw) return EMPTY_INVOICE_PAYMENTS;
+    if (raw === cachedRawInvoicePayments) return cachedParsedInvoicePayments;
+    const parsed = z
+      .record(z.string(), invoicePaymentLogSchema)
+      .safeParse(JSON.parse(raw));
+    cachedRawInvoicePayments = raw;
+    cachedParsedInvoicePayments = parsed.success
+      ? parsed.data
+      : EMPTY_INVOICE_PAYMENTS;
+    return cachedParsedInvoicePayments;
+  } catch {
+    return invoicePaymentsMemoryFallback;
+  }
+}
+
+function getInvoicePaymentsServerSnapshot(): Record<string, InvoicePaymentLog> {
+  return EMPTY_INVOICE_PAYMENTS;
+}
+
+function persistInvoicePayments(nextMap: Record<string, InvoicePaymentLog>) {
+  invoicePaymentsMemoryFallback = nextMap;
+  try {
+    const serialized = JSON.stringify(nextMap);
+    cachedRawInvoicePayments = serialized;
+    cachedParsedInvoicePayments = nextMap;
+    window.localStorage.setItem(INVOICE_PAYMENTS_STORAGE_KEY, serialized);
+  } catch {
+    // Fallback relies on invoicePaymentsMemoryFallback
+  }
+  window.dispatchEvent(new Event(INVOICE_PAYMENTS_EVENT));
+}
+
 const LABEL_TRANSITION = {
   duration: 0.18,
   ease: PORTAL_EASE,
@@ -291,6 +352,11 @@ export function PortalDashboard() {
     subscribeCustomInvoiceDetails,
     getCustomInvoiceDetailsSnapshot,
     getCustomInvoiceDetailsServerSnapshot
+  );
+  const invoicePaymentLogs = useSyncExternalStore(
+    subscribeInvoicePayments,
+    getInvoicePaymentsSnapshot,
+    getInvoicePaymentsServerSnapshot
   );
   const purchaseOrders = useSyncExternalStore(
     subscribePurchaseOrders,
@@ -316,13 +382,27 @@ export function PortalDashboard() {
     }
     return map;
   }, [customInvoiceDetails]);
-  const data = useMemo(
-    () =>
+  const data = useMemo(() => {
+    const mergedRaw =
       customInvoices.length > 0
-        ? { ...baseData, invoices: [...customInvoices, ...baseData.invoices] }
-        : baseData,
-    [baseData, customInvoices]
-  );
+        ? [...customInvoices, ...baseData.invoices]
+        : baseData.invoices;
+    if (Object.keys(invoicePaymentLogs).length === 0) {
+      return customInvoices.length > 0
+        ? { ...baseData, invoices: mergedRaw }
+        : baseData;
+    }
+    const invoicesWithPayments = mergedRaw.map((inv) => {
+      const log = invoicePaymentLogs[inv.invNo];
+      if (!log || log.entries.length === 0) return inv;
+      const addedPaid = log.entries.reduce((s, e) => s + e.amount, 0);
+      return {
+        ...inv,
+        totalDiterima: inv.totalDiterima + addedPaid,
+      };
+    });
+    return { ...baseData, invoices: invoicesWithPayments };
+  }, [baseData, customInvoices, invoicePaymentLogs]);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
@@ -351,6 +431,59 @@ export function PortalDashboard() {
     top: number;
     left: number;
   } | null>(null);
+
+  const activeSelectedInvoice = useMemo(() => {
+    if (!selectedInvoice) return null;
+    return (
+      data.invoices.find((inv) => inv.invNo === selectedInvoice.invNo) ??
+      selectedInvoice
+    );
+  }, [data.invoices, selectedInvoice]);
+
+  function handleRecordInvoicePayment(
+    invNo: string,
+    entry: Omit<InvoicePaymentEntry, "id">,
+    taxPatch?: { noFakturPajak?: string; tglFakturPajak?: string }
+  ) {
+    const prevLog = invoicePaymentLogs[invNo] ?? {
+      entries: [],
+      noFakturPajak: "",
+      tglFakturPajak: "",
+    };
+    const newEntry: InvoicePaymentEntry = {
+      id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: entry.date,
+      amount: entry.amount,
+      note: entry.note ?? "",
+    };
+    const nextLog: InvoicePaymentLog = {
+      entries: [newEntry, ...prevLog.entries],
+      noFakturPajak:
+        taxPatch?.noFakturPajak !== undefined
+          ? taxPatch.noFakturPajak
+          : prevLog.noFakturPajak,
+      tglFakturPajak:
+        taxPatch?.tglFakturPajak !== undefined
+          ? taxPatch.tglFakturPajak
+          : prevLog.tglFakturPajak,
+    };
+    persistInvoicePayments({
+      ...invoicePaymentLogs,
+      [invNo]: nextLog,
+    });
+  }
+
+  function handleDeleteInvoicePayment(invNo: string, paymentId: string) {
+    const prevLog = invoicePaymentLogs[invNo];
+    if (!prevLog) return;
+    persistInvoicePayments({
+      ...invoicePaymentLogs,
+      [invNo]: {
+        ...prevLog,
+        entries: prevLog.entries.filter((e) => e.id !== paymentId),
+      },
+    });
+  }
 
   function toggleSidebarCollapsed() {
     setHoveredTooltip(null);
@@ -876,16 +1009,17 @@ export function PortalDashboard() {
   }
 
   const showPeriodFilterBar =
-    !selectedInvoice &&
+    !activeSelectedInvoice &&
     (activeTab === "dashboard" ||
       activeTab === "sales" ||
+      activeTab === "order-requests" ||
       activeTab === "invoices" ||
       activeTab === "clients" ||
       activeTab === "finance");
-  const focusResetKey = `${activeTab}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
-  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${selectedInvoice?.invNo ?? ""}`;
+  const focusResetKey = `${activeTab}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}`;
+  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}`;
   const showSalesSubNav =
-    !selectedInvoice &&
+    !activeSelectedInvoice &&
     !selectedSalesDetail &&
     (activeTab === "sales" ||
       activeTab === "order-requests" ||
@@ -988,7 +1122,7 @@ export function PortalDashboard() {
                 >
                   <List size={18} aria-hidden="true" />
                 </button>
-                {selectedInvoice ? (
+                {activeSelectedInvoice ? (
                   <button
                     type="button"
                     onClick={() => setSelectedInvoice(null)}
@@ -1012,7 +1146,7 @@ export function PortalDashboard() {
                 )}
                 <div>
                   <h1 className="p-t22 p-ink font-semibold">
-                    {selectedInvoice
+                    {activeSelectedInvoice
                       ? "Invoice Detail"
                       : (activeTab === "dashboard" || activeTab === "sales") &&
                           selectedSalesDetail
@@ -1020,8 +1154,8 @@ export function PortalDashboard() {
                         : TAB_TITLES[activeTab].title}
                   </h1>
                   <p className="p-t12 p-muted mt-0.5">
-                    {selectedInvoice
-                      ? `Invoice ${selectedInvoice.invNo} · ${selectedInvoice.clientName}`
+                    {activeSelectedInvoice
+                      ? `Invoice ${activeSelectedInvoice.invNo} · ${activeSelectedInvoice.clientName}`
                       : (activeTab === "dashboard" || activeTab === "sales") &&
                           selectedSalesDetail
                         ? `Performance summary for ${selectedSalesDetail}`
@@ -1155,10 +1289,24 @@ export function PortalDashboard() {
                   </div>
                 )}
 
-                {selectedInvoice ? (
+                {activeSelectedInvoice ? (
                   <InvoiceDetailView
-                    invoice={selectedInvoice}
-                    draft={customDraftByInvNo.get(selectedInvoice.invNo)}
+                    invoice={activeSelectedInvoice}
+                    draft={customDraftByInvNo.get(activeSelectedInvoice.invNo)}
+                    paymentLog={invoicePaymentLogs[activeSelectedInvoice.invNo]}
+                    onRecordPayment={(entry, taxPatch) =>
+                      handleRecordInvoicePayment(
+                        activeSelectedInvoice.invNo,
+                        entry,
+                        taxPatch
+                      )
+                    }
+                    onDeletePayment={(paymentId) =>
+                      handleDeleteInvoicePayment(
+                        activeSelectedInvoice.invNo,
+                        paymentId
+                      )
+                    }
                     onBack={() => setSelectedInvoice(null)}
                   />
                 ) : (
@@ -1521,6 +1669,18 @@ export function PortalDashboard() {
                           setSelectedInvoice(null);
                           setActiveTab("new-invoice");
                         }}
+                        onRecordStockAdjustment={(adjDraft: StockAdjustmentDraft) =>
+                          recordStockAdjustmentInStore(adjDraft)
+                        }
+                        onReleaseReservedLot={(lot) => {
+                          const res = releaseReservedLotAndSyncMissionInStore(
+                            lot.id
+                          );
+                          return {
+                            releasedLot: res.releasedLot,
+                            syncedMissionNo: res.syncedMission?.missionNo,
+                          };
+                        }}
                       />
                     )}
 
@@ -1555,6 +1715,8 @@ export function PortalDashboard() {
                         data={data}
                         missions={missionOrders}
                         inventoryLots={inventoryLots}
+                        periodScope={periodScope}
+                        onPeriodScopeChange={setPeriodScope}
                         onSaveMission={(draft, takeImmediately) => {
                           const mission = saveMissionOrderToStore(draft);
                           if (!takeImmediately) {
@@ -1573,6 +1735,18 @@ export function PortalDashboard() {
                             reservedLineCount: res.reservedLineCount,
                             shortfallLineCount: res.shortfallLineCount,
                           };
+                        }}
+                        onUpdateMission={(missionId, draft) => {
+                          const res = updateMissionOrderInStore(missionId, draft);
+                          return {
+                            mission: res.updatedMission,
+                            createdDraftPoNo: res.createdDraftPo?.poNo,
+                            reservedLineCount: res.reservedLineCount,
+                            shortfallLineCount: res.shortfallLineCount,
+                          };
+                        }}
+                        onCancelMission={(missionId) => {
+                          cancelMissionOrderInStore(missionId);
                         }}
                         onTakeMission={(missionId) => {
                           const res = approveAndTakeMissionOrderInStore(
