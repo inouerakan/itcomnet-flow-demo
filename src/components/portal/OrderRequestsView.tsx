@@ -1,0 +1,1337 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  CheckCircle,
+  ClipboardText,
+  FileText,
+  MagnifyingGlass,
+  Package,
+  Play,
+  Plus,
+  Receipt,
+  Tag,
+  Trash,
+  UploadSimple,
+  WarningCircle,
+  Wrench,
+  X,
+} from "@phosphor-icons/react";
+import {
+  UOM_OPTIONS,
+  extractInvoiceFormOptions,
+  formatIdr,
+  type DivisionCode,
+  type PortalData,
+} from "@/lib/portal/data";
+import {
+  MISSION_LINE_KIND,
+  getMissionStatusMeta,
+  missionOrderDraftSchema,
+  type MissionLineKind,
+  type MissionOrderDraft,
+  type MissionOrderLine,
+  type MissionOrderRecord,
+  type MissionOrderStatus,
+} from "@/lib/portal/mission-orders";
+import {
+  doesLotMatchItem,
+  type InventoryLot,
+} from "@/lib/portal/purchasing-inventory";
+import {
+  PORTAL_STAGGER_CONTAINER,
+  PORTAL_STAGGER_ITEM,
+  m,
+} from "./PortalMotion";
+import { useFormAutoAdvance } from "./useFormAutoAdvance";
+
+interface OrderRequestsViewProps {
+  data: PortalData;
+  missions: MissionOrderRecord[];
+  inventoryLots: InventoryLot[];
+  onSaveMission: (
+    draft: MissionOrderDraft,
+    takeImmediately: boolean
+  ) => {
+    mission: MissionOrderRecord;
+    createdDraftPoNo?: string;
+    reservedLineCount: number;
+    shortfallLineCount: number;
+  };
+  onTakeMission: (missionId: string) => {
+    createdDraftPoNo?: string;
+    reservedLineCount: number;
+    shortfallLineCount: number;
+  };
+  onAdvanceStatus: (
+    missionId: string,
+    nextStatus: "on_progress" | "completed"
+  ) => void;
+  onConvertToInvoice: (mission: MissionOrderRecord) => void;
+  onOpenPurchasing: () => void;
+}
+
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const mIdx = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${mIdx}-${d}`;
+}
+
+function createEmptyMissionLine(
+  index: number,
+  kind: MissionLineKind = "goods"
+): MissionOrderLine {
+  return {
+    id: `sm-line-${Date.now()}-${index}`,
+    kind,
+    itemName: "",
+    sku: "",
+    uom: UOM_OPTIONS[0],
+    qtyRequested: 1,
+    unitSellPrice: 0,
+    qtyReserved: 0,
+    qtyShortfall: 0,
+    reservedLotIds: [],
+    linkedPoId: "",
+  };
+}
+
+function createInitialMissionDraft(
+  defaultSalesperson: string
+): MissionOrderDraft {
+  return {
+    clientPoNo: "",
+    clientPoAttachmentName: "",
+    clientName: "",
+    projectName: "",
+    projectSite: "",
+    division: "ICT",
+    salesPerson: defaultSalesperson,
+    requestDate: getTodayIso(),
+    targetDeadline: "",
+    notes: "",
+    lines: [createEmptyMissionLine(1, "goods")],
+  };
+}
+
+const PROGRESS_STEPS: ReadonlyArray<{
+  key: MissionOrderStatus;
+  short: string;
+}> = [
+  { key: "draft", short: "Draft" },
+  { key: "waiting_procurement", short: "Procurement" },
+  { key: "ready_to_install", short: "Ready" },
+  { key: "on_progress", short: "Progress" },
+  { key: "completed", short: "Completed" },
+  { key: "invoiced", short: "Invoiced" },
+];
+
+export function OrderRequestsView({
+  data,
+  missions,
+  inventoryLots,
+  onSaveMission,
+  onTakeMission,
+  onAdvanceStatus,
+  onConvertToInvoice,
+  onOpenPurchasing,
+}: OrderRequestsViewProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const { handleKeyDown, handlePointerDown, handleChange } =
+    useFormAutoAdvance(formRef);
+
+  const formOptions = useMemo(() => extractInvoiceFormOptions(data), [data]);
+  const salesChoices = useMemo(() => {
+    const set = new Set([...formOptions.salespersons, "Bono"]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [formOptions.salespersons]);
+
+  const [subMode, setSubMode] = useState<"queue" | "new">(
+    missions.length > 0 ? "queue" : "new"
+  );
+  const [draft, setDraft] = useState<MissionOrderDraft>(() =>
+    createInitialMissionDraft(salesChoices[0] ?? "Bono")
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    text: string;
+    showPurchasingShortcut?: boolean;
+  } | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | MissionOrderStatus>(
+    "all"
+  );
+
+  // Catalog suggestions aggregated from available warehouse PO lots
+  const catalogItems = useMemo(() => {
+    const map = new Map<
+      string,
+      { itemName: string; sku: string; uom: string; availableQty: number }
+    >();
+    for (const lot of inventoryLots) {
+      if (lot.source !== "po") continue;
+      const key = lot.itemName.replace(/\s+/g, " ").trim().toUpperCase();
+      const existing = map.get(key);
+      const addAvail =
+        lot.allocationStatus === "available" ? lot.remainingQty : 0;
+      if (!existing) {
+        map.set(key, {
+          itemName: lot.itemName,
+          sku: lot.sku,
+          uom: lot.uom,
+          availableQty: addAvail,
+        });
+      } else {
+        existing.availableQty += addAvail;
+        if (!existing.sku && lot.sku) existing.sku = lot.sku;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.itemName.localeCompare(b.itemName)
+    );
+  }, [inventoryLots]);
+
+  const kpiCounts = useMemo(() => {
+    let draftCount = 0;
+    let waitingCount = 0;
+    let readyOrProgress = 0;
+    let completedCount = 0;
+    for (const mItem of missions) {
+      if (mItem.status === "draft") draftCount += 1;
+      else if (mItem.status === "waiting_procurement") waitingCount += 1;
+      else if (
+        mItem.status === "ready_to_install" ||
+        mItem.status === "on_progress"
+      ) {
+        readyOrProgress += 1;
+      } else if (mItem.status === "completed") {
+        completedCount += 1;
+      }
+    }
+    return {
+      total: missions.length,
+      draftCount,
+      waitingCount,
+      readyOrProgress,
+      completedCount,
+    };
+  }, [missions]);
+
+  const filteredMissions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return missions.filter((mItem) => {
+      if (statusFilter !== "all" && mItem.status !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const linesHay = mItem.lines
+        .map((l) => `${l.itemName} ${l.sku}`)
+        .join(" ")
+        .toLowerCase();
+      return (
+        mItem.missionNo.toLowerCase().includes(q) ||
+        mItem.clientPoNo.toLowerCase().includes(q) ||
+        mItem.clientName.toLowerCase().includes(q) ||
+        mItem.projectName.toLowerCase().includes(q) ||
+        linesHay.includes(q)
+      );
+    });
+  }, [missions, statusFilter, query]);
+
+  function getAvailableWarehouseQty(itemName: string, sku: string): number {
+    if (!itemName.trim() && !sku.trim()) return 0;
+    let total = 0;
+    for (const lot of inventoryLots) {
+      if (
+        lot.source === "po" &&
+        lot.allocationStatus === "available" &&
+        lot.remainingQty > 0 &&
+        doesLotMatchItem(lot, itemName, sku)
+      ) {
+        total += lot.remainingQty;
+      }
+    }
+    return total;
+  }
+
+  function updateHeader<K extends keyof MissionOrderDraft>(
+    field: K,
+    value: MissionOrderDraft[K]
+  ) {
+    setErrorMessage(null);
+    setDraft((prev) => ({ ...prev, [field]: value }));
+  }
+
+  function updateLine(lineId: string, patch: Partial<MissionOrderLine>) {
+    setErrorMessage(null);
+    setDraft((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => (l.id === lineId ? { ...l, ...patch } : l)),
+    }));
+  }
+
+  function handleAddLine(kind: MissionLineKind) {
+    setErrorMessage(null);
+    setDraft((prev) => ({
+      ...prev,
+      lines: [
+        ...prev.lines,
+        createEmptyMissionLine(prev.lines.length + 1, kind),
+      ],
+    }));
+  }
+
+  function handleRemoveLine(lineId: string) {
+    if (draft.lines.length <= 1) return;
+    setErrorMessage(null);
+    setDraft((prev) => ({
+      ...prev,
+      lines: prev.lines.filter((l) => l.id !== lineId),
+    }));
+  }
+
+  function handleAttachmentChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    updateHeader("clientPoAttachmentName", `${file.name} (${kb} KB)`);
+  }
+
+  function handleSubmit(takeImmediately: boolean) {
+    const parsed = missionOrderDraftSchema.safeParse(draft);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      setErrorMessage(
+        firstIssue?.message ??
+          "Please fill in Client PO number, Customer, Salesperson, and requested items."
+      );
+      return;
+    }
+
+    const result = onSaveMission(parsed.data, takeImmediately);
+    if (takeImmediately) {
+      if (result.createdDraftPoNo) {
+        setStatusNotice({
+          text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) approved & taken. Reserved ${result.reservedLineCount} in-stock line(s) and auto-created Draft PO Request ${result.createdDraftPoNo} for Purchasing.`,
+          showPurchasingShortcut: true,
+        });
+      } else {
+        setStatusNotice({
+          text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) approved & taken. All items ready/reserved — status is Ready to Install.`,
+        });
+      }
+    } else {
+      setStatusNotice({
+        text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) saved as Draft. Click "Approve / Taken" when ready to lock warehouse stock.`,
+      });
+    }
+
+    setErrorMessage(null);
+    setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
+    setSubMode("queue");
+  }
+
+  function handleTakeExisting(mission: MissionOrderRecord) {
+    const res = onTakeMission(mission.id);
+    if (res.createdDraftPoNo) {
+      setStatusNotice({
+        text: `${mission.missionNo} (PO Client ${mission.clientPoNo}) taken: reserved available stock and created Draft PO Request ${res.createdDraftPoNo} in Purchasing.`,
+        showPurchasingShortcut: true,
+      });
+    } else {
+      setStatusNotice({
+        text: `${mission.missionNo} (PO Client ${mission.clientPoNo}) taken: all requested goods reserved in Inventory. Ready to Install!`,
+      });
+    }
+  }
+
+  return (
+    <div className="min-w-0 space-y-4">
+      {/* Top KPI Strip */}
+      <m.div
+        variants={PORTAL_STAGGER_CONTAINER}
+        initial="hidden"
+        animate="visible"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+          <p className="p-t12 p-muted">Total Surat Misi</p>
+          <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+            {kpiCounts.total} Orders
+          </p>
+          <p className="p-t11 p-muted mt-1">
+            {kpiCounts.draftCount} draft awaiting Taken approval
+          </p>
+        </m.article>
+
+        <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+          <p className="p-t12 p-muted">Waiting Procurement</p>
+          <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+            {kpiCounts.waitingCount} Orders
+          </p>
+          <p className="p-t11 p-muted mt-1">
+            Stock shortfall auto-routed to Purchasing
+          </p>
+        </m.article>
+
+        <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+          <p className="p-t12 p-muted">Ready / In Progress</p>
+          <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+            {kpiCounts.readyOrProgress} Active
+          </p>
+          <p className="p-t11 p-muted mt-1">
+            Reserved stock tagged · Execution stage
+          </p>
+        </m.article>
+
+        <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+          <p className="p-t12 p-muted">Ready to Invoice</p>
+          <p
+            className="p-t22 mt-1 font-bold tabular-nums"
+            style={{
+              color:
+                kpiCounts.completedCount > 0
+                  ? "var(--p-status-ok-text)"
+                  : "var(--p-ink)",
+            }}
+          >
+            {kpiCounts.completedCount} Completed
+          </p>
+          <p className="p-t11 p-muted mt-1">
+            Ready to convert into final Customer Invoice
+          </p>
+        </m.article>
+      </m.div>
+
+      {/* Sub-navigation bar: Queue vs New Surat Misi */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="p-seg-tabs"
+          role="tablist"
+          aria-label="Order Request panel mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subMode === "queue"}
+            data-active={subMode === "queue"}
+            onClick={() => setSubMode("queue")}
+            className="p-seg-tab cursor-pointer"
+          >
+            Surat Misi Queue ({missions.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subMode === "new"}
+            data-active={subMode === "new"}
+            onClick={() => setSubMode("new")}
+            className="p-seg-tab cursor-pointer"
+          >
+            + Input Client PO (Surat Misi)
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenPurchasing}
+          className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+        >
+          <span>Open Purchasing PO Supplier</span>
+          <ArrowRight size={12} weight="bold" aria-hidden="true" />
+        </button>
+      </div>
+
+      {statusNotice && (
+        <div
+          role="status"
+          className="p-t12 flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          style={{
+            borderRadius: "12px",
+            backgroundColor: "var(--p-status-ok-bg)",
+            border: "1px solid var(--p-status-ok-border)",
+            color: "var(--p-status-ok-text)",
+          }}
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle size={16} weight="fill" aria-hidden="true" />
+            <span>{statusNotice.text}</span>
+          </span>
+          <div className="flex items-center gap-2">
+            {statusNotice.showPurchasingShortcut && (
+              <button
+                type="button"
+                onClick={onOpenPurchasing}
+                className="p-btn-sm cursor-pointer"
+              >
+                Go to Purchasing
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStatusNotice(null)}
+              aria-label="Dismiss notification"
+              className="p-muted hover:text-inherit"
+            >
+              <X size={14} weight="bold" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {subMode === "new" ? (
+        <form
+          ref={formRef}
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit(true);
+          }}
+          onKeyDown={handleKeyDown}
+          onPointerDown={handlePointerDown}
+          onChange={handleChange}
+          className="min-w-0 space-y-4"
+        >
+          {/* Top Action Bar */}
+          <div className="p-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ClipboardText
+                size={18}
+                className="p-ink shrink-0"
+                aria-hidden="true"
+              />
+              <span className="p-t14 p-ink font-semibold">
+                Surat Misi / Client PO Intake
+              </span>
+              <span className="p-badge-muted">Single Source of Truth</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSubmit(false)}
+                className="p-btn-discard cursor-pointer"
+              >
+                Save as Draft
+              </button>
+              <m.button
+                type="submit"
+                whileTap={{ scale: 0.97 }}
+                className="p-btn-save cursor-pointer"
+              >
+                <Check size={14} weight="bold" aria-hidden="true" />
+                <span>Save &amp; Taken (Check Stock)</span>
+              </m.button>
+            </div>
+          </div>
+
+          {errorMessage && (
+            <div
+              role="alert"
+              className="p-t12 flex items-center gap-2.5 px-4 py-3"
+              style={{
+                borderRadius: "12px",
+                backgroundColor: "var(--p-heat-1)",
+                border: "1px solid var(--p-bar-hover-stripe)",
+                color: "var(--p-accent-hover)",
+              }}
+            >
+              <WarningCircle size={17} weight="fill" aria-hidden="true" />
+              <span className="font-medium">{errorMessage}</span>
+            </div>
+          )}
+
+          {/* Header Client PO Metadata */}
+          <section
+            aria-label="Surat Misi Client PO header"
+            className="p-card p-5 sm:p-6"
+          >
+            <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 md:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="sm-client-po"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Client PO Number
+                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
+                    *
+                  </span>
+                </label>
+                <input
+                  id="sm-client-po"
+                  type="text"
+                  data-required-field="true"
+                  value={draft.clientPoNo}
+                  onChange={(e) => updateHeader("clientPoNo", e.target.value)}
+                  placeholder="e.g. PO-CLIENT-2026-089"
+                  className="p-field-pill tabular-nums"
+                />
+                <p className="p-t11 p-muted mt-1.5">
+                  Used to tag &amp; lock Reserved Stock in warehouse exclusively for this Client PO.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-po-file"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Upload Client PO Document{" "}
+                  <span className="p-t10 p-muted font-normal">(Optional)</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="sm-po-file"
+                    className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                  >
+                    <UploadSimple size={13} weight="bold" aria-hidden="true" />
+                    <span>Attach File</span>
+                  </label>
+                  <input
+                    id="sm-po-file"
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={handleAttachmentChange}
+                    className="sr-only"
+                  />
+                  <span className="p-t11 p-muted truncate">
+                    {draft.clientPoAttachmentName || "PDF / Image scan of Client PO"}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-customer"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Client / Customer Name
+                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
+                    *
+                  </span>
+                </label>
+                <input
+                  id="sm-customer"
+                  type="text"
+                  data-required-field="true"
+                  value={draft.clientName}
+                  onChange={(e) => updateHeader("clientName", e.target.value)}
+                  placeholder="e.g. INDONESIA COMNET PLUS, PT"
+                  className="p-field-pill"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-salesperson"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Assigned Salesperson
+                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
+                    *
+                  </span>
+                </label>
+                <select
+                  id="sm-salesperson"
+                  data-required-field="true"
+                  value={draft.salesPerson}
+                  onChange={(e) => updateHeader("salesPerson", e.target.value)}
+                  className="p-field-pill"
+                >
+                  {salesChoices.map((rep) => (
+                    <option key={rep} value={rep}>
+                      {rep}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="sm-division"
+                    className="p-t12 p-ink mb-1.5 block font-semibold"
+                  >
+                    Division
+                  </label>
+                  <select
+                    id="sm-division"
+                    value={draft.division}
+                    onChange={(e) =>
+                      updateHeader("division", e.target.value as DivisionCode)
+                    }
+                    className="p-field-pill"
+                  >
+                    <option value="ICT">ICT</option>
+                    <option value="MS">MS (Managed Service)</option>
+                    <option value="FOA">FOA</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="sm-date"
+                    className="p-t12 p-ink mb-1.5 block font-semibold"
+                  >
+                    Request Date
+                  </label>
+                  <input
+                    id="sm-date"
+                    type="date"
+                    value={draft.requestDate}
+                    onChange={(e) => updateHeader("requestDate", e.target.value)}
+                    className="p-field-pill tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="sm-project"
+                    className="p-t12 p-ink mb-1.5 block font-semibold"
+                  >
+                    Project Name
+                  </label>
+                  <input
+                    id="sm-project"
+                    type="text"
+                    value={draft.projectName}
+                    onChange={(e) => updateHeader("projectName", e.target.value)}
+                    placeholder="e.g. Pengadaan Switch & Instalasi"
+                    className="p-field-pill"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="sm-deadline"
+                    className="p-t12 p-ink mb-1.5 block font-semibold"
+                  >
+                    Target Deadline
+                  </label>
+                  <input
+                    id="sm-deadline"
+                    type="date"
+                    value={draft.targetDeadline}
+                    onChange={(e) =>
+                      updateHeader("targetDeadline", e.target.value)
+                    }
+                    className="p-field-pill tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-site"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Project Site / Location
+                </label>
+                <input
+                  id="sm-site"
+                  type="text"
+                  value={draft.projectSite}
+                  onChange={(e) => updateHeader("projectSite", e.target.value)}
+                  placeholder="Optional site address or branch..."
+                  className="p-field-pill"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-notes"
+                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                >
+                  Project Notes
+                </label>
+                <input
+                  id="sm-notes"
+                  type="text"
+                  value={draft.notes}
+                  onChange={(e) => updateHeader("notes", e.target.value)}
+                  placeholder="Scope notes, delivery instructions..."
+                  className="p-field-pill"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Goods & Service Lines */}
+          <section
+            aria-label="Requested goods and services"
+            className="p-card min-w-0 overflow-hidden p-5 sm:p-6"
+          >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="p-t14 p-ink font-semibold">
+                  Requested Goods &amp; Services ({draft.lines.length})
+                </h2>
+                <p className="p-t11 p-muted mt-0.5">
+                  When Taken, available Goods are reserved exclusively for this PO Client; missing qty auto-triggers a Draft PO Request in Purchasing.
+                </p>
+              </div>
+            </div>
+
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
+                <thead>
+                  <tr
+                    className="p-table-head border-b"
+                    style={{ borderColor: "var(--p-border)" }}
+                  >
+                    <th className="w-[108px] px-2.5 py-2.5 font-medium">Type</th>
+                    <th className="w-[240px] px-2.5 py-2.5 font-medium">
+                      Item / Service Name
+                    </th>
+                    <th className="w-[120px] px-2.5 py-2.5 font-medium">SKU</th>
+                    <th className="w-[90px] px-2.5 py-2.5 font-medium">Qty</th>
+                    <th className="w-[105px] px-2.5 py-2.5 font-medium">UoM</th>
+                    <th className="w-[145px] px-2.5 py-2.5 text-right font-medium">
+                      Sell Unit Price
+                    </th>
+                    <th className="w-[155px] px-2.5 py-2.5 font-medium">
+                      Warehouse Check
+                    </th>
+                    <th className="w-[46px] px-1 py-2.5 text-center font-medium">
+                      <span className="sr-only">Delete</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="p-table-body">
+                  {draft.lines.map((line) => {
+                    const availQty =
+                      line.kind === "goods"
+                        ? getAvailableWarehouseQty(line.itemName, line.sku ?? "")
+                        : 0;
+                    const catalogMatch = catalogItems.find(
+                      (c) =>
+                        c.itemName.toUpperCase() ===
+                        line.itemName.trim().toUpperCase()
+                    );
+                    const shortfall =
+                      line.kind === "goods"
+                        ? Math.max(0, line.qtyRequested - availQty)
+                        : 0;
+
+                    return (
+                      <tr key={line.id}>
+                        <td className="px-2 py-2.5 align-top">
+                          <select
+                            aria-label="Line item type"
+                            value={line.kind}
+                            onChange={(e) =>
+                              updateLine(line.id, {
+                                kind: e.target.value as MissionLineKind,
+                              })
+                            }
+                            className="p-cell-pill"
+                          >
+                            {MISSION_LINE_KIND.map((k) => (
+                              <option key={k} value={k}>
+                                {k === "goods" ? "Goods" : "Service"}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <input
+                            type="text"
+                            list={
+                              line.kind === "goods"
+                                ? "sm-catalog-items"
+                                : undefined
+                            }
+                            aria-label="Requested item or service name"
+                            data-required-field="true"
+                            value={line.itemName}
+                            onChange={(e) => {
+                              const nextName = e.target.value;
+                              const match = catalogItems.find(
+                                (c) =>
+                                  c.itemName.toUpperCase() ===
+                                  nextName.trim().toUpperCase()
+                              );
+                              updateLine(line.id, {
+                                itemName: nextName,
+                                sku: match?.sku || line.sku,
+                                uom: match?.uom || line.uom,
+                              });
+                            }}
+                            placeholder={
+                              line.kind === "goods"
+                                ? "Pick warehouse item or type new..."
+                                : "e.g. Jasa Instalasi & Konfigurasi"
+                            }
+                            className="p-cell-pill"
+                          />
+                          {catalogMatch && line.kind === "goods" && (
+                            <span className="p-t10 p-muted mt-0.5 block">
+                              Matched warehouse SKU {catalogMatch.sku || "—"}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <input
+                            type="text"
+                            aria-label="SKU"
+                            value={line.sku ?? ""}
+                            onChange={(e) =>
+                              updateLine(line.id, { sku: e.target.value })
+                            }
+                            placeholder={
+                              line.kind === "service" ? "SVC" : "Optional SKU"
+                            }
+                            className="p-cell-pill"
+                          />
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <input
+                            type="number"
+                            min={1}
+                            aria-label="Requested quantity"
+                            value={line.qtyRequested}
+                            onChange={(e) =>
+                              updateLine(line.id, {
+                                qtyRequested: Math.max(
+                                  1,
+                                  Number(e.target.value) || 1
+                                ),
+                              })
+                            }
+                            className="p-cell-pill tabular-nums"
+                          />
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <select
+                            aria-label="Unit of Measure"
+                            value={line.uom}
+                            onChange={(e) =>
+                              updateLine(line.id, { uom: e.target.value })
+                            }
+                            className="p-cell-pill"
+                          >
+                            {UOM_OPTIONS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label="Unit sell price"
+                            value={line.unitSellPrice}
+                            onChange={(e) =>
+                              updateLine(line.id, {
+                                unitSellPrice: Math.max(
+                                  0,
+                                  Number(e.target.value) || 0
+                                ),
+                              })
+                            }
+                            placeholder="0"
+                            className="p-cell-pill text-right tabular-nums"
+                          />
+                        </td>
+
+                        <td className="px-2 py-3 align-top">
+                          {line.kind === "service" ? (
+                            <span className="p-badge-muted">No stock needed</span>
+                          ) : !line.itemName.trim() ? (
+                            <span className="p-t11 p-muted">Enter item</span>
+                          ) : shortfall === 0 ? (
+                            <span className="p-badge-ok">
+                              Ready ({availQty} avail)
+                            </span>
+                          ) : availQty > 0 ? (
+                            <span className="p-badge-warn">
+                              {availQty} avail · {shortfall} PO Req
+                            </span>
+                          ) : (
+                            <span className="p-badge-warn">
+                              0 stock · {shortfall} PO Req
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-1 py-2.5 text-center align-top">
+                          <button
+                            type="button"
+                            disabled={draft.lines.length <= 1}
+                            onClick={() => handleRemoveLine(line.id)}
+                            aria-label="Remove line"
+                            className="p-muted inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:text-inherit disabled:opacity-30"
+                          >
+                            <Trash size={14} aria-hidden="true" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              <datalist id="sm-catalog-items">
+                {catalogItems.map((c) => (
+                  <option
+                    key={c.itemName}
+                    value={c.itemName}
+                    label={`${c.availableQty} ${c.uom} available`}
+                  />
+                ))}
+              </datalist>
+            </div>
+
+            <div
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAddLine("goods")}
+                  className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                >
+                  <Plus size={12} weight="bold" aria-hidden="true" />
+                  <span>Add Goods</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddLine("service")}
+                  className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                >
+                  <Wrench size={12} weight="bold" aria-hidden="true" />
+                  <span>Add Service</span>
+                </button>
+              </div>
+
+              <span className="p-t13 p-ink font-semibold tabular-nums">
+                Estimated Value:{" "}
+                {formatIdr(
+                  draft.lines.reduce(
+                    (s, l) => s + l.qtyRequested * l.unitSellPrice,
+                    0
+                  )
+                )}
+              </span>
+            </div>
+          </section>
+        </form>
+      ) : (
+        <div className="space-y-4">
+          {/* Queue Filters */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
+              <MagnifyingGlass
+                size={15}
+                className="p-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search Surat Misi, Client PO, customer, or item..."
+                aria-label="Search order requests"
+                className="p-t13 p-ink w-full border py-2 pr-3 pl-9 focus:outline-none"
+                style={{
+                  borderRadius: "9999px",
+                  borderColor: "var(--p-border)",
+                  backgroundColor: "var(--p-surface)",
+                }}
+              />
+            </div>
+
+            <div
+              className="p-filter-group flex-wrap"
+              role="group"
+              aria-label="Filter Surat Misi status"
+            >
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "draft", label: "Draft" },
+                  { id: "waiting_procurement", label: "Procurement" },
+                  { id: "ready_to_install", label: "Ready" },
+                  { id: "on_progress", label: "Progress" },
+                  { id: "completed", label: "Completed" },
+                  { id: "invoiced", label: "Invoiced" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-active={statusFilter === opt.id}
+                  onClick={() => setStatusFilter(opt.id)}
+                  className="p-filter-pill cursor-pointer"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredMissions.length === 0 ? (
+            <div className="p-card p-8 text-center">
+              <ClipboardText
+                size={28}
+                className="p-muted mx-auto"
+                aria-hidden="true"
+              />
+              <p className="p-t14 p-ink mt-3 font-semibold">
+                No Surat Misi (Order Request) yet
+              </p>
+              <p className="p-t12 p-muted mt-1">
+                Record incoming Client POs here to reserve inventory stock, trigger Draft PO Requests for shortfall items, and convert completed orders into Invoices.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSubMode("new")}
+                className="p-btn-save mt-4 inline-flex cursor-pointer"
+              >
+                <Plus size={14} weight="bold" aria-hidden="true" />
+                <span>Input First Client PO</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredMissions.map((mission) => {
+                const statusMeta = getMissionStatusMeta(mission.status);
+                const estTotal = mission.lines.reduce(
+                  (s, l) => s + l.qtyRequested * l.unitSellPrice,
+                  0
+                );
+
+                return (
+                  <article
+                    key={mission.id}
+                    className="p-card space-y-3 p-5"
+                    aria-label={`Surat Misi ${mission.missionNo}`}
+                  >
+<div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="p-t14 p-ink font-semibold tabular-nums">
+                            {mission.missionNo}
+                          </span>
+                          <span className={statusMeta.badgeClass}>
+                            {statusMeta.label}
+                          </span>
+                          <span className="p-chip">{mission.division}</span>
+                          {mission.clientPoAttachmentName && (
+                            <span
+                              className="p-chip inline-flex items-center gap-1"
+                              title={mission.clientPoAttachmentName}
+                            >
+                              <FileText size={11} aria-hidden="true" />
+                              <span>PO File</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="p-t13 p-ink font-medium">
+                          {mission.clientName}
+                          {mission.projectName ? (
+                            <span className="p-muted font-normal">
+                              {" "}
+                              · {mission.projectName}
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            <Tag size={11} aria-hidden="true" />
+                            <span>{mission.clientPoNo}</span>
+                          </span>
+                          <span>·</span>
+                          <span>{mission.salesPerson}</span>
+                          <span>·</span>
+                          <span>
+                            {mission.requestDate}
+                            {mission.targetDeadline
+                              ? ` → ${mission.targetDeadline}`
+                              : ""}
+                          </span>
+                          {estTotal > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="p-ink font-medium">
+                                {formatIdr(estTotal)}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {/* Contextual Stage Action */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {mission.status === "draft" && (
+                          <button
+                            type="button"
+                            onClick={() => handleTakeExisting(mission)}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Check size={14} weight="bold" aria-hidden="true" />
+                            <span>Approve / Taken</span>
+                          </button>
+                        )}
+                        {mission.status === "waiting_procurement" && (
+                          <button
+                            type="button"
+                            onClick={onOpenPurchasing}
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                          >
+                            <span>Check Purchasing PO</span>
+                            <ArrowRight size={12} aria-hidden="true" />
+                          </button>
+                        )}
+                        {mission.status === "ready_to_install" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAdvanceStatus(mission.id, "on_progress")
+                            }
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Play size={13} weight="fill" aria-hidden="true" />
+                            <span>Start Progress</span>
+                          </button>
+                        )}
+                        {mission.status === "on_progress" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAdvanceStatus(mission.id, "completed")
+                            }
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <CheckCircle
+                              size={14}
+                              weight="fill"
+                              aria-hidden="true"
+                            />
+                            <span>Mark Completed</span>
+                          </button>
+                        )}
+                        {mission.status === "completed" && (
+                          <button
+                            type="button"
+                            onClick={() => onConvertToInvoice(mission)}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Receipt size={14} weight="bold" aria-hidden="true" />
+                            <span>Convert to Invoice</span>
+                          </button>
+                        )}
+                        {mission.status === "invoiced" &&
+                          mission.convertedInvoiceNo && (
+                            <span className="p-badge-ok tabular-nums">
+                              Invoice: {mission.convertedInvoiceNo}
+                            </span>
+                          )}
+                      </div>
+                    </div>
+
+                    {/* Lifecycle Stepper */}
+                    <div
+                      className="grid grid-cols-3 gap-1.5 rounded-xl border px-3 py-2 sm:grid-cols-6"
+                      style={{
+                        borderColor: "var(--p-border)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      {PROGRESS_STEPS.map((st, idx) => {
+                        const reached = idx + 1 <= statusMeta.stepIndex;
+                        return (
+                          <div
+                            key={st.key}
+                            className="flex items-center gap-1.5"
+                          >
+                            <span
+                              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+                              style={{
+                                backgroundColor: reached
+                                  ? "var(--p-ink)"
+                                  : "var(--p-border)",
+                                color: reached
+                                  ? "var(--p-surface)"
+                                  : "var(--p-muted)",
+                              }}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span
+                              className={`p-t11 truncate ${
+                                reached ? "p-ink font-medium" : "p-muted"
+                              }`}
+                            >
+                              {st.short}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Line Items Allocation Breakdown */}
+                    <div className="flex flex-wrap gap-2">
+                      {mission.lines.map((line) => (
+                        <div
+                          key={line.id}
+                          className="p-t11 flex items-center gap-2 rounded-xl border px-3 py-1.5"
+                          style={{ borderColor: "var(--p-border)" }}
+                        >
+                          {line.kind === "goods" ? (
+                            <Package
+                              size={13}
+                              className="p-muted shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Wrench
+                              size={13}
+                              className="p-muted shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="p-ink font-medium">
+                            {line.itemName} ({line.qtyRequested} {line.uom})
+                          </span>
+                          {line.kind === "goods" &&
+                            mission.status !== "draft" && (
+                              <span
+                                className={
+                                  (line.qtyShortfall ?? 0) > 0
+                                    ? "p-badge-warn"
+                                    : "p-badge-ok"
+                                }
+                              >
+                                {(line.qtyShortfall ?? 0) > 0
+                                  ? `Reserved ${line.qtyReserved ?? 0} · Need PO ${line.qtyShortfall}`
+                                  : `Reserved ${line.qtyReserved ?? line.qtyRequested}`}
+                              </span>
+                            )}
+                          {line.kind === "service" && (
+                            <span className="p-badge-muted">Service</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

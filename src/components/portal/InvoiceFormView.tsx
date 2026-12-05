@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import {
   Check,
+  ClipboardText,
   Info,
   Minus,
   Plus,
@@ -26,7 +27,9 @@ import {
   type InvoiceLineDraft,
   type PortalData,
 } from "@/lib/portal/data";
+import { type MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
+  doesLotMatchItem,
   formatInventoryLotPickerLabel,
   type InventoryLot,
 } from "@/lib/portal/purchasing-inventory";
@@ -38,6 +41,8 @@ interface InvoiceFormViewProps {
   data: PortalData;
   inventoryLots?: InventoryLot[];
   preselectedLot?: InventoryLot | null;
+  completedMissions?: MissionOrderRecord[];
+  preselectedMission?: MissionOrderRecord | null;
   onSaveDraft: (draft: InvoiceDraft) => void;
   onDiscard: () => void;
 }
@@ -77,13 +82,129 @@ function createEmptyLine(index: number): InvoiceLineDraft {
   };
 }
 
-function createInitialDraft(
-  defaultSalesperson: string,
-  preselectedLot?: InventoryLot | null
+function createDraftFromMission(
+  mission: MissionOrderRecord,
+  lots: readonly InventoryLot[],
+  defaultSalesperson: string
 ): InvoiceDraft {
   const today = getTodayIso();
+  const reservedForMission = lots.filter(
+    (lot) =>
+      lot.source === "po" &&
+      lot.allocationStatus === "reserved" &&
+      lot.reservedMissionId === mission.id &&
+      lot.remainingQty > 0
+  );
+  const poolQtyByLot = new Map(
+    reservedForMission.map((lot) => [lot.id, lot.remainingQty])
+  );
+
+  const generatedLines: InvoiceLineDraft[] = [];
+
+  for (const mLine of mission.lines) {
+    if (mLine.kind === "service") {
+      generatedLines.push({
+        id: `inv-line-${Date.now()}-${generatedLines.length + 1}`,
+        product: mLine.itemName,
+        description: mission.projectName || "Project Installation / Service",
+        account: ACCOUNT_OPTIONS[0],
+        analyticAccount: mission.division,
+        analyticTags: mission.projectSite ? [mission.projectSite] : [],
+        quantity: mLine.qtyRequested,
+        uom: mLine.uom,
+        unitPrice: Math.max(1, mLine.unitSellPrice || 1),
+        discountPercent: 0,
+        taxes: ["PPN 11%"],
+      });
+      continue;
+    }
+
+    // Consume matching reserved stock lots (supports split arrivals across multiple POs)
+    let remainingToAssign = mLine.qtyRequested;
+    for (const lot of reservedForMission) {
+      if (remainingToAssign <= 0) break;
+      const leftInLot = poolQtyByLot.get(lot.id) ?? 0;
+      if (leftInLot <= 0) continue;
+      if (!doesLotMatchItem(lot, mLine.itemName, mLine.sku)) continue;
+
+      const take = Math.min(leftInLot, remainingToAssign);
+      poolQtyByLot.set(lot.id, leftInLot - take);
+      remainingToAssign -= take;
+
+      generatedLines.push({
+        id: `inv-line-${Date.now()}-${generatedLines.length + 1}`,
+        inventoryLotId: lot.id,
+        supplierName: lot.supplier,
+        buyUnitPrice: lot.buyUnitPrice,
+        product: lot.itemName,
+        description: `Reserved · PO Client ${mission.clientPoNo}`,
+        account: ACCOUNT_OPTIONS[0],
+        analyticAccount: mission.division,
+        analyticTags: mission.projectSite ? [mission.projectSite] : [],
+        quantity: take,
+        uom: lot.uom,
+        unitPrice: Math.max(
+          1,
+          mLine.unitSellPrice > 0 ? mLine.unitSellPrice : lot.buyUnitPrice
+        ),
+        discountPercent: 0,
+        taxes: ["PPN 11%"],
+      });
+    }
+
+    if (remainingToAssign > 0) {
+      generatedLines.push({
+        id: `inv-line-${Date.now()}-${generatedLines.length + 1}`,
+        product: mLine.itemName,
+        description: `PO Client ${mission.clientPoNo}`,
+        account: ACCOUNT_OPTIONS[0],
+        analyticAccount: mission.division,
+        analyticTags: mission.projectSite ? [mission.projectSite] : [],
+        quantity: remainingToAssign,
+        uom: mLine.uom,
+        unitPrice: Math.max(1, mLine.unitSellPrice || 1),
+        discountPercent: 0,
+        taxes: ["PPN 11%"],
+      });
+    }
+  }
+
+  return {
+    customer: mission.clientName,
+    paymentTerms: "30 Days",
+    noFakturPajak: "",
+    tglFakturPajak: "",
+    invoiceDate: today,
+    dueDate: addDaysToIso(today, 30),
+    salesperson: mission.salesPerson || defaultSalesperson,
+    salesChannel: mission.division,
+    ttd: TTD_OPTIONS[0],
+    lines: generatedLines.length > 0 ? generatedLines : [createEmptyLine(1)],
+    reference: "",
+    journal: "Customer Invoices (IDR)",
+    paymentReference: `PO Client ${mission.clientPoNo}`,
+    internalNote: `Converted from ${mission.missionNo} (PO Client ${mission.clientPoNo})`,
+    missionOrderId: mission.id,
+    clientPoNo: mission.clientPoNo,
+  };
+}
+
+function createInitialDraft(
+  defaultSalesperson: string,
+  preselectedLot?: InventoryLot | null,
+  preselectedMission?: MissionOrderRecord | null,
+  inventoryLots: readonly InventoryLot[] = []
+): InvoiceDraft {
+  if (preselectedMission) {
+    return createDraftFromMission(
+      preselectedMission,
+      inventoryLots,
+      defaultSalesperson
+    );
+  }
+  const today = getTodayIso();
   const initialLine = createEmptyLine(1);
-  if (preselectedLot) {
+  if (preselectedLot && preselectedLot.allocationStatus !== "reserved") {
     initialLine.inventoryLotId = preselectedLot.id;
     initialLine.product = preselectedLot.itemName;
     initialLine.uom = preselectedLot.uom;
@@ -103,7 +224,9 @@ function createInitialDraft(
     dueDate: addDaysToIso(today, 30),
     salesperson: defaultSalesperson,
     salesChannel:
-      preselectedLot && preselectedLot.category !== "General"
+      preselectedLot &&
+      preselectedLot.allocationStatus !== "reserved" &&
+      preselectedLot.category !== "General"
         ? preselectedLot.category
         : SALES_CHANNEL_OPTIONS[0],
     ttd: TTD_OPTIONS[0],
@@ -112,6 +235,8 @@ function createInitialDraft(
     journal: "Customer Invoices (IDR)",
     paymentReference: "",
     internalNote: "",
+    missionOrderId: "",
+    clientPoNo: "",
   };
 }
 
@@ -149,6 +274,8 @@ export function InvoiceFormView({
   data,
   inventoryLots = [],
   preselectedLot = null,
+  completedMissions = [],
+  preselectedMission = null,
   onSaveDraft,
   onDiscard,
 }: InvoiceFormViewProps) {
@@ -162,17 +289,33 @@ export function InvoiceFormView({
     return Array.from(list).sort((a, b) => a.localeCompare(b));
   }, [options.salespersons]);
 
+  const [draft, setDraft] = useState<InvoiceDraft>(() =>
+    createInitialDraft(
+      salespersonChoices[0] ?? "Bono",
+      preselectedLot,
+      preselectedMission,
+      inventoryLots
+    )
+  );
+
+  // Reserved stock is strictly locked to its matching Client PO / Surat Misi
   const availableLots = useMemo(
-    () => inventoryLots.filter((lot) => lot.source === "po" && lot.remainingQty > 0),
-    [inventoryLots]
+    () =>
+      inventoryLots.filter((lot) => {
+        if (lot.source !== "po" || lot.remainingQty <= 0) return false;
+        if (lot.allocationStatus === "reserved") {
+          return Boolean(
+            draft.missionOrderId &&
+              lot.reservedMissionId === draft.missionOrderId
+          );
+        }
+        return true;
+      }),
+    [inventoryLots, draft.missionOrderId]
   );
   const lotById = useMemo(
     () => new Map(inventoryLots.map((lot) => [lot.id, lot])),
     [inventoryLots]
-  );
-
-  const [draft, setDraft] = useState<InvoiceDraft>(() =>
-    createInitialDraft(salespersonChoices[0] ?? "Bono", preselectedLot)
   );
   const [activeTab, setActiveTab] = useState<"lines" | "other">("lines");
   const [manualModeByRow, setManualModeByRow] = useState<Record<string, boolean>>({});
@@ -327,7 +470,18 @@ export function InvoiceFormView({
     }
     for (const [lotId, reqQty] of requestedByLot.entries()) {
       const lot = lotById.get(lotId);
-      if (lot && reqQty > lot.remainingQty) {
+      if (!lot) continue;
+      if (
+        lot.allocationStatus === "reserved" &&
+        (!parsed.data.missionOrderId ||
+          lot.reservedMissionId !== parsed.data.missionOrderId)
+      ) {
+        setErrorMessage(
+          `Stock batch "${lot.itemName}" is Reserved for PO Client ${lot.reservedForClientPoNo} and cannot be used for another invoice.`
+        );
+        return;
+      }
+      if (reqQty > lot.remainingQty) {
         setErrorMessage(
           `Total quantity (${reqQty} ${lot.uom}) for "${lot.itemName}" exceeds remaining stock (${lot.remainingQty} ${lot.uom}).`
         );
@@ -360,7 +514,13 @@ export function InvoiceFormView({
           <span className="p-t14 p-ink font-semibold">
             Customer Invoices / New
           </span>
-          <span className="p-badge-muted">Draft Invoice</span>
+          {draft.missionOrderId ? (
+            <span className="p-badge-ok tabular-nums">
+              From Surat Misi · PO Client {draft.clientPoNo}
+            </span>
+          ) : (
+            <span className="p-badge-muted">Direct / Draft Invoice</span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -397,6 +557,72 @@ export function InvoiceFormView({
           <WarningCircle size={17} weight="fill" aria-hidden="true" />
           <span className="font-medium">{errorMessage}</span>
         </div>
+      )}
+
+      {(completedMissions.length > 0 || Boolean(draft.missionOrderId)) && (
+        <section
+          aria-label="Surat Misi invoice conversion source"
+          className="p-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+        >
+          <div className="flex items-center gap-2.5">
+            <ClipboardText size={17} className="p-ink shrink-0" aria-hidden="true" />
+            <div>
+              <p className="p-t12 p-ink font-semibold">
+                Convert from Completed Surat Misi (Order Request)
+              </p>
+              <p className="p-t11 p-muted">
+                Unlocks &amp; pre-fills Reserved Stock tagged to the selected Client PO.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="inv-mission-source">
+              Select Completed Surat Misi
+            </label>
+            <select
+              id="inv-mission-source"
+              value={draft.missionOrderId ?? ""}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setErrorMessage(null);
+                setManualModeByRow({});
+                if (!nextId) {
+                  setDraft(
+                    createInitialDraft(salespersonChoices[0] ?? "Bono")
+                  );
+                  return;
+                }
+                const picked = completedMissions.find((m) => m.id === nextId);
+                if (picked) {
+                  setDraft(
+                    createDraftFromMission(
+                      picked,
+                      inventoryLots,
+                      salespersonChoices[0] ?? "Bono"
+                    )
+                  );
+                }
+              }}
+              className="p-t12 p-ink min-w-[260px] cursor-pointer rounded-full border px-3.5 py-1.5 font-medium focus:outline-none"
+              style={{
+                borderColor: draft.missionOrderId
+                  ? "var(--p-status-ok-border)"
+                  : "var(--p-border)",
+                backgroundColor: "var(--p-surface-subtle)",
+              }}
+            >
+              <option value="">
+                Direct / Manual Invoice (Free Available Stock Only)
+              </option>
+              {completedMissions.map((mItem) => (
+                <option key={mItem.id} value={mItem.id}>
+                  {mItem.missionNo} · PO {mItem.clientPoNo} · {mItem.clientName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
       )}
 
       {/* Row-aligned 2-Column Header Form Card so every left/right dropdown & input aligns horizontally */}

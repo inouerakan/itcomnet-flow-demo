@@ -54,11 +54,13 @@ describe("Portal Sales Recap & Fleet Data", () => {
   it("computes sales leaderboard, clients, and fleet summary", () => {
     const leaderboard = computeSalesLeaderboard(data);
     expect(leaderboard).toHaveLength(5);
-    const firstLeader = leaderboard[0];
-    const lastLeader = leaderboard[4];
-    expect(firstLeader?.achievedNettSales ?? 0).toBeGreaterThanOrEqual(
-      lastLeader?.achievedNettSales ?? 0
-    );
+    for (let i = 1; i < leaderboard.length; i += 1) {
+      expect(leaderboard[i - 1]!.ytdProgress).toBeGreaterThanOrEqual(
+        leaderboard[i]!.ytdProgress
+      );
+    }
+    expect(leaderboard[0]?.salesPerson).toBe("Luthfi Humaidi A., S.T");
+    expect(leaderboard[1]?.salesPerson).toBe("Ronald Prakoso Putra");
 
     const clients = computeClientSummary(data.invoices);
     expect(clients.length).toBeGreaterThan(5);
@@ -307,5 +309,74 @@ describe("Portal Sales Recap & Fleet Data", () => {
       11_100_000,
       5_000_000,
     ]);
+  });
+
+  it("filters dashboard metrics and leaderboard accurately using PeriodScope presets and custom date range", () => {
+    const q1 = computeDashboardMetrics(data, "ALL", { preset: "q1" });
+    expect(q1.activeMonthLabel).toBe("Q1 2026 (Jan–Mar)");
+    expect(q1.annualTarget).toBe(3_000_000_000);
+    expect(
+      q1.filteredInvoices.every(
+        (i) => i.invDate >= "2026-01-01" && i.invDate <= "2026-03-31"
+      )
+    ).toBe(true);
+
+    const customScope = computeSalesLeaderboard(data, {
+      preset: "custom",
+      startDate: "2026-04-01",
+      endDate: "2026-05-31",
+    });
+    expect(customScope).toHaveLength(5);
+    // 2 months covered (Apr + May): monthlyTarget * 2
+    const foaRow = customScope.find((r) => r.product === "FOA");
+    expect(foaRow?.ytdTarget).toBe(700_000_000);
+    for (let i = 1; i < customScope.length; i += 1) {
+      expect(customScope[i - 1]!.ytdProgress).toBeGreaterThanOrEqual(
+        customScope[i]!.ytdProgress
+      );
+    }
+  });
+
+  it("scopes activity chart bars and heatmap columns to Q4, month (daily), and custom ranges", () => {
+    const q4 = computeDashboardMetrics(data, "ALL", { preset: "q4" });
+    expect(q4.scopedGranularity).toBe("month");
+    expect(q4.scopedBars.map((b) => b.label)).toEqual(["Oct", "Nov", "Dec"]);
+    expect(q4.heatmapColumns).toEqual(["Oct", "Nov", "Dec"]);
+
+    const octDaily = computeDashboardMetrics(data, "ALL", {
+      preset: "month",
+      monthKey: "2026-10",
+    });
+    expect(octDaily.scopedGranularity).toBe("day");
+    expect(octDaily.scopedBars).toHaveLength(31);
+    expect(octDaily.scopedBars[0]?.key).toBe("2026-10-01");
+    expect(octDaily.scopedBars[30]?.key).toBe("2026-10-31");
+    expect(octDaily.heatmapColumns).toHaveLength(5);
+
+    const weekCustom = computeSalesPersonDetail(data, "Luthfi Humaidi A., S.T", {
+      preset: "custom",
+      startDate: "2026-10-01",
+      endDate: "2026-10-07",
+    });
+    expect(weekCustom.scopedGranularity).toBe("day");
+    expect(weekCustom.scopedBars).toHaveLength(7);
+    expect(weekCustom.targetForScope).toBe(350_000_000);
+
+    const multiMonthSales = computeSalesPersonDetail(
+      data,
+      "Luthfi Humaidi A., S.T",
+      {
+        preset: "custom",
+        startDate: "2026-03-01",
+        endDate: "2026-05-31",
+      }
+    );
+    expect(multiMonthSales.scopedGranularity).toBe("month");
+    expect(multiMonthSales.scopedBars.map((b) => b.label)).toEqual([
+      "Mar",
+      "Apr",
+      "May",
+    ]);
+    expect(multiMonthSales.targetForScope).toBe(1_050_000_000);
   });
 });

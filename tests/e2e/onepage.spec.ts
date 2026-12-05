@@ -67,21 +67,31 @@ test.describe("halaman tunggal", () => {
     await context.close();
   });
 
-  test("logo perusahaan dan nama PT. ITCOM NET INDOHADETAMA tampil di semua ukuran termasuk mobile", async ({ page }) => {
+  test("logo perusahaan dan nama PT. ITCOM NET INDOHADETAMA tampil di semua ukuran termasuk mobile", async ({ page, viewport }) => {
     await page.goto("/");
     const banner = page.getByRole("banner");
     const home = banner.getByRole("link", { name: /PT\. ITCOM NET INDOHADETAMA/ });
-    const menuBtn = banner.getByRole("button", { name: "Menu" });
     await expect(home).toBeVisible();
     await expect(home.locator("img")).toHaveAttribute("src", /itcom-logo/);
     const nameEl = banner.getByText("PT. ITCOM NET INDOHADETAMA");
     await expect(nameEl).toBeVisible();
 
     const homeBox = await home.boundingBox();
-    const menuBox = await menuBtn.boundingBox();
     expect(homeBox).not.toBeNull();
-    expect(menuBox).not.toBeNull();
-    expect((homeBox?.x ?? 0) + (homeBox?.width ?? 0)).toBeLessThanOrEqual((menuBox?.x ?? 0) + 1);
+
+    if ((viewport?.width ?? 0) >= 1024) {
+      const nav = banner.getByRole("navigation", { name: "Site navigation" });
+      await expect(nav).toBeVisible();
+      const navBox = await nav.boundingBox();
+      expect(navBox).not.toBeNull();
+      expect((homeBox?.x ?? 0) + (homeBox?.width ?? 0)).toBeLessThanOrEqual((navBox?.x ?? 0) + 1);
+    } else {
+      const menuBtn = banner.getByRole("button", { name: "Menu" });
+      await expect(menuBtn).toBeVisible();
+      const menuBox = await menuBtn.boundingBox();
+      expect(menuBox).not.toBeNull();
+      expect((homeBox?.x ?? 0) + (homeBox?.width ?? 0)).toBeLessThanOrEqual((menuBox?.x ?? 0) + 1);
+    }
   });
 
   test("Experience & Partners: blok logo transparan tanpa latar putih dan tanpa border", async ({ page }) => {
@@ -120,12 +130,20 @@ test.describe("halaman tunggal", () => {
     expect(ruijie!.width).toBeGreaterThan(unv!.width);
   });
 
-  test("menu menggulir ke seksi, memperbarui hash, dan memindah fokus", async ({ page }) => {
+  test("menu menggulir ke seksi, memperbarui hash, dan memindah fokus", async ({ page, viewport }) => {
     await gotoSettled(page, "/");
     for (const id of ["experience", "about"] as const) {
-      await page.getByRole("button", { name: "Menu" }).click();
-      await page.getByRole("dialog").getByRole("link", { name: new RegExp(id, "i") }).click();
-      await expect(page.getByRole("dialog")).toBeHidden();
+      if ((viewport?.width ?? 0) >= 1024) {
+        await page
+          .getByRole("banner")
+          .getByRole("navigation", { name: "Site navigation" })
+          .getByRole("link", { name: new RegExp(id, "i") })
+          .click();
+      } else {
+        await page.getByRole("button", { name: "Menu" }).click();
+        await page.getByRole("dialog").getByRole("link", { name: new RegExp(id, "i") }).click();
+        await expect(page.getByRole("dialog")).toBeHidden();
+      }
       await expect(page).toHaveURL(new RegExp(`#${id}$`));
       await expect(page.locator(`#${id}`)).toBeFocused();
       await expect

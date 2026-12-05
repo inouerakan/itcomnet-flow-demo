@@ -164,6 +164,153 @@ const MONTH_LABELS = [
   "Dec",
 ] as const;
 
+export type PeriodPreset =
+  | "all"
+  | "q1"
+  | "q2"
+  | "q3"
+  | "q4"
+  | "month"
+  | "custom";
+
+export interface PeriodScope {
+  preset: PeriodPreset;
+  monthKey?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+export const DEFAULT_PERIOD_SCOPE: PeriodScope = { preset: "all" };
+
+export function normalizePeriodInput(
+  input?: PeriodScope | string | null
+): PeriodScope {
+  if (!input) return DEFAULT_PERIOD_SCOPE;
+  if (typeof input === "string") {
+    return { preset: "month", monthKey: input };
+  }
+  return input;
+}
+
+export function matchesPeriodScope(
+  dateIso: string,
+  input?: PeriodScope | string | null
+): boolean {
+  const scope = normalizePeriodInput(input);
+  switch (scope.preset) {
+    case "all":
+      return true;
+    case "q1":
+      return dateIso >= "2026-01-01" && dateIso <= "2026-03-31";
+    case "q2":
+      return dateIso >= "2026-04-01" && dateIso <= "2026-06-30";
+    case "q3":
+      return dateIso >= "2026-07-01" && dateIso <= "2026-09-30";
+    case "q4":
+      return dateIso >= "2026-10-01" && dateIso <= "2026-12-31";
+    case "month":
+      return scope.monthKey ? dateIso.startsWith(scope.monthKey) : true;
+    case "custom": {
+      const start = scope.startDate?.trim();
+      const end = scope.endDate?.trim();
+      if (start && dateIso < start) return false;
+      if (end && dateIso > end) return false;
+      return true;
+    }
+  }
+}
+
+export function getTargetMonthsForScope(
+  input?: PeriodScope | string | null,
+  defaultAllMonths = 11
+): number {
+  const scope = normalizePeriodInput(input);
+  switch (scope.preset) {
+    case "all":
+      return defaultAllMonths;
+    case "q1":
+    case "q2":
+    case "q3":
+    case "q4":
+      return 3;
+    case "month":
+      return 1;
+    case "custom": {
+      const start = scope.startDate?.trim() || "2026-01-01";
+      const end = scope.endDate?.trim() || "2026-12-31";
+      const sYear = Number(start.slice(0, 4));
+      const sMonth = Number(start.slice(5, 7));
+      const eYear = Number(end.slice(0, 4));
+      const eMonth = Number(end.slice(5, 7));
+      if (
+        Number.isNaN(sYear) ||
+        Number.isNaN(sMonth) ||
+        Number.isNaN(eYear) ||
+        Number.isNaN(eMonth)
+      ) {
+        return defaultAllMonths;
+      }
+      const diff = (eYear - sYear) * 12 + (eMonth - sMonth) + 1;
+      return Math.min(12, Math.max(1, diff));
+    }
+  }
+}
+
+export function formatPeriodScopeLabel(
+  input?: PeriodScope | string | null
+): string | null {
+  const scope = normalizePeriodInput(input);
+  switch (scope.preset) {
+    case "all":
+      return null;
+    case "q1":
+      return "Q1 2026 (Jan–Mar)";
+    case "q2":
+      return "Q2 2026 (Apr–Jun)";
+    case "q3":
+      return "Q3 2026 (Jul–Sep)";
+    case "q4":
+      return "Q4 2026 (Oct–Dec)";
+    case "month": {
+      if (!scope.monthKey) return null;
+      const monthIdx = Number(scope.monthKey.slice(5, 7)) - 1;
+      const label = MONTH_LABELS[monthIdx];
+      return label ? `${label} ${scope.monthKey.slice(0, 4)}` : scope.monthKey;
+    }
+    case "custom": {
+      const start = scope.startDate?.trim() || "Start";
+      const end = scope.endDate?.trim() || "Now";
+      if (scope.startDate && scope.endDate && start === end) {
+        return start;
+      }
+      return `${start} → ${end}`;
+    }
+  }
+}
+
+export type ChartGranularity = "month" | "day";
+
+export interface PeriodBucketSpec {
+  key: string;
+  monthKey: string;
+  label: string;
+  fullLabel: string;
+  showTick: boolean;
+}
+
+export interface ScopedBarPoint {
+  key: string;
+  monthKey: string;
+  label: string;
+  fullLabel: string;
+  showTick: boolean;
+  nettSales: number;
+  totalPiutang: number;
+  totalDiterima: number;
+  invoiceCount: number;
+  isPeak: boolean;
+}
+
 export interface MonthlyBarPoint {
   monthIndex: number;
   monthKey: string;
@@ -207,10 +354,15 @@ export interface DashboardMetrics {
   monthlyBars: MonthlyBarPoint[];
   avgMonthlySales: number;
   peakMonthLabel: string;
+  scopedBars: ScopedBarPoint[];
+  scopedGranularity: ChartGranularity;
+  scopedAvgSales: number;
+  scopedPeakLabel: string;
   activeMonthLabel: string | null;
   dateRangeLabel: string;
   heatmapRows: HeatmapRow[];
   heatmapColumns: string[];
+  heatmapSubtitle: string;
   recentInvoices: InvoiceRecord[];
 }
 
@@ -222,6 +374,407 @@ const BI_MONTH_BUCKETS = [
   { label: "Sep-Oct", months: ["2026-09", "2026-10"] },
   { label: "Nov", months: ["2026-11", "2026-12"] },
 ] as const;
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseIsoUtc(iso: string): Date | null {
+  if (!ISO_DATE_RE.test(iso)) return null;
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7));
+  const d = Number(iso.slice(8, 10));
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== m - 1 ||
+    date.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return date;
+}
+
+function formatUtcIso(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function resolveDateRangeForScope(scope: PeriodScope): {
+  startIso: string;
+  endIso: string;
+} {
+  switch (scope.preset) {
+    case "all":
+      return { startIso: "2026-01-01", endIso: "2026-12-31" };
+    case "q1":
+      return { startIso: "2026-01-01", endIso: "2026-03-31" };
+    case "q2":
+      return { startIso: "2026-04-01", endIso: "2026-06-30" };
+    case "q3":
+      return { startIso: "2026-07-01", endIso: "2026-09-30" };
+    case "q4":
+      return { startIso: "2026-10-01", endIso: "2026-12-31" };
+    case "month": {
+      const mk =
+        scope.monthKey && /^\d{4}-\d{2}$/.test(scope.monthKey)
+          ? scope.monthKey
+          : "2026-01";
+      const y = Number(mk.slice(0, 4));
+      const m = Number(mk.slice(5, 7));
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      return {
+        startIso: `${mk}-01`,
+        endIso: `${mk}-${String(lastDay).padStart(2, "0")}`,
+      };
+    }
+    case "custom": {
+      const sRaw = scope.startDate?.trim() ?? "";
+      const eRaw = scope.endDate?.trim() ?? "";
+      const sValid = parseIsoUtc(sRaw) ? sRaw : "2026-01-01";
+      const eValid = parseIsoUtc(eRaw) ? eRaw : "2026-12-31";
+      return sValid <= eValid
+        ? { startIso: sValid, endIso: eValid }
+        : { startIso: eValid, endIso: sValid };
+    }
+  }
+}
+
+function buildMonthlyBucketSpecs(
+  startYear: number,
+  startMonth: number,
+  endYear: number,
+  endMonth: number
+): PeriodBucketSpec[] {
+  const specs: PeriodBucketSpec[] = [];
+  let y = startYear;
+  let m = startMonth;
+  let guard = 0;
+  while ((y < endYear || (y === endYear && m <= endMonth)) && guard < 24) {
+    const mm = String(m).padStart(2, "0");
+    const monthKey = `${y}-${mm}`;
+    const shortMon = MONTH_LABELS[m - 1] ?? mm;
+    specs.push({
+      key: monthKey,
+      monthKey,
+      label: y === 2026 ? shortMon : `${shortMon} '${String(y).slice(2)}`,
+      fullLabel: `${shortMon} ${y}`,
+      showTick: true,
+    });
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return specs;
+}
+
+function buildDailyBucketSpecs(
+  startDate: Date,
+  endDate: Date,
+  totalDays: number
+): PeriodBucketSpec[] {
+  const specs: PeriodBucketSpec[] = [];
+  const compactMode = totalDays <= 10;
+
+  for (let idx = 0; idx < totalDays; idx++) {
+    const cursor = new Date(startDate.getTime() + idx * 86_400_000);
+    if (cursor.getTime() > endDate.getTime()) break;
+    const y = cursor.getUTCFullYear();
+    const m = cursor.getUTCMonth() + 1;
+    const d = cursor.getUTCDate();
+    const iso = formatUtcIso(cursor);
+    const monthKey = iso.slice(0, 7);
+    const shortMon = MONTH_LABELS[m - 1] ?? String(m);
+
+    const label = compactMode
+      ? `${d} ${shortMon}`
+      : idx === 0 || d === 1
+        ? `${d} ${shortMon}`
+        : String(d);
+    const fullLabel = `${d} ${shortMon} ${y}`;
+
+    const showTick = compactMode
+      ? true
+      : idx === 0 ||
+        idx === totalDays - 1 ||
+        ((idx + 1) % 5 === 0 && idx < totalDays - 2);
+
+    specs.push({
+      key: iso,
+      monthKey,
+      label,
+      fullLabel,
+      showTick,
+    });
+  }
+  return specs;
+}
+
+export function buildPeriodChartSkeleton(scope: PeriodScope): {
+  granularity: ChartGranularity;
+  specs: PeriodBucketSpec[];
+} {
+  if (scope.preset === "all") {
+    return {
+      granularity: "month",
+      specs: buildMonthlyBucketSpecs(2026, 1, 2026, 12),
+    };
+  }
+  if (scope.preset === "q1") {
+    return { granularity: "month", specs: buildMonthlyBucketSpecs(2026, 1, 2026, 3) };
+  }
+  if (scope.preset === "q2") {
+    return { granularity: "month", specs: buildMonthlyBucketSpecs(2026, 4, 2026, 6) };
+  }
+  if (scope.preset === "q3") {
+    return { granularity: "month", specs: buildMonthlyBucketSpecs(2026, 7, 2026, 9) };
+  }
+  if (scope.preset === "q4") {
+    return { granularity: "month", specs: buildMonthlyBucketSpecs(2026, 10, 2026, 12) };
+  }
+
+  const { startIso, endIso } = resolveDateRangeForScope(scope);
+  const startDate = parseIsoUtc(startIso) ?? new Date(Date.UTC(2026, 0, 1));
+  const endDate = parseIsoUtc(endIso) ?? new Date(Date.UTC(2026, 11, 31));
+  const diffDays =
+    Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
+
+  if (scope.preset === "month" || diffDays <= 31) {
+    return {
+      granularity: "day",
+      specs: buildDailyBucketSpecs(startDate, endDate, Math.max(1, diffDays)),
+    };
+  }
+
+  return {
+    granularity: "month",
+    specs: buildMonthlyBucketSpecs(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth() + 1,
+      endDate.getUTCFullYear(),
+      endDate.getUTCMonth() + 1
+    ),
+  };
+}
+
+export function buildScopedActivityBars(
+  invoices: readonly InvoiceRecord[],
+  scope: PeriodScope
+): {
+  granularity: ChartGranularity;
+  bars: ScopedBarPoint[];
+  avgSales: number;
+  peakLabel: string;
+  activeBucketCount: number;
+} {
+  const { granularity, specs } = buildPeriodChartSkeleton(scope);
+  const bars: ScopedBarPoint[] = specs.map((spec) => ({
+    ...spec,
+    nettSales: 0,
+    totalPiutang: 0,
+    totalDiterima: 0,
+    invoiceCount: 0,
+    isPeak: false,
+  }));
+  const barByKey = new Map(bars.map((b) => [b.key, b]));
+
+  for (const inv of invoices) {
+    const key = granularity === "day" ? inv.invDate : inv.invDate.slice(0, 7);
+    const bucket = barByKey.get(key);
+    if (!bucket) continue;
+    bucket.nettSales += inv.nettSales;
+    bucket.totalPiutang += inv.totalPiutang;
+    bucket.totalDiterima += inv.totalDiterima;
+    bucket.invoiceCount += 1;
+  }
+
+  let peakValue = 0;
+  let peakIdx = -1;
+  let activeBucketCount = 0;
+  let activeSum = 0;
+
+  bars.forEach((b, idx) => {
+    if (b.nettSales > 0) {
+      activeBucketCount += 1;
+      activeSum += b.nettSales;
+    }
+    if (b.nettSales > peakValue) {
+      peakValue = b.nettSales;
+      peakIdx = idx;
+    }
+  });
+
+  const peakBucket = peakIdx >= 0 ? bars[peakIdx] : undefined;
+  if (peakBucket && peakValue > 0) {
+    peakBucket.isPeak = true;
+  }
+
+  const avgSales = activeBucketCount > 0 ? activeSum / activeBucketCount : 0;
+  const peakLabel = peakBucket && peakValue > 0 ? peakBucket.fullLabel : "—";
+
+  return {
+    granularity,
+    bars,
+    avgSales,
+    peakLabel,
+    activeBucketCount,
+  };
+}
+
+interface HeatmapBucketSpec {
+  label: string;
+  startIso: string;
+  endIso: string;
+}
+
+function buildHeatmapBucketSpecs(scope: PeriodScope): {
+  subtitle: string;
+  specs: HeatmapBucketSpec[];
+} {
+  if (scope.preset === "all") {
+    return {
+      subtitle: "Bi-monthly sales revenue",
+      specs: BI_MONTH_BUCKETS.map((b) => ({
+        label: b.label,
+        startIso: `${b.months[0]}-01`,
+        endIso: `${b.months[b.months.length - 1]}-31`,
+      })),
+    };
+  }
+
+  const { granularity, specs } = buildPeriodChartSkeleton(scope);
+  if (granularity === "month") {
+    if (specs.length <= 6) {
+      return {
+        subtitle: "Monthly sales revenue",
+        specs: specs.map((s) => ({
+          label: s.label,
+          startIso: `${s.monthKey}-01`,
+          endIso: `${s.monthKey}-31`,
+        })),
+      };
+    }
+
+    const grouped: HeatmapBucketSpec[] = [];
+    for (let i = 0; i < specs.length; i += 2) {
+      const first = specs[i]!;
+      const second = specs[i + 1];
+      grouped.push({
+        label: second ? `${first.label}-${second.label}` : first.label,
+        startIso: `${first.monthKey}-01`,
+        endIso: `${(second ?? first).monthKey}-31`,
+      });
+    }
+    return { subtitle: "Bi-monthly sales revenue", specs: grouped };
+  }
+
+  // Daily scope (month or custom <= 31 days): group into up to 5 balanced date spans
+  const totalDays = specs.length;
+  if (totalDays <= 5) {
+    return {
+      subtitle: totalDays === 1 ? "Single-day revenue" : "Daily sales revenue",
+      specs: specs.map((s) => ({
+        label: s.label,
+        startIso: s.key,
+        endIso: s.key,
+      })),
+    };
+  }
+
+  const groupCount = 5;
+  const chunkSize = Math.ceil(totalDays / groupCount);
+  const grouped: HeatmapBucketSpec[] = [];
+  for (let i = 0; i < totalDays; i += chunkSize) {
+    const first = specs[i]!;
+    const last = specs[Math.min(totalDays - 1, i + chunkSize - 1)]!;
+    const firstDay = Number(first.key.slice(8, 10));
+    const lastDay = Number(last.key.slice(8, 10));
+    const sameMonth = first.monthKey === last.monthKey;
+    const label =
+      first.key === last.key
+        ? first.label
+        : sameMonth
+          ? `${firstDay}–${lastDay}`
+          : `${first.label.split(" ")[0]}–${last.label.split(" ")[0]}`;
+    grouped.push({
+      label,
+      startIso: first.key,
+      endIso: last.key,
+    });
+  }
+  return { subtitle: "Period breakdown revenue", specs: grouped };
+}
+
+export function buildScopedHeatmap(
+  invoices: readonly InvoiceRecord[],
+  salesTargets: readonly SalesTargetRecord[],
+  scope: PeriodScope
+): {
+  columns: string[];
+  subtitle: string;
+  rows: HeatmapRow[];
+} {
+  const { subtitle, specs } = buildHeatmapBucketSpecs(scope);
+  const rawCellValues: number[] = [];
+
+  const tempRows = salesTargets.map((target) => {
+    const repInvoices = invoices.filter(
+      (inv) => inv.salesPerson.toLowerCase() === target.salesPerson.toLowerCase()
+    );
+    const totalRepSales = repInvoices.reduce((s, i) => s + i.nettSales, 0);
+
+    const cells = specs.map((bucket) => {
+      const matches = repInvoices.filter(
+        (inv) => inv.invDate >= bucket.startIso && inv.invDate <= bucket.endIso
+      );
+      const cellNett = matches.reduce((s, i) => s + i.nettSales, 0);
+      if (cellNett > 0) rawCellValues.push(cellNett);
+      return {
+        bucketLabel: bucket.label,
+        nettSales: cellNett,
+        invoiceCount: matches.length,
+      };
+    });
+
+    return {
+      salesPerson: target.salesPerson,
+      shortName: shortenSalesName(target.salesPerson),
+      product: target.product,
+      totalNettSales: totalRepSales,
+      cells,
+    };
+  });
+
+  const maxCell = rawCellValues.length > 0 ? Math.max(...rawCellValues) : 0;
+
+  const rows: HeatmapRow[] = tempRows.map((row) => ({
+    ...row,
+    cells: row.cells.map((cell) => {
+      let intensity: 0 | 1 | 2 | 3 | 4 = 0;
+      if (cell.nettSales > 0 && maxCell > 0) {
+        const ratio = cell.nettSales / maxCell;
+        if (ratio >= 0.7) intensity = 4;
+        else if (ratio >= 0.4) intensity = 3;
+        else if (ratio >= 0.15) intensity = 2;
+        else intensity = 1;
+      }
+      return {
+        ...cell,
+        intensity,
+      };
+    }),
+  }));
+
+  return {
+    columns: specs.map((s) => s.label),
+    subtitle,
+    rows,
+  };
+}
 
 function shortenSalesName(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -241,8 +794,9 @@ export function filterInvoicesByCategory(
 export function computeDashboardMetrics(
   data: PortalData,
   category: CategoryFilter,
-  selectedMonth: string | null = null
+  periodInput: PeriodScope | string | null = null
 ): DashboardMetrics {
+  const periodScope = normalizePeriodInput(periodInput);
   const categoryInvoices = filterInvoicesByCategory(data.invoices, category);
 
   const monthBuckets: MonthlyBarPoint[] = MONTH_LABELS.map((label, idx) => ({
@@ -293,14 +847,14 @@ export function computeDashboardMetrics(
   const avgMonthlySales = activeMonths > 0 ? activeMonthsSum / activeMonths : 0;
   const peakMonthLabel = peakBucket ? `${peakBucket.label} 2026` : "—";
 
-  const selectedBucket = selectedMonth
-    ? monthBuckets.find((b) => b.monthKey === selectedMonth)
-    : undefined;
-  const activeMonthLabel = selectedBucket ? `${selectedBucket.label} 2026` : null;
+  const activeMonthLabel = formatPeriodScopeLabel(periodScope);
 
-  const filteredInvoices = selectedBucket
-    ? categoryInvoices.filter((inv) => inv.invDate.startsWith(selectedBucket.monthKey))
-    : categoryInvoices;
+  const filteredInvoices =
+    periodScope.preset === "all"
+      ? categoryInvoices
+      : categoryInvoices.filter((inv) =>
+          matchesPeriodScope(inv.invDate, periodScope)
+        );
 
   let totalNettSales = 0;
   let totalPiutang = 0;
@@ -320,58 +874,16 @@ export function computeDashboardMetrics(
       ? data.salesTargets
       : data.salesTargets.filter((t) => t.product === category);
   const monthlyTargetTotal = matchingTargets.reduce((sum, t) => sum + t.monthlyTarget, 0);
-  const annualTarget = selectedBucket ? monthlyTargetTotal : monthlyTargetTotal * 12;
+  const targetMonths = getTargetMonthsForScope(periodScope, 12);
+  const annualTarget = monthlyTargetTotal * targetMonths;
   const targetProgressRatio = annualTarget > 0 ? totalNettSales / annualTarget : 0;
 
-  // Heatmap: 5 sales targets × 6 bi-monthly buckets
-  const rawCellValues: number[] = [];
-  const tempRows = data.salesTargets.map((target) => {
-    const repInvoices = filteredInvoices.filter(
-      (inv) => inv.salesPerson.toLowerCase() === target.salesPerson.toLowerCase()
-    );
-    const totalRepSales = repInvoices.reduce((s, i) => s + i.nettSales, 0);
-
-    const cells = BI_MONTH_BUCKETS.map((bucket) => {
-      const matches = repInvoices.filter((inv) =>
-        bucket.months.some((m) => inv.invDate.startsWith(m))
-      );
-      const cellNett = matches.reduce((s, i) => s + i.nettSales, 0);
-      if (cellNett > 0) rawCellValues.push(cellNett);
-      return {
-        bucketLabel: bucket.label,
-        nettSales: cellNett,
-        invoiceCount: matches.length,
-      };
-    });
-
-    return {
-      salesPerson: target.salesPerson,
-      shortName: shortenSalesName(target.salesPerson),
-      product: target.product,
-      totalNettSales: totalRepSales,
-      cells,
-    };
-  });
-
-  const maxCell = rawCellValues.length > 0 ? Math.max(...rawCellValues) : 0;
-
-  const heatmapRows: HeatmapRow[] = tempRows.map((row) => ({
-    ...row,
-    cells: row.cells.map((cell) => {
-      let intensity: 0 | 1 | 2 | 3 | 4 = 0;
-      if (cell.nettSales > 0 && maxCell > 0) {
-        const ratio = cell.nettSales / maxCell;
-        if (ratio >= 0.7) intensity = 4;
-        else if (ratio >= 0.4) intensity = 3;
-        else if (ratio >= 0.15) intensity = 2;
-        else intensity = 1;
-      }
-      return {
-        ...cell,
-        intensity,
-      };
-    }),
-  }));
+  const scopedChart = buildScopedActivityBars(filteredInvoices, periodScope);
+  const {
+    columns: heatmapColumns,
+    subtitle: heatmapSubtitle,
+    rows: heatmapRows,
+  } = buildScopedHeatmap(filteredInvoices, data.salesTargets, periodScope);
 
   const recentInvoices = [...filteredInvoices].sort((a, b) => {
     const byDate = b.invDate.localeCompare(a.invDate);
@@ -384,9 +896,12 @@ export function computeDashboardMetrics(
   const maxDate = dates[dates.length - 1] ?? "2026-11-09";
   const dateRangeLabel = `${minDate} s/d ${maxDate}`;
 
-  const scopedFleet = selectedBucket
-    ? data.fleetRecords.filter((rec) => rec.tanggal.startsWith(selectedBucket.monthKey))
-    : data.fleetRecords;
+  const scopedFleet =
+    periodScope.preset === "all"
+      ? data.fleetRecords
+      : data.fleetRecords.filter((rec) =>
+          matchesPeriodScope(rec.tanggal, periodScope)
+        );
 
   let cashOutFleetTotal = 0;
   let cashOutServisTotal = 0;
@@ -417,10 +932,15 @@ export function computeDashboardMetrics(
     monthlyBars: monthBuckets,
     avgMonthlySales,
     peakMonthLabel,
+    scopedBars: scopedChart.bars,
+    scopedGranularity: scopedChart.granularity,
+    scopedAvgSales: scopedChart.avgSales,
+    scopedPeakLabel: scopedChart.peakLabel,
     activeMonthLabel,
     dateRangeLabel,
     heatmapRows,
-    heatmapColumns: BI_MONTH_BUCKETS.map((b) => b.label),
+    heatmapColumns,
+    heatmapSubtitle,
     recentInvoices,
   };
 }
@@ -436,14 +956,22 @@ export interface SalesLeaderboardRow {
   ytdProgress: number;
 }
 
-export function computeSalesLeaderboard(data: PortalData): SalesLeaderboardRow[] {
+export function computeSalesLeaderboard(
+  data: PortalData,
+  periodInput: PeriodScope | string | null = null
+): SalesLeaderboardRow[] {
+  const scope = normalizePeriodInput(periodInput);
+  const targetMonths = getTargetMonthsForScope(scope, 11);
+
   return data.salesTargets
     .map((target) => {
       const invoices = data.invoices.filter(
-        (inv) => inv.salesPerson.toLowerCase() === target.salesPerson.toLowerCase()
+        (inv) =>
+          inv.salesPerson.toLowerCase() === target.salesPerson.toLowerCase() &&
+          matchesPeriodScope(inv.invDate, scope)
       );
       const achievedNettSales = invoices.reduce((s, inv) => s + inv.nettSales, 0);
-      const ytdTarget = target.monthlyTarget * 11;
+      const ytdTarget = target.monthlyTarget * targetMonths;
       const annualTarget = target.monthlyTarget * 12;
       return {
         salesPerson: target.salesPerson,
@@ -456,7 +984,11 @@ export function computeSalesLeaderboard(data: PortalData): SalesLeaderboardRow[]
         ytdProgress: ytdTarget > 0 ? achievedNettSales / ytdTarget : 0,
       };
     })
-    .sort((a, b) => b.achievedNettSales - a.achievedNettSales);
+    .sort(
+      (a, b) =>
+        b.ytdProgress - a.ytdProgress ||
+        b.achievedNettSales - a.achievedNettSales
+    );
 }
 
 export interface ClientSummaryRow {
@@ -911,6 +1443,10 @@ export interface SalesPersonDetail {
   monthlyBars: MonthlyBarPoint[];
   avgMonthlySales: number;
   peakMonthLabel: string;
+  scopedBars: ScopedBarPoint[];
+  scopedGranularity: ChartGranularity;
+  scopedAvgSales: number;
+  scopedPeakLabel: string;
   activeMonthLabel: string | null;
   projects: DivisionProjectSlice[];
   topClients: ClientSummaryRow[];
@@ -920,8 +1456,9 @@ export interface SalesPersonDetail {
 export function computeSalesPersonDetail(
   data: PortalData,
   salesPerson: string,
-  selectedMonth: string | null = null
+  periodInput: PeriodScope | string | null = null
 ): SalesPersonDetail {
+  const periodScope = normalizePeriodInput(periodInput);
   const repInvoices = data.invoices.filter(
     (inv) => inv.salesPerson.toLowerCase() === salesPerson.toLowerCase()
   );
@@ -959,12 +1496,12 @@ export function computeSalesPersonDetail(
 
   let peakValue = 0;
   let peakIdx = -1;
-  let activeMonthsCount = 0;
+  let activeMonthsAll = 0;
   let activeSum = 0;
 
   for (const b of monthBuckets) {
     if (b.invoiceCount > 0) {
-      activeMonthsCount += 1;
+      activeMonthsAll += 1;
       activeSum += b.nettSales;
     }
     if (b.nettSales > peakValue) {
@@ -978,17 +1515,19 @@ export function computeSalesPersonDetail(
   }
 
   const avgMonthlySales =
-    activeMonthsCount > 0 ? activeSum / activeMonthsCount : 0;
+    activeMonthsAll > 0 ? activeSum / activeMonthsAll : 0;
   const peakMonthLabel = peakBucket ? `${peakBucket.label} 2026` : "—";
 
-  const selectedBucket = selectedMonth
-    ? monthBuckets.find((b) => b.monthKey === selectedMonth)
-    : undefined;
-  const activeMonthLabel = selectedBucket ? `${selectedBucket.label} 2026` : null;
+  const activeMonthLabel = formatPeriodScopeLabel(periodScope);
+  const scopedInvoices =
+    periodScope.preset === "all"
+      ? repInvoices
+      : repInvoices.filter((inv) => matchesPeriodScope(inv.invDate, periodScope));
 
-  const scopedInvoices = selectedBucket
-    ? repInvoices.filter((inv) => inv.invDate.startsWith(selectedBucket.monthKey))
-    : repInvoices;
+  const scopedChart = buildScopedActivityBars(scopedInvoices, periodScope);
+  const activeMonthsCount = new Set(
+    scopedInvoices.map((inv) => inv.invDate.slice(0, 7))
+  ).size;
 
   let totalNettSales = 0;
   let totalCashIn = 0;
@@ -1009,7 +1548,8 @@ export function computeSalesPersonDetail(
     }
   }
 
-  const targetForScope = selectedBucket ? monthlyTarget : monthlyTarget * 11;
+  const targetMonths = getTargetMonthsForScope(periodScope, 11);
+  const targetForScope = monthlyTarget * targetMonths;
   const ytdProgress = targetForScope > 0 ? totalNettSales / targetForScope : 0;
   const collectionRate = totalPiutang > 0 ? totalCashIn / totalPiutang : 0;
 
@@ -1046,6 +1586,10 @@ export function computeSalesPersonDetail(
     monthlyBars: monthBuckets,
     avgMonthlySales,
     peakMonthLabel,
+    scopedBars: scopedChart.bars,
+    scopedGranularity: scopedChart.granularity,
+    scopedAvgSales: scopedChart.avgSales,
+    scopedPeakLabel: scopedChart.peakLabel,
     activeMonthLabel,
     projects,
     topClients: allClients.slice(0, 5),
@@ -1134,6 +1678,8 @@ export const invoiceDraftSchema = z.object({
   journal: z.string().trim().optional().default("Customer Invoices (IDR)"),
   paymentReference: z.string().trim().optional().default(""),
   internalNote: z.string().trim().optional().default(""),
+  missionOrderId: z.string().trim().optional().default(""),
+  clientPoNo: z.string().trim().optional().default(""),
 });
 
 export type InvoiceLineDraft = z.infer<typeof invoiceLineDraftSchema>;

@@ -42,7 +42,8 @@ test.describe("kerangka situs (Fase 0)", () => {
     await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   });
 
-  test("menu: buka, Esc menutup, fokus kembali ke tombol", async ({ page }) => {
+  test("menu: buka, Esc menutup, fokus kembali ke tombol", async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) >= 1024, "desktop menampilkan navigasi langsung");
     await gotoSettled(page, "/");
     const trigger = page.getByRole("button", { name: "Menu" });
     await trigger.click();
@@ -71,7 +72,8 @@ test.describe("kerangka situs (Fase 0)", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("menu bisa dioperasikan hanya dengan keyboard", async ({ page }) => {
+  test("menu bisa dioperasikan hanya dengan keyboard", async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) >= 1024, "desktop menampilkan navigasi langsung");
     await gotoSettled(page, "/");
     const trigger = page.getByRole("button", { name: "Menu" });
     await trigger.focus();
@@ -90,7 +92,7 @@ test.describe("kerangka situs (Fase 0)", () => {
   });
 
   test("status bar menampilkan jam WIB", async ({ page, viewport }) => {
-    test.skip((viewport?.width ?? 0) < 768, "status bar hanya tampil ≥ 768px");
+    test.skip(!viewport || viewport.width < 768 || viewport.width >= 1024, "status bar header tampil di 768px–1023px");
     await page.goto("/");
     // <header> juga dipakai sebagai kepala seksi; header situs = role "banner".
     const banner = page.getByRole("banner");

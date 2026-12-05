@@ -4,26 +4,28 @@ import { useMemo, useState } from "react";
 import {
   ArrowUpRight,
   Briefcase,
-  CheckCircle,
   Receipt,
-  Target,
 } from "@phosphor-icons/react";
 import {
   computeSalesPersonDetail,
+  DEFAULT_PERIOD_SCOPE,
   formatCompactIdr,
   formatIdr,
   formatPercent,
   getInvoiceStatusMeta,
   type InvoiceRecord,
+  type PeriodScope,
   type PortalData,
 } from "@/lib/portal/data";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
-import { getEnglishInvoiceStatusLabel, InvoiceStatusLegend, NumberedPagination } from "./PortalSubViews";
+import { getEnglishInvoiceStatusLabel, InvoiceStatusLegend } from "./PortalSubViews";
 import { SalesActivityChart } from "./SalesCharts";
 
 interface SalesDetailViewProps {
   data: PortalData;
   salesPerson: string;
+  periodScope?: PeriodScope;
+  onPeriodScopeChange?: (next: PeriodScope) => void;
   onOpenInvoicesForSales: (salesPerson: string) => void;
   onSelectInvoice?: (invoice: InvoiceRecord) => void;
 }
@@ -31,26 +33,21 @@ interface SalesDetailViewProps {
 export function SalesDetailView({
   data,
   salesPerson,
+  periodScope: controlledPeriodScope,
+  onPeriodScopeChange,
   onOpenInvoicesForSales,
   onSelectInvoice,
 }: SalesDetailViewProps) {
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
-  const [recentPage, setRecentPage] = useState(1);
-  const recentPageSize = 5;
+  const [internalPeriodScope, setInternalPeriodScope] =
+    useState<PeriodScope>(DEFAULT_PERIOD_SCOPE);
+  const periodScope = controlledPeriodScope ?? internalPeriodScope;
+  const setPeriodScope = onPeriodScopeChange ?? setInternalPeriodScope;
+  const selectedMonth =
+    periodScope.preset === "month" ? (periodScope.monthKey ?? null) : null;
 
   const detail = useMemo(
-    () => computeSalesPersonDetail(data, salesPerson, selectedMonth),
-    [data, salesPerson, selectedMonth]
-  );
-
-  const recentTotalPages = Math.max(
-    1,
-    Math.ceil(detail.recentInvoices.length / recentPageSize)
-  );
-  const safeRecentPage = Math.min(recentPage, recentTotalPages);
-  const visibleRecentInvoices = detail.recentInvoices.slice(
-    (safeRecentPage - 1) * recentPageSize,
-    safeRecentPage * recentPageSize
+    () => computeSalesPersonDetail(data, salesPerson, periodScope),
+    [data, salesPerson, periodScope]
   );
 
   const ringRadius = 38;
@@ -177,23 +174,10 @@ export function SalesDetailView({
               <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
                 {/* Metric A: Target Progress */}
                 <article className="p-card flex flex-col justify-between p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="p-t13 p-ink font-medium">
-                      Target Realization{" "}
-                      {detail.activeMonthLabel ? detail.activeMonthLabel : "YTD"}
-                    </p>
-                    <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center"
-                      style={{
-                        borderRadius: "10px",
-                        backgroundColor: "var(--p-heat-1)",
-                        color: "var(--p-accent-hover)",
-                      }}
-                      aria-hidden="true"
-                    >
-                      <Target size={16} weight="bold" />
-                    </span>
-                  </div>
+                  <p className="p-t13 p-ink font-medium">
+                    Target Realization{" "}
+                    {detail.activeMonthLabel ? detail.activeMonthLabel : "YTD"}
+                  </p>
 
                   <div className="mt-4">
                     <p className="p-t32 p-ink font-bold tabular-nums">
@@ -211,20 +195,7 @@ export function SalesDetailView({
 
                 {/* Metric B: Cash In Ratio */}
                 <article className="p-card flex flex-col justify-between p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="p-t13 p-ink font-medium">Cash In (Received)</p>
-                    <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center"
-                      style={{
-                        borderRadius: "10px",
-                        backgroundColor: "var(--p-status-ok-bg)",
-                        color: "var(--p-status-ok-text)",
-                      }}
-                      aria-hidden="true"
-                    >
-                      <CheckCircle size={16} weight="bold" />
-                    </span>
-                  </div>
+                  <p className="p-t13 p-ink font-medium">Cash In (Received)</p>
 
                   <div className="mt-4">
                     <p className="p-t32 p-ink font-bold tabular-nums">
@@ -265,15 +236,23 @@ export function SalesDetailView({
             </m.div>
           </m.div>
 
-          {/* Bottom Full-Width Graph using SalesActivityChart (Image 5 style!) */}
+          {/* Bottom Full-Width Graph using SalesActivityChart */}
           <SalesActivityChart
-            bars={detail.monthlyBars}
-            avgMonthlySales={detail.avgMonthlySales}
+            bars={detail.scopedBars}
+            granularity={detail.scopedGranularity}
+            avgSales={detail.scopedAvgSales}
             totalNettSales={detail.totalNettSales}
-            peakMonthLabel={detail.peakMonthLabel}
+            peakLabel={detail.scopedPeakLabel}
             selectedMonth={selectedMonth}
             activeMonthLabel={detail.activeMonthLabel}
-            onSelectMonth={setSelectedMonth}
+            onSelectMonth={(monthKey) => {
+              setPeriodScope(
+                monthKey
+                  ? { preset: "month", monthKey }
+                  : DEFAULT_PERIOD_SCOPE
+              );
+            }}
+            onResetScope={() => setPeriodScope(DEFAULT_PERIOD_SCOPE)}
             compact
           />
         </div>
@@ -291,8 +270,8 @@ export function SalesDetailView({
                 <span className="p-chip">{detail.invoiceCount} Inv</span>
               </div>
 
-              <div className="space-y-1.5">
-                {visibleRecentInvoices.map((inv, idx) => {
+              <div className="max-h-[296px] space-y-1.5 overflow-y-auto pr-1">
+                {detail.recentInvoices.map((inv, idx) => {
                   const statusMeta = getInvoiceStatusMeta(inv);
                   return (
                     <button
@@ -360,12 +339,6 @@ export function SalesDetailView({
               </button>
             </div>
 
-            <NumberedPagination
-              currentPage={safeRecentPage}
-              totalPages={recentTotalPages}
-              summaryText={`Page ${safeRecentPage} / ${recentTotalPages}`}
-              onPageChange={setRecentPage}
-            />
           </section>
 
           {/* Bottom Right Card: Top Clients / Projects */}
