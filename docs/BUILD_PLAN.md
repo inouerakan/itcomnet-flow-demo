@@ -109,6 +109,17 @@ Prototype sudah memuat gerak kamera dan kartu. Judul, pin jatuh, garis penghubun
 4. Akun baru wajib ganti kata sandi sementara saat login pertama.
 5. Parameter redirect hanya menerima path internal di bawah `/portal`.
 
+### Domain (rencana, keputusan 3 Des 2026 — belum final)
+- Login publik: `https://itcomnet.id/login` (dapat diakses siapa saja, `noindex`, tidak masuk sitemap).
+- Portal: `https://portal.itcomnet.id/portal`, hanya bisa dibuka dengan sesi yang valid. Tanpa sesi, redirect ke login.
+- Konsekuensi yang harus diputuskan:
+  - Sesi dari `itcomnet.id` harus terbaca di `portal.itcomnet.id`. Pilihan: (a) cookie lintas-subdomain `Domain=.itcomnet.id`, atau (b) login di `itcomnet.id`, lalu redirect ke portal dengan token satu kali yang ditukar menjadi cookie di `portal.itcomnet.id`. Opsi (b) lebih aman karena cookie tetap host-only. Rekomendasi: (b).
+  - `safePortalRedirect` saat ini hanya menerima path internal `/portal`. Perlu diperluas agar menerima tepat `https://portal.itcomnet.id/` dan menolak domain lain.
+  - `ENABLE_PORTAL` harus dikendalikan per host, bukan hanya flag global, agar `itcomnet.id/portal` tidak terbuka.
+  - `BETTER_AUTH_URL` mengarah ke domain login yang dipilih; origin portal masuk `trustedOrigins`.
+  - Tautan "Staff Login" di header dan footer landing tetap menuju `itcomnet.id/login`.
+  - `robots.txt` dan `X-Robots-Tag: noindex` berlaku di kedua host.
+
 ### Peran dan izin
 | Aksi | STAFF | ADMIN |
 |---|---|---|

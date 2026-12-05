@@ -66,3 +66,4 @@ Daftar pertanyaan untuk perusahaan disatukan di **`docs/KONFIRMASI_PERUSAHAAN.md
 - [ ] Ejaan nama klien yang dibaca dari logo (mis. Emerald, Sari Ater Kamboti).
 - [ ] Judul KBLI dicocokkan dengan NIB terbaru.
 - [ ] Domain dan hosting.
+- [ ] **Domain portal (3 Des 2026):** login publik di `itcomnet.id/login`, portal di `portal.itcomnet.id`. Konfirmasi pilihan cara berbagi sesi (lihat BUILD_PLAN §3 "Domain"). Konfirmasi juga platform hosting landing dan siapa yang mengelola DNS.
