@@ -42,6 +42,7 @@ import {
   invoiceRecordSchema,
   matchesPeriodScope,
   type CategoryFilter,
+  type DivisionCode,
   type InvoiceDraft,
   type InvoicePaymentEntry,
   type InvoicePaymentLog,
@@ -49,6 +50,14 @@ import {
   type PeriodScope,
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
+import {
+  applyMasterAdminConfig,
+  getMasterAdminConfigServerSnapshot,
+  getMasterAdminConfigSnapshot,
+  resetMasterAdminConfig,
+  saveMasterAdminConfig,
+  subscribeMasterAdminConfig,
+} from "@/lib/portal/master-admin";
 import {
   advanceMissionStatusInStore,
   approveAndTakeMissionOrderInStore,
@@ -84,6 +93,7 @@ import { FinanceView } from "./FinanceView";
 import { InventoryView } from "./InventoryView";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
+import { MasterAdminView } from "./MasterAdminView";
 import { OrderRequestsView } from "./OrderRequestsView";
 import { PeriodFilterBar } from "./PeriodFilterBar";
 import {
@@ -120,7 +130,8 @@ type PortalTab =
   | "clients"
   | "hr"
   | "finance"
-  | "account";
+  | "account"
+  | "master-admin";
 
 const MAIN_NAV: Array<{
   id: "dashboard" | "purchasing" | "inventory" | "sales" | "hr" | "finance";
@@ -179,6 +190,10 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   account: {
     title: "Account",
     subtitle: "Staff portal session details and backend auth readiness",
+  },
+  "master-admin": {
+    title: "Master Admin",
+    subtitle: "Company targets, individual sales quotas, and billing defaults",
   },
 };
 
@@ -336,6 +351,8 @@ function persistInvoicePayments(nextMap: Record<string, InvoicePaymentLog>) {
   window.dispatchEvent(new Event(INVOICE_PAYMENTS_EVENT));
 }
 
+const RECENT_INVOICES_LIMIT = 5;
+
 const LABEL_TRANSITION = {
   duration: 0.18,
   ease: PORTAL_EASE,
@@ -373,6 +390,11 @@ export function PortalDashboard() {
     getMissionOrdersSnapshot,
     getMissionOrdersServerSnapshot
   );
+  const masterAdminConfig = useSyncExternalStore(
+    subscribeMasterAdminConfig,
+    getMasterAdminConfigSnapshot,
+    getMasterAdminConfigServerSnapshot
+  );
   const customDraftByInvNo = useMemo(() => {
     const map = new Map<string, InvoiceDraft>();
     for (const item of customInvoiceDetails) {
@@ -387,22 +409,49 @@ export function PortalDashboard() {
       customInvoices.length > 0
         ? [...customInvoices, ...baseData.invoices]
         : baseData.invoices;
-    if (Object.keys(invoicePaymentLogs).length === 0) {
-      return customInvoices.length > 0
-        ? { ...baseData, invoices: mergedRaw }
-        : baseData;
+    const invoicesWithPayments =
+      Object.keys(invoicePaymentLogs).length === 0
+        ? mergedRaw
+        : mergedRaw.map((inv) => {
+            const log = invoicePaymentLogs[inv.invNo];
+            if (!log || log.entries.length === 0) return inv;
+            const addedPaid = log.entries.reduce((s, e) => s + e.amount, 0);
+            return {
+              ...inv,
+              totalDiterima: inv.totalDiterima + addedPaid,
+            };
+          });
+
+    return applyMasterAdminConfig(
+      { ...baseData, invoices: invoicesWithPayments },
+      masterAdminConfig
+    );
+  }, [baseData, customInvoices, invoicePaymentLogs, masterAdminConfig]);
+  const seedSalesQuotas = useMemo(() => {
+    const byName = new Map<
+      string,
+      { salesPerson: string; division: DivisionCode; annualTarget: number }
+    >();
+    for (const t of baseData.salesTargets) {
+      byName.set(t.salesPerson.toLowerCase(), {
+        salesPerson: t.salesPerson,
+        division: t.product,
+        annualTarget: Math.round(t.monthlyTarget * 12),
+      });
     }
-    const invoicesWithPayments = mergedRaw.map((inv) => {
-      const log = invoicePaymentLogs[inv.invNo];
-      if (!log || log.entries.length === 0) return inv;
-      const addedPaid = log.entries.reduce((s, e) => s + e.amount, 0);
-      return {
-        ...inv,
-        totalDiterima: inv.totalDiterima + addedPaid,
-      };
-    });
-    return { ...baseData, invoices: invoicesWithPayments };
-  }, [baseData, customInvoices, invoicePaymentLogs]);
+    for (const inv of data.invoices) {
+      const name = inv.salesPerson.trim();
+      if (!name || byName.has(name.toLowerCase())) continue;
+      byName.set(name.toLowerCase(), {
+        salesPerson: name,
+        division: inv.product,
+        annualTarget: 0,
+      });
+    }
+    return Array.from(byName.values()).sort((a, b) =>
+      a.salesPerson.localeCompare(b.salesPerson)
+    );
+  }, [baseData.salesTargets, data.invoices]);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
@@ -528,6 +577,11 @@ export function PortalDashboard() {
     [data, category, periodScope]
   );
 
+  const visibleRecentInvoices = useMemo(
+    () => metrics.recentInvoices.slice(0, RECENT_INVOICES_LIMIT),
+    [metrics.recentInvoices]
+  );
+
   const purchasingCashOut = useMemo(() => {
     const scoped =
       periodScope.preset === "all"
@@ -545,6 +599,7 @@ export function PortalDashboard() {
   );
   const cashOutOpsCompact = formatCompactIdr(metrics.cashOutFleetTotal);
   const cashOutPoCompact = formatCompactIdr(purchasingCashOut.paidTotal);
+  const targetCompact = formatCompactIdr(metrics.annualTarget);
 
   function handleExportCsv() {
     const csv = buildInvoicesCsv(metrics.filteredInvoices);
@@ -552,7 +607,7 @@ export function PortalDashboard() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `itcom-sales-recap-2026-${category.toLowerCase()}.csv`;
+    link.download = `itcom-sales-recap-${masterAdminConfig.fiscalYear}-${category.toLowerCase()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -836,6 +891,63 @@ export function PortalDashboard() {
                 </button>
               </li>
               <li>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("master-admin")}
+                  onMouseEnter={(e) =>
+                    isCollapsed &&
+                    showNavTooltip(e.currentTarget, "Master Admin")
+                  }
+                  onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
+                  onFocus={(e) =>
+                    isCollapsed &&
+                    showNavTooltip(e.currentTarget, "Master Admin")
+                  }
+                  onBlur={() => isCollapsed && setHoveredTooltip(null)}
+                  data-active={activeTab === "master-admin"}
+                  aria-label="Master Admin"
+                  aria-current={activeTab === "master-admin" ? "page" : undefined}
+                  className="p-nav-item"
+                >
+                  {activeTab === "master-admin" && (
+                    <m.span
+                      layoutId={indicatorLayoutId}
+                      transition={{ duration: 0.2, ease: PORTAL_EASE }}
+                      className="p-nav-indicator"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
+                    <SlidersHorizontal
+                      size={18}
+                      weight={activeTab === "master-admin" ? "fill" : "regular"}
+                      className="shrink-0"
+                      style={{
+                        color:
+                          activeTab === "master-admin"
+                            ? "var(--p-accent)"
+                            : "var(--p-muted)",
+                      }}
+                      aria-hidden="true"
+                    />
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <m.span
+                          key="ma-label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto" }}
+                          exit={{ opacity: 0, width: 0 }}
+                          transition={LABEL_TRANSITION}
+                          className="overflow-hidden whitespace-nowrap"
+                        >
+                          Master Admin
+                        </m.span>
+                      )}
+                    </AnimatePresence>
+                  </span>
+                </button>
+              </li>
+              <li>
                 <Link
                   href="/"
                   onMouseEnter={(e) =>
@@ -932,7 +1044,7 @@ export function PortalDashboard() {
                 onMouseEnter={(e) =>
                   showNavTooltip(
                     e.currentTarget,
-                    "FY 2026 Target Recap",
+                    `FY ${masterAdminConfig.fiscalYear} Target Recap`,
                     formatPercent(metrics.targetProgressRatio)
                   )
                 }
@@ -940,12 +1052,12 @@ export function PortalDashboard() {
                 onFocus={(e) =>
                   showNavTooltip(
                     e.currentTarget,
-                    "FY 2026 Target Recap",
+                    `FY ${masterAdminConfig.fiscalYear} Target Recap`,
                     formatPercent(metrics.targetProgressRatio)
                   )
                 }
                 onBlur={() => setHoveredTooltip(null)}
-                aria-label={`FY 2026 Target Recap: ${formatPercent(metrics.targetProgressRatio)}`}
+                aria-label={`FY ${masterAdminConfig.fiscalYear} Target Recap: ${formatPercent(metrics.targetProgressRatio)}`}
                 className="p-sidebar-promo-compact"
               >
                 <span
@@ -974,7 +1086,7 @@ export function PortalDashboard() {
                     <p className="p-t14 p-ink font-semibold leading-snug">
                       Target Recap
                       <br />
-                      FY 2026
+                      FY {masterAdminConfig.fiscalYear}
                     </p>
                   </div>
                   <span
@@ -990,7 +1102,10 @@ export function PortalDashboard() {
                   </span>
                 </div>
                 <p className="p-t11 p-charcoal mt-2">
-                  Achieved {formatPercent(metrics.targetProgressRatio)} of Rp 12B target.
+                  Achieved {formatPercent(metrics.targetProgressRatio)} of{" "}
+                  {targetCompact.prefix}
+                  {targetCompact.main}
+                  {targetCompact.suffix} target.
                 </p>
                 <button
                   type="button"
@@ -1358,9 +1473,9 @@ export function PortalDashboard() {
                               <span className="p-muted font-semibold">{netCompact.suffix}</span>
                             </p>
                             <p className="p-t11 p-muted mt-3.5 tabular-nums">
-                              Target {formatCompactIdr(metrics.annualTarget).prefix}
-                              {formatCompactIdr(metrics.annualTarget).main}
-                              {formatCompactIdr(metrics.annualTarget).suffix} ·{" "}
+                              Target {targetCompact.prefix}
+                              {targetCompact.main}
+                              {targetCompact.suffix} ·{" "}
                               {formatPercent(metrics.targetProgressRatio)} ({metrics.invoiceCount} inv)
                             </p>
                           </m.article>
@@ -1502,7 +1617,7 @@ export function PortalDashboard() {
                               </div>
 
                               <div
-                                className="h-[280px] overflow-auto rounded-xl border"
+                                className="overflow-x-auto rounded-xl border"
                                 style={{ borderColor: "var(--p-border)" }}
                               >
                                 <table
@@ -1551,7 +1666,7 @@ export function PortalDashboard() {
                                     </tr>
                                   </thead>
                                   <tbody className="p-table-body">
-                                    {metrics.recentInvoices.map((inv, idx) => {
+                                    {visibleRecentInvoices.map((inv, idx) => {
                                       const statusMeta = getInvoiceStatusMeta(inv);
                                       return (
                                         <tr
@@ -1594,11 +1709,11 @@ export function PortalDashboard() {
                                         </tr>
                                       );
                                     })}
-                                    {metrics.recentInvoices.length === 0 && (
+                                    {visibleRecentInvoices.length === 0 && (
                                       <tr>
                                         <td
                                           colSpan={4}
-                                          className="p-t12 p-muted px-4 py-16 text-center"
+                                          className="p-t12 p-muted px-4 py-12 text-center"
                                         >
                                           No invoices recorded for the selected period.
                                         </td>
@@ -1624,7 +1739,9 @@ export function PortalDashboard() {
                               }}
                             >
                               <span className="tabular-nums">
-                                Showing {metrics.recentInvoices.length} invoices · Scroll to inspect all
+                                {visibleRecentInvoices.length === metrics.invoiceCount
+                                  ? `Showing ${visibleRecentInvoices.length} invoices`
+                                  : `Showing latest ${visibleRecentInvoices.length} of ${metrics.invoiceCount} invoices`}
                               </span>
                             </div>
                           </section>
@@ -1925,6 +2042,15 @@ export function PortalDashboard() {
                     )}
 
                     {activeTab === "account" && <AccountView />}
+
+                    {activeTab === "master-admin" && (
+                      <MasterAdminView
+                        config={masterAdminConfig}
+                        seedSalesQuotas={seedSalesQuotas}
+                        onChange={saveMasterAdminConfig}
+                        onReset={resetMasterAdminConfig}
+                      />
+                    )}
                   </>
                 )}
               </div>

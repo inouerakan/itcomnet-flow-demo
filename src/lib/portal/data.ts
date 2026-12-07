@@ -53,6 +53,17 @@ export const salesTargetSchema = z.object({
   monthlyTarget: z.number(),
 });
 
+export const targetConfigSchema = z.object({
+  fiscalYear: z.number().int(),
+  companyAnnualTarget: z.number().min(0),
+  divisionTargets: z.object({
+    ICT: z.number().min(0),
+    MS: z.number().min(0),
+    FOA: z.number().min(0),
+  }),
+  monthlyTargets: z.record(z.string(), z.number().min(0)),
+});
+
 export const portalDataSchema = z.object({
   categories: z.array(z.enum(["ICT", "MS", "FOA"])),
   projects: z.array(z.string()),
@@ -66,12 +77,14 @@ export const portalDataSchema = z.object({
   monthlySummary: z.array(monthlySummarySchema),
   invoices: z.array(invoiceRecordSchema),
   fleetRecords: z.array(fleetRecordSchema),
+  targetConfig: targetConfigSchema.optional(),
 });
 
 export type InvoiceRecord = z.infer<typeof invoiceRecordSchema>;
 export type FleetRecord = z.infer<typeof fleetRecordSchema>;
 export type MonthlySummaryRecord = z.infer<typeof monthlySummarySchema>;
 export type SalesTargetRecord = z.infer<typeof salesTargetSchema>;
+export type TargetConfig = z.infer<typeof targetConfigSchema>;
 export type PortalData = z.infer<typeof portalDataSchema>;
 
 let cachedPortalData: PortalData | null = null;
@@ -791,6 +804,98 @@ export function filterInvoicesByCategory(
   return invoices.filter((inv) => inv.product === category);
 }
 
+const ALL_MONTH_KEYS = [
+  "01",
+  "02",
+  "03",
+  "04",
+  "05",
+  "06",
+  "07",
+  "08",
+  "09",
+  "10",
+  "11",
+  "12",
+] as const;
+
+function getScopedMonthNumbers(scope: PeriodScope): string[] {
+  switch (scope.preset) {
+    case "all":
+      return [...ALL_MONTH_KEYS];
+    case "q1":
+      return ["01", "02", "03"];
+    case "q2":
+      return ["04", "05", "06"];
+    case "q3":
+      return ["07", "08", "09"];
+    case "q4":
+      return ["10", "11", "12"];
+    case "month":
+      return [scope.monthKey?.slice(5, 7) || "01"];
+    case "custom": {
+      const { startIso, endIso } = resolveDateRangeForScope(scope);
+      let y = Number(startIso.slice(0, 4));
+      let m = Number(startIso.slice(5, 7));
+      const endY = Number(endIso.slice(0, 4));
+      const endM = Number(endIso.slice(5, 7));
+      const keys: string[] = [];
+      let guard = 0;
+      while ((y < endY || (y === endY && m <= endM)) && guard < 36) {
+        keys.push(String(m).padStart(2, "0"));
+        m += 1;
+        if (m > 12) {
+          m = 1;
+          y += 1;
+        }
+        guard += 1;
+      }
+      return keys.length > 0 ? keys : [...ALL_MONTH_KEYS];
+    }
+  }
+}
+
+function sumMonthlyTargetKeys(
+  monthlyTargets: Record<string, number>,
+  keys: readonly string[],
+  fallbackAnnual: number
+): number {
+  const hasAny = ALL_MONTH_KEYS.some((k) => monthlyTargets[k] !== undefined);
+  if (!hasAny) {
+    return (fallbackAnnual / 12) * keys.length;
+  }
+  return keys.reduce((sum, k) => sum + (monthlyTargets[k] ?? 0), 0);
+}
+
+function resolveTargetFromConfig(
+  targetConfig: TargetConfig,
+  category: CategoryFilter,
+  scope: PeriodScope
+): number {
+  const companyYearTotal = sumMonthlyTargetKeys(
+    targetConfig.monthlyTargets,
+    ALL_MONTH_KEYS,
+    targetConfig.companyAnnualTarget
+  );
+  const scopedKeys = getScopedMonthNumbers(scope);
+  const companyScoped = sumMonthlyTargetKeys(
+    targetConfig.monthlyTargets,
+    scopedKeys,
+    targetConfig.companyAnnualTarget
+  );
+
+  if (category === "ALL") {
+    return Math.round(companyScoped);
+  }
+
+  const divAnnual = targetConfig.divisionTargets[category];
+  const share =
+    companyYearTotal > 0
+      ? companyScoped / companyYearTotal
+      : scopedKeys.length / 12;
+  return Math.round(divAnnual * share);
+}
+
 export function computeDashboardMetrics(
   data: PortalData,
   category: CategoryFilter,
@@ -875,7 +980,9 @@ export function computeDashboardMetrics(
       : data.salesTargets.filter((t) => t.product === category);
   const monthlyTargetTotal = matchingTargets.reduce((sum, t) => sum + t.monthlyTarget, 0);
   const targetMonths = getTargetMonthsForScope(periodScope, 12);
-  const annualTarget = monthlyTargetTotal * targetMonths;
+  const annualTarget = data.targetConfig
+    ? resolveTargetFromConfig(data.targetConfig, category, periodScope)
+    : monthlyTargetTotal * targetMonths;
   const targetProgressRatio = annualTarget > 0 ? totalNettSales / annualTarget : 0;
 
   const scopedChart = buildScopedActivityBars(filteredInvoices, periodScope);
@@ -961,7 +1068,10 @@ export function computeSalesLeaderboard(
   periodInput: PeriodScope | string | null = null
 ): SalesLeaderboardRow[] {
   const scope = normalizePeriodInput(periodInput);
-  const targetMonths = getTargetMonthsForScope(scope, 11);
+  const targetMonths = getTargetMonthsForScope(
+    scope,
+    data.targetConfig ? 12 : 11
+  );
 
   return data.salesTargets
     .map((target) => {
@@ -1345,8 +1455,18 @@ export function computeDivisionOverview(
   }
 
   const targetMonths = activeQuarter === "ALL" ? 11 : activeQuarter === "Q4" ? 2 : 3;
-  const ytdTarget = monthlyTargetSum * targetMonths;
-  const annualTarget = monthlyTargetSum * 12;
+  const quarterScope: PeriodScope =
+    activeQuarter === "ALL"
+      ? { preset: "all" }
+      : {
+          preset: activeQuarter.toLowerCase() as "q1" | "q2" | "q3" | "q4",
+        };
+  const annualTarget = data.targetConfig
+    ? Math.round(data.targetConfig.divisionTargets[division])
+    : monthlyTargetSum * 12;
+  const ytdTarget = data.targetConfig
+    ? resolveTargetFromConfig(data.targetConfig, division, quarterScope)
+    : monthlyTargetSum * targetMonths;
   const ytdProgress = ytdTarget > 0 ? totalNettSales / ytdTarget : 0;
 
   const salesTeam: DivisionSalesMember[] = Array.from(salesMap.entries())
@@ -1548,7 +1668,10 @@ export function computeSalesPersonDetail(
     }
   }
 
-  const targetMonths = getTargetMonthsForScope(periodScope, 11);
+  const targetMonths = getTargetMonthsForScope(
+    periodScope,
+    data.targetConfig ? 12 : 11
+  );
   const targetForScope = monthlyTarget * targetMonths;
   const ytdProgress = targetForScope > 0 ? totalNettSales / targetForScope : 0;
   const collectionRate = totalPiutang > 0 ? totalCashIn / totalPiutang : 0;
