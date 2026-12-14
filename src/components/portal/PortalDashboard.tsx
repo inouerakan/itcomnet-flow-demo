@@ -51,6 +51,26 @@ import {
   type StoredCustomInvoice,
 } from "@/lib/portal/data";
 import {
+  addEmployeeToStore,
+  addOvertimeRequestToStore,
+  buildEmployeesCsv,
+  buildOvertimeCsv,
+  buildPresencesCsv,
+  filterOvertimeByPeriod,
+  getEmployeesServerSnapshot,
+  getEmployeesSnapshot,
+  getOvertimeRequestsServerSnapshot,
+  getOvertimeRequestsSnapshot,
+  getPresencesServerSnapshot,
+  getPresencesSnapshot,
+  mergeEmployeesWithSales,
+  subscribeEmployees,
+  subscribeOvertimeRequests,
+  subscribePresences,
+  updateOvertimeRequestStatusInStore,
+  type EmployeeRecord,
+} from "@/lib/portal/hr-data";
+import {
   applyMasterAdminConfig,
   getMasterAdminConfigServerSnapshot,
   getMasterAdminConfigSnapshot,
@@ -88,8 +108,17 @@ import {
   type InventoryLot,
   type StockAdjustmentDraft,
 } from "@/lib/portal/purchasing-inventory";
+import {
+  EmployeeDetailView,
+  type EmployeeAssignedMission,
+} from "./EmployeeDetailView";
 import { ChartFullscreenWorkspace } from "./ExpandableChartCard";
 import { FinanceView } from "./FinanceView";
+import {
+  EmployeesGridView,
+  OvertimeRequestsTableView,
+  PresencesTableView,
+} from "./HumanResourceView";
 import { InventoryView } from "./InventoryView";
 import { InvoiceDetailView } from "./InvoiceDetailView";
 import { InvoiceFormView } from "./InvoiceFormView";
@@ -108,7 +137,6 @@ import {
 import {
   AccountView,
   ClientsView,
-  EmptyModuleView,
   getEnglishInvoiceStatusLabel,
   InvoiceStatusLegend,
   InvoicesView,
@@ -129,6 +157,8 @@ type PortalTab =
   | "new-invoice"
   | "clients"
   | "hr"
+  | "hr-presences"
+  | "hr-overtime"
   | "finance"
   | "account"
   | "master-admin";
@@ -181,7 +211,15 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   hr: {
     title: "Human Resource",
-    subtitle: "Employee directory, attendance, and HR workspace",
+    subtitle: "Employee directory, division roster, and staff profiles",
+  },
+  "hr-presences": {
+    title: "Human Resource",
+    subtitle: "Daily attendance logs, field check-ins, and shift status",
+  },
+  "hr-overtime": {
+    title: "Human Resource",
+    subtitle: "Overtime submissions, mission references, and approvals",
   },
   finance: {
     title: "Finance",
@@ -196,6 +234,14 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
     subtitle: "Company targets, individual sales quotas, and billing defaults",
   },
 };
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 const SIDEBAR_STORAGE_KEY = "itcom-portal-sidebar-collapsed";
 const SIDEBAR_STORAGE_EVENT = "itcom-portal-sidebar-change";
@@ -351,7 +397,7 @@ function persistInvoicePayments(nextMap: Record<string, InvoicePaymentLog>) {
   window.dispatchEvent(new Event(INVOICE_PAYMENTS_EVENT));
 }
 
-const RECENT_INVOICES_LIMIT = 5;
+const RECENT_INVOICES_LIMIT = 6;
 
 const LABEL_TRANSITION = {
   duration: 0.18,
@@ -360,6 +406,7 @@ const LABEL_TRANSITION = {
 
 export function PortalDashboard() {
   const baseData = useMemo(() => getPortalData(), []);
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
   const customInvoices = useSyncExternalStore(
     subscribeCustomInvoices,
     getCustomInvoicesSnapshot,
@@ -394,6 +441,21 @@ export function PortalDashboard() {
     subscribeMasterAdminConfig,
     getMasterAdminConfigSnapshot,
     getMasterAdminConfigServerSnapshot
+  );
+  const employeesRaw = useSyncExternalStore(
+    subscribeEmployees,
+    getEmployeesSnapshot,
+    getEmployeesServerSnapshot
+  );
+  const presences = useSyncExternalStore(
+    subscribePresences,
+    getPresencesSnapshot,
+    getPresencesServerSnapshot
+  );
+  const overtimeRequests = useSyncExternalStore(
+    subscribeOvertimeRequests,
+    getOvertimeRequestsSnapshot,
+    getOvertimeRequestsServerSnapshot
   );
   const customDraftByInvNo = useMemo(() => {
     const map = new Map<string, InvoiceDraft>();
@@ -452,6 +514,17 @@ export function PortalDashboard() {
       a.salesPerson.localeCompare(b.salesPerson)
     );
   }, [baseData.salesTargets, data.invoices]);
+  const employees = useMemo(
+    () =>
+      mergeEmployeesWithSales(
+        employeesRaw,
+        seedSalesQuotas.map((s) => ({
+          name: s.salesPerson,
+          division: s.division,
+        }))
+      ),
+    [employeesRaw, seedSalesQuotas]
+  );
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
@@ -463,6 +536,8 @@ export function PortalDashboard() {
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(
     null
   );
+  const [selectedEmployee, setSelectedEmployee] =
+    useState<EmployeeRecord | null>(null);
   const [preselectedInventoryLot, setPreselectedInventoryLot] =
     useState<InventoryLot | null>(null);
   const [preselectedMissionOrder, setPreselectedMissionOrder] =
@@ -488,6 +563,80 @@ export function PortalDashboard() {
       selectedInvoice
     );
   }, [data.invoices, selectedInvoice]);
+
+  const activeSelectedEmployee = useMemo(() => {
+    if (!selectedEmployee) return null;
+    return (
+      employees.find((emp) => emp.id === selectedEmployee.id) ??
+      selectedEmployee
+    );
+  }, [employees, selectedEmployee]);
+
+  const todayPresencesCount = useMemo(
+    () => presences.filter((p) => p.reportedAt === todayIso).length,
+    [presences, todayIso]
+  );
+
+  const scopedOvertimeRequests = useMemo(
+    () => filterOvertimeByPeriod(overtimeRequests, periodScope),
+    [overtimeRequests, periodScope]
+  );
+
+  const assignedMissionsForSelectedEmployee = useMemo<
+    EmployeeAssignedMission[]
+  >(() => {
+    if (!activeSelectedEmployee) return [];
+    const empNameLower = activeSelectedEmployee.name.trim().toLowerCase();
+    return missionOrders
+      .filter((mItem) => {
+        if (mItem.status === "cancelled") return false;
+        const rec = mItem as unknown as Record<string, unknown>;
+        const sales = String(rec.salesPerson ?? "").toLowerCase();
+        const pic = String(
+          rec.assignedTo ?? rec.technician ?? ""
+        ).toLowerCase();
+        return (
+          sales === empNameLower ||
+          pic === empNameLower ||
+          activeSelectedEmployee.status === "On Field"
+        );
+      })
+      .slice(0, 5)
+      .map((mItem) => {
+        const rec = mItem as unknown as Record<string, unknown>;
+        const rawDate = String(
+          rec.dueDate ??
+            rec.targetDate ??
+            rec.missionDate ??
+            rec.createdAt ??
+            ""
+        );
+        return {
+          id: mItem.id,
+          missionNo: mItem.missionNo,
+          clientName: String(
+            rec.clientName ?? rec.customerName ?? "Client Project"
+          ),
+          projectName: String(
+            rec.projectName ?? rec.title ?? rec.notes ?? "Field Deployment"
+          ),
+          salesPerson: String(rec.salesPerson ?? activeSelectedEmployee.name),
+          status: mItem.status,
+          dueDate: rawDate,
+        };
+      });
+  }, [activeSelectedEmployee, missionOrders]);
+
+  function handleSelectEmployeeById(employeeId: string, employeeName: string) {
+    const found =
+      employees.find((emp) => emp.id === employeeId) ??
+      employees.find(
+        (emp) => emp.name.toLowerCase() === employeeName.toLowerCase()
+      );
+    if (found) {
+      setSelectedEmployee(found);
+    }
+  }
 
   function handleRecordInvoicePayment(
     invNo: string,
@@ -601,23 +750,54 @@ export function PortalDashboard() {
   const cashOutPoCompact = formatCompactIdr(purchasingCashOut.paidTotal);
   const targetCompact = formatCompactIdr(metrics.annualTarget);
 
-  function handleExportCsv() {
-    const csv = buildInvoicesCsv(metrics.filteredInvoices);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  function downloadCsvFile(csvContent: string, filename: string) {
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `itcom-sales-recap-${masterAdminConfig.fiscalYear}-${category.toLowerCase()}.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   }
 
+  function handleExportCsv() {
+    if (activeTab === "hr") {
+      downloadCsvFile(
+        buildEmployeesCsv(employees),
+        `itcom-hr-employees-${masterAdminConfig.fiscalYear}.csv`
+      );
+      return;
+    }
+    if (activeTab === "hr-presences") {
+      const todayRows = presences.filter((p) => p.reportedAt === todayIso);
+      downloadCsvFile(
+        buildPresencesCsv(todayRows.length > 0 ? todayRows : presences),
+        `itcom-hr-presences-${todayIso}.csv`
+      );
+      return;
+    }
+    if (activeTab === "hr-overtime") {
+      downloadCsvFile(
+        buildOvertimeCsv(scopedOvertimeRequests),
+        `itcom-hr-overtime-${masterAdminConfig.fiscalYear}.csv`
+      );
+      return;
+    }
+
+    const csv = buildInvoicesCsv(metrics.filteredInvoices);
+    downloadCsvFile(
+      csv,
+      `itcom-sales-recap-${masterAdminConfig.fiscalYear}-${category.toLowerCase()}.csv`
+    );
+  }
+
   function handleSelectTab(tab: PortalTab) {
     setActiveTab(tab);
     setSelectedSalesDetail(null);
     setSelectedInvoice(null);
+    setSelectedEmployee(null);
     setPreselectedInventoryLot(null);
     setPreselectedMissionOrder(null);
     setInvoiceSearchQuery("");
@@ -731,7 +911,11 @@ export function PortalDashboard() {
                       activeTab === "invoices" ||
                       activeTab === "new-invoice" ||
                       activeTab === "clients"
-                    : activeTab === item.id;
+                    : item.id === "hr"
+                      ? activeTab === "hr" ||
+                        activeTab === "hr-presences" ||
+                        activeTab === "hr-overtime"
+                      : activeTab === item.id;
                 const badge =
                   item.id === "sales"
                     ? data.invoices.length
@@ -740,7 +924,9 @@ export function PortalDashboard() {
                       : item.id === "inventory" &&
                           inventoryLots.filter((l) => l.remainingQty > 0).length > 0
                         ? inventoryLots.filter((l) => l.remainingQty > 0).length
-                        : null;
+                        : item.id === "hr"
+                          ? employees.length
+                          : null;
 
                 return (
                   <li key={item.id}>
@@ -1123,16 +1309,25 @@ export function PortalDashboard() {
     );
   }
 
-  const showPeriodFilterBar =
+  const isHrTab =
+    activeTab === "hr" ||
+    activeTab === "hr-presences" ||
+    activeTab === "hr-overtime";
+  const showNonHrPeriodFilterBar =
     !activeSelectedInvoice &&
+    !activeSelectedEmployee &&
     (activeTab === "dashboard" ||
       activeTab === "sales" ||
       activeTab === "order-requests" ||
       activeTab === "invoices" ||
       activeTab === "clients" ||
       activeTab === "finance");
-  const focusResetKey = `${activeTab}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}`;
-  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}`;
+  const showHrPeriodFilterBar =
+    !activeSelectedInvoice &&
+    !activeSelectedEmployee &&
+    activeTab === "hr-overtime";
+  const focusResetKey = `${activeTab}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}:${activeSelectedEmployee?.id ?? ""}`;
+  const mainViewKey = `${activeTab}:${category}:${selectedSalesDetail ?? ""}:${activeSelectedInvoice?.invNo ?? ""}:${activeSelectedEmployee?.id ?? ""}`;
   const showSalesSubNav =
     !activeSelectedInvoice &&
     !selectedSalesDetail &&
@@ -1140,6 +1335,8 @@ export function PortalDashboard() {
       activeTab === "order-requests" ||
       activeTab === "invoices" ||
       activeTab === "clients");
+  const showHrSubNav =
+    !activeSelectedInvoice && !activeSelectedEmployee && isHrTab;
   const completedMissionOrders = useMemo(
     () => missionOrders.filter((mItem) => mItem.status === "completed"),
     [missionOrders]
@@ -1246,6 +1443,15 @@ export function PortalDashboard() {
                   >
                     <ArrowLeft size={16} aria-hidden="true" />
                   </button>
+                ) : activeSelectedEmployee ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmployee(null)}
+                    aria-label="Back from employee detail"
+                    className="p-btn-circle inline-flex"
+                  >
+                    <ArrowLeft size={16} aria-hidden="true" />
+                  </button>
                 ) : (
                   (activeTab === "dashboard" || activeTab === "sales") &&
                   selectedSalesDetail && (
@@ -1263,18 +1469,22 @@ export function PortalDashboard() {
                   <h1 className="p-t22 p-ink font-semibold">
                     {activeSelectedInvoice
                       ? "Invoice Detail"
-                      : (activeTab === "dashboard" || activeTab === "sales") &&
-                          selectedSalesDetail
-                        ? "Sales Detail"
-                        : TAB_TITLES[activeTab].title}
+                      : activeSelectedEmployee
+                        ? "Employee Detail"
+                        : (activeTab === "dashboard" || activeTab === "sales") &&
+                            selectedSalesDetail
+                          ? "Sales Detail"
+                          : TAB_TITLES[activeTab].title}
                   </h1>
                   <p className="p-t12 p-muted mt-0.5">
                     {activeSelectedInvoice
                       ? `Invoice ${activeSelectedInvoice.invNo} · ${activeSelectedInvoice.clientName}`
-                      : (activeTab === "dashboard" || activeTab === "sales") &&
-                          selectedSalesDetail
-                        ? `Performance summary for ${selectedSalesDetail}`
-                        : TAB_TITLES[activeTab].subtitle}
+                      : activeSelectedEmployee
+                        ? `${activeSelectedEmployee.employeeCode} · ${activeSelectedEmployee.role} (${activeSelectedEmployee.division})`
+                        : (activeTab === "dashboard" || activeTab === "sales") &&
+                            selectedSalesDetail
+                          ? `Performance summary for ${selectedSalesDetail}`
+                          : TAB_TITLES[activeTab].subtitle}
                   </p>
                 </div>
               </div>
@@ -1295,6 +1505,7 @@ export function PortalDashboard() {
                   whileTap={{ scale: 0.94 }}
                   onClick={() => {
                     setSelectedInvoice(null);
+                    setSelectedEmployee(null);
                     setActiveTab("invoices");
                   }}
                   aria-label="View invoice list"
@@ -1307,6 +1518,7 @@ export function PortalDashboard() {
                   whileTap={{ scale: 0.94 }}
                   onClick={() => {
                     setSelectedInvoice(null);
+                    setSelectedEmployee(null);
                     setActiveTab("sales");
                   }}
                   aria-label="Sales targets settings"
@@ -1322,7 +1534,7 @@ export function PortalDashboard() {
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
             <PortalViewTransition viewKey={mainViewKey}>
               <div className="space-y-4">
-                {showPeriodFilterBar && (
+                {showNonHrPeriodFilterBar && (
                   <PeriodFilterBar scope={periodScope} onChange={setPeriodScope} />
                 )}
 
@@ -1404,6 +1616,60 @@ export function PortalDashboard() {
                   </div>
                 )}
 
+                {showHrSubNav && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      className="p-seg-tabs"
+                      role="tablist"
+                      aria-label="Human Resource workspace sections"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "hr"}
+                        data-active={activeTab === "hr"}
+                        onClick={() => {
+                          setSelectedEmployee(null);
+                          setActiveTab("hr");
+                        }}
+                        className="p-seg-tab"
+                      >
+                        Employees ({employees.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "hr-presences"}
+                        data-active={activeTab === "hr-presences"}
+                        onClick={() => {
+                          setSelectedEmployee(null);
+                          setActiveTab("hr-presences");
+                        }}
+                        className="p-seg-tab"
+                      >
+                        Presences ({todayPresencesCount})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "hr-overtime"}
+                        data-active={activeTab === "hr-overtime"}
+                        onClick={() => {
+                          setSelectedEmployee(null);
+                          setActiveTab("hr-overtime");
+                        }}
+                        className="p-seg-tab"
+                      >
+                        Overtime Request ({scopedOvertimeRequests.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showHrPeriodFilterBar && (
+                  <PeriodFilterBar scope={periodScope} onChange={setPeriodScope} />
+                )}
+
                 {activeSelectedInvoice ? (
                   <InvoiceDetailView
                     invoice={activeSelectedInvoice}
@@ -1423,6 +1689,22 @@ export function PortalDashboard() {
                       )
                     }
                     onBack={() => setSelectedInvoice(null)}
+                  />
+                ) : activeSelectedEmployee ? (
+                  <EmployeeDetailView
+                    employee={activeSelectedEmployee}
+                    presences={presences}
+                    overtimeRequests={overtimeRequests}
+                    assignedMissions={assignedMissionsForSelectedEmployee}
+                    onOpenPresencesTab={() => {
+                      setSelectedEmployee(null);
+                      setActiveTab("hr-presences");
+                    }}
+                    onOpenOvertimeTab={() => {
+                      setSelectedEmployee(null);
+                      setActiveTab("hr-overtime");
+                    }}
+                    onOpenOrderRequests={() => handleSelectTab("order-requests")}
                   />
                 ) : (
                   <>
@@ -2022,9 +2304,34 @@ export function PortalDashboard() {
                     )}
 
                     {activeTab === "hr" && (
-                      <EmptyModuleView
-                        moduleName="Human Resource"
-                        iconName="hr"
+                      <EmployeesGridView
+                        employees={employees}
+                        onSelectEmployee={(emp) => setSelectedEmployee(emp)}
+                        onAddEmployee={(draft) => {
+                          addEmployeeToStore(draft);
+                        }}
+                      />
+                    )}
+
+                    {activeTab === "hr-presences" && (
+                      <PresencesTableView
+                        presences={presences}
+                        defaultDate={todayIso}
+                        onSelectEmployeeById={handleSelectEmployeeById}
+                      />
+                    )}
+
+                    {activeTab === "hr-overtime" && (
+                      <OvertimeRequestsTableView
+                        requests={scopedOvertimeRequests}
+                        employees={employees}
+                        onCreateRequest={(draft, employee) => {
+                          addOvertimeRequestToStore(draft, employee);
+                        }}
+                        onUpdateStatus={(requestId, status) => {
+                          updateOvertimeRequestStatusInStore(requestId, status);
+                        }}
+                        onSelectEmployeeById={handleSelectEmployeeById}
                       />
                     )}
 
