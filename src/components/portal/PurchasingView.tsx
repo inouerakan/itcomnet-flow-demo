@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle,
+  Eye,
   MagnifyingGlass,
   Minus,
   Package,
@@ -17,6 +18,12 @@ import {
   X,
 } from "@phosphor-icons/react";
 import {
+  DocumentPreviewModal,
+  buildPoSupplierPreviewDoc,
+  buildSjPreviewDoc,
+  type PreviewDocPayload,
+} from "./DocumentPreviewModal";
+import {
   DEFAULT_PERIOD_SCOPE,
   TAX_OPTIONS,
   formatIdr,
@@ -24,6 +31,7 @@ import {
   type PeriodScope,
 } from "@/lib/portal/data";
 import { type MissionOrderRecord } from "@/lib/portal/mission-orders";
+import { type SimulationOrderMetaMap } from "@/lib/portal/b2b-simulation";
 import {
   PO_CATEGORY_OPTIONS,
   PO_DELIVERY_STATUS,
@@ -50,6 +58,7 @@ interface PurchasingViewProps {
   orders: PurchaseOrderRecord[];
   lots: InventoryLot[];
   missions?: MissionOrderRecord[];
+  orderMetaMap?: SimulationOrderMetaMap;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
   onSavePurchaseOrder: (draft: PurchaseOrderDraft) => void;
@@ -61,6 +70,9 @@ interface PurchasingViewProps {
     poId: string,
     arrivedDeltaByLineId: Record<string, number>
   ) => { promotedToReady?: boolean; updatedMission?: MissionOrderRecord | null };
+  onQcConfirmed?: (missionId: string) => void;
+  onIssueSj?: (missionId: string, deliveryPic?: string) => string;
+  onMarkBeres?: (missionId: string) => void;
   onTogglePaymentStatus: (poId: string) => void;
   onOpenInventory: () => void;
 }
@@ -112,11 +124,15 @@ export function PurchasingView({
   orders,
   lots,
   missions = [],
+  orderMetaMap = {},
   periodScope: controlledPeriodScope,
   onPeriodScopeChange,
   onSavePurchaseOrder,
   onFulfillDraftRequest,
   onConfirmPurchaseArrival,
+  onQcConfirmed,
+  onIssueSj,
+  onMarkBeres,
   onTogglePaymentStatus,
   onOpenInventory,
 }: PurchasingViewProps) {
@@ -141,9 +157,32 @@ export function PurchasingView({
     () => missions.filter((mItem) => mItem.status === "waiting_procurement"),
     [missions]
   );
+  const fulfillmentMissions = useMemo(
+    () =>
+      missions.filter(
+        (mItem) => mItem.status !== "draft" && mItem.status !== "cancelled"
+      ),
+    [missions]
+  );
+  const actionableFulfillmentCount = useMemo(
+    () =>
+      fulfillmentMissions.filter(
+        (mItem) =>
+          mItem.status === "waiting_procurement" ||
+          mItem.status === "ready_to_install" ||
+          mItem.status === "on_progress"
+      ).length,
+    [fulfillmentMissions]
+  );
 
-  const [subTab, setSubTab] = useState<"new" | "requests" | "history">(
-    draftRequests.length > 0 ? "requests" : "new"
+  const [subTab, setSubTab] = useState<
+    "new" | "requests" | "fulfillment" | "history"
+  >(
+    draftRequests.length > 0
+      ? "requests"
+      : actionableFulfillmentCount > 0
+        ? "fulfillment"
+        : "new"
   );
   const [fulfillingDraftId, setFulfillingDraftId] = useState<string | null>(
     null
@@ -152,6 +191,11 @@ export function PurchasingView({
   const [receiveQtyMap, setReceiveQtyMap] = useState<Record<string, number>>(
     {}
   );
+  const [qcPassedCheck, setQcPassedCheck] = useState(true);
+  const [deliveryPicMap, setDeliveryPicMap] = useState<Record<string, string>>(
+    {}
+  );
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocPayload | null>(null);
   const [draft, setDraft] = useState<PurchaseOrderDraft>(
     createInitialPurchaseDraft
   );
@@ -196,7 +240,7 @@ export function PurchasingView({
     customTotalWidth: histTableWidth,
     startResize: startHistResize,
     resetColumn: resetHistCol,
-  } = useResizableColumns([145, 102, 165, 210, 78, 130, 122, 98, 158]);
+  } = useResizableColumns([145, 102, 165, 200, 78, 126, 118, 92, 224]);
 
   const filteredOrders = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -330,23 +374,32 @@ export function PurchasingView({
       initial[line.id] = Math.max(0, line.quantity - (line.qtyReceived ?? 0));
     }
     setReceiveQtyMap(initial);
+    setQcPassedCheck(true);
     setReceivingPoId(order.id);
   }
 
   function handleConfirmArrivalSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!receivingPoId || !onConfirmPurchaseArrival) return;
+    if (!qcPassedCheck) {
+      setErrorMessage("Centang konfirmasi QC (Lolos Pengecekan) sebelum memasukkan barang ke gudang.");
+      return;
+    }
     const res = onConfirmPurchaseArrival(receivingPoId, receiveQtyMap);
     const po = activeOrders.find((o) => o.id === receivingPoId);
+    if (po?.missionOrderId && onQcConfirmed) {
+      onQcConfirmed(po.missionOrderId);
+    }
     setReceivingPoId(null);
     setReceiveQtyMap({});
+    setErrorMessage(null);
     if (res.promotedToReady && res.updatedMission) {
       setSavedNotice(
-        `Arrival confirmed for ${po?.poNo ?? "PO"}. Inventory stocked & tagged for PO Client ${res.updatedMission.clientPoNo} — ${res.updatedMission.missionNo} is now Ready to Install!`
+        `Barang diterima & QC OK untuk ${po?.poNo ?? "PO"}. Stok di-tag untuk PO Client ${res.updatedMission.clientPoNo} — ${res.updatedMission.missionNo} siap dibuatkan Surat Jalan (Step 8)!`
       );
     } else if (po?.clientPoNo) {
       setSavedNotice(
-        `Arrival confirmed for ${po.poNo}. Arriving units added to Inventory & tagged for PO Client ${po.clientPoNo}.`
+        `Barang diterima & QC OK untuk ${po.poNo}. Ditambahkan ke Inventory & di-tag untuk PO Client ${po.clientPoNo}.`
       );
     } else {
       setSavedNotice(
@@ -452,6 +505,16 @@ export function PurchasingView({
             className="p-seg-tab cursor-pointer"
           >
             Draft Requests ({draftRequests.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "fulfillment"}
+            data-active={subTab === "fulfillment"}
+            onClick={() => setSubTab("fulfillment")}
+            className="p-seg-tab cursor-pointer"
+          >
+            Order Fulfillment ({fulfillmentMissions.length})
           </button>
           <button
             type="button"
@@ -564,16 +627,243 @@ export function PurchasingView({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleStartFulfillDraft(req)}
-                  className="p-btn-save cursor-pointer"
-                >
-                  <span>Complete &amp; Issue PO Supplier</span>
-                  <ArrowRight size={13} weight="bold" aria-hidden="true" />
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDoc(buildPoSupplierPreviewDoc(req))}
+                    className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                  >
+                    <Eye size={13} aria-hidden="true" />
+                    <span>Preview PO</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartFulfillDraft(req)}
+                    className="p-btn-save cursor-pointer"
+                  >
+                    <span>Complete &amp; Issue PO Supplier</span>
+                    <ArrowRight size={13} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
               </article>
             ))
+          )}
+        </div>
+      ) : subTab === "fulfillment" ? (
+        <div className="space-y-3">
+          {fulfillmentMissions.length === 0 ? (
+            <div className="p-card p-8 text-center">
+              <Truck size={26} className="p-muted mx-auto" aria-hidden="true" />
+              <p className="p-t14 p-ink mt-3 font-semibold">
+                Belum ada PO Client masuk dari Sales
+              </p>
+              <p className="p-t12 p-muted mt-1">
+                Setelah Sales menyelesaikan Step 4 (Terima PO Client), pesanan otomatis muncul di sini — baik cabang Stok Cukup (langsung SJ) maupun Stok Kurang (buat PO Supplier).
+              </p>
+            </div>
+          ) : (
+            fulfillmentMissions.map((mission) => {
+              const simMeta = orderMetaMap[mission.id];
+              const linkedDraft = draftRequests.find(
+                (po) => po.missionOrderId === mission.id
+              );
+              const linkedActivePos = activeOrders.filter(
+                (po) => po.missionOrderId === mission.id
+              );
+              const hasSupplierPo =
+                Boolean(linkedDraft) ||
+                linkedActivePos.length > 0 ||
+                mission.lines.some(
+                  (l) => l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
+                );
+              const pendingArrivalPo = linkedActivePos.find(
+                (po) => po.deliveryStatus !== "received"
+              );
+
+              return (
+                <article
+                  key={mission.id}
+                  className="p-card space-y-3 p-5"
+                  aria-label={`Fulfillment ${mission.missionNo}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="p-t14 p-ink font-semibold tabular-nums">
+                          {mission.missionNo}
+                        </span>
+                        <span className="p-chip tabular-nums">
+                          PO Client: {mission.clientPoNo}
+                        </span>
+                        <span
+                          className={
+                            hasSupplierPo ? "p-badge-warn" : "p-badge-ok"
+                          }
+                        >
+                          {hasSupplierPo
+                            ? "Stok Kurang (PO Supplier)"
+                            : "Stok Cukup (Langsung SJ)"}
+                        </span>
+                        {simMeta?.qcPassed && (
+                          <span className="p-badge-ok">QC OK</span>
+                        )}
+                        {simMeta?.sjNo && (
+                          <span className="p-chip tabular-nums">
+                            {simMeta.sjNo}
+                          </span>
+                        )}
+                        {(mission.status === "completed" ||
+                          mission.status === "invoiced") && (
+                          <span className="p-badge-ok">
+                            Beres — Siap Keuangan
+                          </span>
+                        )}
+                      </div>
+                      <p className="p-t13 p-ink font-medium">
+                        {mission.clientName}
+                        {mission.projectName ? (
+                          <span className="p-muted font-normal">
+                            {" "}
+                            · {mission.projectName}
+                          </span>
+                        ) : null}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {mission.lines.map((l) => (
+                          <span key={l.id} className="p-pill-tag tabular-nums">
+                            {l.itemName}: {l.qtyRequested} {l.uom}
+                            {l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
+                              ? ` (Kurang ${l.qtyShortfall})`
+                              : l.kind === "goods"
+                                ? ` (Reserved ${l.qtyReserved ?? l.qtyRequested})`
+                                : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(linkedDraft || linkedActivePos[0]) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc(
+                              buildPoSupplierPreviewDoc(
+                                linkedActivePos[0] ?? linkedDraft!
+                              )
+                            )
+                          }
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                        >
+                          <Eye size={13} aria-hidden="true" />
+                          <span>Preview PO</span>
+                        </button>
+                      )}
+                      {simMeta?.sjNo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc(buildSjPreviewDoc(mission, simMeta))
+                          }
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                        >
+                          <Eye size={13} aria-hidden="true" />
+                          <span>Preview SJ</span>
+                        </button>
+                      )}
+                      {mission.status === "waiting_procurement" &&
+                        linkedDraft && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartFulfillDraft(linkedDraft)}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <span>Step 6: Buat PO Supplier</span>
+                            <ArrowRight size={13} weight="bold" aria-hidden="true" />
+                          </button>
+                        )}
+
+                      {mission.status === "waiting_procurement" &&
+                        !linkedDraft &&
+                        pendingArrivalPo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleOpenReceivePanel(pendingArrivalPo);
+                              setSubTab("history");
+                            }}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Truck size={14} aria-hidden="true" />
+                            <span>Step 7: Terima &amp; QC Barang</span>
+                          </button>
+                        )}
+
+                      {mission.status === "ready_to_install" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={deliveryPicMap[mission.id] ?? ""}
+                            onChange={(e) =>
+                              setDeliveryPicMap((prev) => ({
+                                ...prev,
+                                [mission.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Kurir / PIC (opsional)"
+                            aria-label="Nama kurir atau PIC pengiriman"
+                            className="p-cell-pill w-40"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sj = onIssueSj
+                                ? onIssueSj(
+                                    mission.id,
+                                    deliveryPicMap[mission.id]
+                                  )
+                                : "";
+                              setSavedNotice(
+                                `Step 8 selesai: Surat Jalan ${sj || ""} diterbitkan untuk PO Client ${mission.clientPoNo}. Lanjut Step 9 saat barang dikirim.`
+                              );
+                            }}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Package size={14} aria-hidden="true" />
+                            <span>Step 8: Siapkan &amp; Terbitkan SJ</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {mission.status === "on_progress" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onMarkBeres?.(mission.id);
+                            setSavedNotice(
+                              `Step 9 selesai: ${mission.missionNo} (PO Client ${mission.clientPoNo}) berstatus 'Beres' dan otomatis masuk ke antrean Keuangan.`
+                            );
+                          }}
+                          className="p-btn-save cursor-pointer"
+                        >
+                          <CheckCircle size={14} weight="fill" aria-hidden="true" />
+                          <span>Step 9: Kirim &amp; Tandai &apos;Beres&apos;</span>
+                        </button>
+                      )}
+
+                      {(mission.status === "completed" ||
+                        mission.status === "invoiced") && (
+                        <span className="p-t11 p-muted">
+                          {mission.convertedInvoiceNo
+                            ? `Invoiced: ${mission.convertedInvoiceNo}`
+                            : "Menunggu proses di Keuangan (Step 10)"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })
           )}
         </div>
       ) : subTab === "new" ? (
@@ -1385,19 +1675,53 @@ export function PurchasingView({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReceivingPoId(null)}
-                  className="p-btn-discard cursor-pointer"
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label
+                  className="p-t12 p-ink flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2"
+                  style={{
+                    borderColor: qcPassedCheck
+                      ? "var(--p-status-ok-border)"
+                      : "var(--p-border)",
+                    backgroundColor: qcPassedCheck
+                      ? "var(--p-status-ok-bg)"
+                      : "var(--p-surface-subtle)",
+                  }}
                 >
-                  Cancel
-                </button>
-                <button type="submit" className="p-btn-save cursor-pointer">
-                  <Check size={14} weight="bold" aria-hidden="true" />
-                  <span>Confirm Receipt &amp; Update Inventory</span>
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={qcPassedCheck}
+                    onChange={(e) => {
+                      setQcPassedCheck(e.target.checked);
+                      setErrorMessage(null);
+                    }}
+                    className="h-4 w-4 cursor-pointer accent-[var(--p-accent)]"
+                  />
+                  <span>Step 7: Barang lolos pengecekan (QC OK)</span>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReceivingPoId(null)}
+                    className="p-btn-discard cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="p-btn-save cursor-pointer">
+                    <Check size={14} weight="bold" aria-hidden="true" />
+                    <span>Confirm Receipt &amp; Update Inventory</span>
+                  </button>
+                </div>
               </div>
+              {errorMessage && (
+                <p
+                  role="alert"
+                  className="p-t11"
+                  style={{ color: "var(--p-accent-hover)" }}
+                >
+                  {errorMessage}
+                </p>
+              )}
             </form>
           )}
 
@@ -1573,6 +1897,17 @@ export function PurchasingView({
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewDoc(buildPoSupplierPreviewDoc(order))
+                              }
+                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1"
+                              title="Preview PO Supplier"
+                            >
+                              <Eye size={12} aria-hidden="true" />
+                              <span>PO</span>
+                            </button>
                             {order.deliveryStatus !== "received" &&
                               onConfirmPurchaseArrival && (
                                 <button
@@ -1625,6 +1960,11 @@ export function PurchasingView({
           </div>
         </div>
       )}
+
+      <DocumentPreviewModal
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   );
 }

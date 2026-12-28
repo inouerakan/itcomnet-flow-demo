@@ -38,6 +38,11 @@ import {
   computePurchaseCashOutSummary,
   type PurchaseOrderRecord,
 } from "@/lib/portal/purchasing-inventory";
+import type {
+  ProspectRecord,
+  ProspectStatus,
+} from "@/lib/portal/b2b-simulation";
+import type { MissionDivision } from "@/lib/portal/mission-orders";
 import { ChartExpandButton, ExpandableChartFrame } from "./ExpandableChartCard";
 import { PORTAL_EASE, PORTAL_STAGGER_CONTAINER, PORTAL_STAGGER_ITEM, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
@@ -1218,6 +1223,17 @@ interface ClientsViewProps {
   invoices: InvoiceRecord[];
   category: CategoryFilter;
   onCategoryChange: (cat: CategoryFilter) => void;
+  hideCharts?: boolean;
+  prospects?: ProspectRecord[];
+  onAddProspect?: (input: {
+    name: string;
+    status: ProspectStatus;
+    picName?: string;
+    contact?: string;
+    division: MissionDivision;
+    notes?: string;
+  }) => void;
+  onCreateSphForClient?: (clientName: string, division: MissionDivision) => void;
 }
 
 function shortenClientLabel(name: string): string {
@@ -1275,10 +1291,42 @@ export function ClientsView({
   invoices,
   category,
   onCategoryChange,
+  hideCharts = false,
+  prospects = [],
+  onAddProspect,
+  onCreateSphForClient,
 }: ClientsViewProps) {
   const areaGradientId = useId();
   const clients = useMemo(() => computeClientSummary(invoices), [invoices]);
   const [hoveredClientBar, setHoveredClientBar] = useState<string | null>(null);
+  const [showProspectForm, setShowProspectForm] = useState(false);
+  const [prospectName, setProspectName] = useState("");
+  const [prospectPic, setProspectPic] = useState("");
+  const [prospectContact, setProspectContact] = useState("");
+  const [prospectDivision, setProspectDivision] = useState<MissionDivision>("ICT");
+  const [prospectStatus, setProspectStatus] = useState<ProspectStatus>("prospek");
+  const [prospectError, setProspectError] = useState<string | null>(null);
+
+  function handleAddProspectSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onAddProspect) return;
+    if (!prospectName.trim()) {
+      setProspectError("Nama client / prospek wajib diisi.");
+      return;
+    }
+    onAddProspect({
+      name: prospectName,
+      status: prospectStatus,
+      picName: prospectPic,
+      contact: prospectContact,
+      division: prospectDivision,
+    });
+    setProspectName("");
+    setProspectPic("");
+    setProspectContact("");
+    setProspectError(null);
+    setShowProspectForm(false);
+  }
 
   const {
     colWidths: clientCols,
@@ -1401,7 +1449,154 @@ export function ClientsView({
 
   return (
     <div className="space-y-3.5">
+      {(onAddProspect || prospects.length > 0) && (
+        <section
+          aria-label="Daftar prospek dan client baru"
+          className="p-card space-y-3 p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="p-t14 p-ink font-semibold">
+                Prospek &amp; Client Simulasi ({prospects.length})
+              </h2>
+              <p className="p-t11 p-muted">
+                Step 1 — Tambah atau pilih prospek/client untuk lanjut cek stok &amp; buat SPH.
+              </p>
+            </div>
+            {onAddProspect && (
+              <button
+                type="button"
+                onClick={() => setShowProspectForm((prev) => !prev)}
+                className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+              >
+                <Plus size={12} weight="bold" aria-hidden="true" />
+                <span>{showProspectForm ? "Tutup Form" : "Tambah Prospek"}</span>
+              </button>
+            )}
+          </div>
+
+          {showProspectForm && onAddProspect && (
+            <form
+              onSubmit={handleAddProspectSubmit}
+              className="grid grid-cols-1 gap-2.5 rounded-xl border p-3.5 md:grid-cols-12"
+              style={{
+                borderColor: "var(--p-border)",
+                backgroundColor: "var(--p-surface-subtle)",
+              }}
+            >
+              <div className="md:col-span-4">
+                <input
+                  type="text"
+                  value={prospectName}
+                  onChange={(e) => {
+                    setProspectName(e.target.value);
+                    setProspectError(null);
+                  }}
+                  placeholder="Nama PT / Instansi *"
+                  aria-label="Nama client atau prospek"
+                  className="p-cell-pill"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <input
+                  type="text"
+                  value={prospectPic}
+                  onChange={(e) => setProspectPic(e.target.value)}
+                  placeholder="Nama PIC"
+                  aria-label="Nama PIC"
+                  className="p-cell-pill"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <input
+                  type="text"
+                  value={prospectContact}
+                  onChange={(e) => setProspectContact(e.target.value)}
+                  placeholder="No. Telp / Email"
+                  aria-label="Kontak PIC"
+                  className="p-cell-pill"
+                />
+              </div>
+              <div className="md:col-span-1">
+                <select
+                  aria-label="Divisi prospek"
+                  value={prospectDivision}
+                  onChange={(e) => setProspectDivision(e.target.value as MissionDivision)}
+                  className="p-cell-pill"
+                >
+                  <option value="ICT">ICT</option>
+                  <option value="MS">MS</option>
+                  <option value="FOA">FOA</option>
+                  <option value="Lainnya">Lainnya</option>
+                </select>
+              </div>
+              <div className="md:col-span-1">
+                <select
+                  aria-label="Status prospek"
+                  value={prospectStatus}
+                  onChange={(e) => setProspectStatus(e.target.value as ProspectStatus)}
+                  className="p-cell-pill"
+                >
+                  <option value="prospek">Prospek</option>
+                  <option value="client">Client</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-end md:col-span-2">
+                <button type="submit" className="p-btn-save w-full cursor-pointer justify-center">
+                  Simpan
+                </button>
+              </div>
+              {prospectError && (
+                <p className="p-t11 md:col-span-12" style={{ color: "var(--p-accent-hover)" }}>
+                  {prospectError}
+                </p>
+              )}
+            </form>
+          )}
+
+          {prospects.length > 0 && (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              {prospects.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5"
+                  style={{ borderColor: "var(--p-border)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="p-t12 p-ink truncate font-semibold">{p.name}</p>
+                      <span
+                        className={
+                          p.status === "client" ? "p-badge-ok shrink-0" : "p-badge-muted shrink-0"
+                        }
+                      >
+                        {p.status === "client" ? "Client" : "Prospek"}
+                      </span>
+                    </div>
+                    <p className="p-t10 p-muted mt-0.5 truncate">
+                      {p.division}
+                      {p.picName ? ` · PIC ${p.picName}` : ""}
+                      {p.contact ? ` · ${p.contact}` : ""}
+                    </p>
+                  </div>
+                  {onCreateSphForClient && (
+                    <button
+                      type="button"
+                      onClick={() => onCreateSphForClient(p.name, p.division)}
+                      className="p-btn-sm shrink-0 cursor-pointer"
+                    >
+                      Buat SPH
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Header Visualization Row (constant compact height so page fits 1 viewport) */}
+      {!hideCharts && (
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
         {/* Left 7 cols: Smooth Curved Line Chart (Nett Sales vs Cash In per Top Client) */}
         <ExpandableChartFrame
@@ -1813,6 +2008,7 @@ export function ClientsView({
           )}
         </ExpandableChartFrame>
       </div>
+      )}
 
       {/* Table Card */}
       <div className="p-card overflow-hidden">

@@ -158,6 +158,7 @@ export function EmployeesGridView({
       FOA: 0,
       Operations: 0,
       "Finance & Admin": 0,
+      Lainnya: 0,
     };
     for (const emp of employees) {
       map[emp.division] = (map[emp.division] ?? 0) + 1;

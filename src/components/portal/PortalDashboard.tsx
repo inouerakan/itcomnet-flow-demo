@@ -7,21 +7,18 @@ import {
   ArrowSquareOut,
   ArrowUpRight,
   Bank,
+  BookOpen,
   ChartBar,
   CheckCircle,
   DownloadSimple,
   List,
   Package,
-  Plus,
   Receipt,
-  RocketLaunch,
   ShoppingCartSimple,
   SidebarSimple,
   SignOut,
   SlidersHorizontal,
-  SquaresFour,
   User,
-  UsersThree,
   X,
 } from "@phosphor-icons/react";
 import { z } from "zod";
@@ -87,12 +84,35 @@ import {
   getMissionOrdersServerSnapshot,
   getMissionOrdersSnapshot,
   markMissionInvoicedInStore,
+  persistMissionOrders,
   releaseReservedLotAndSyncMissionInStore,
   saveMissionOrderToStore,
   subscribeMissionOrders,
   updateMissionOrderInStore,
+  type MissionDivision,
   type MissionOrderRecord,
 } from "@/lib/portal/mission-orders";
+import {
+  addProspectToStore,
+  deriveB2bOrderFlowState,
+  generateSjNo,
+  generateSphNo,
+  getB2bRoleServerSnapshot,
+  getB2bRoleSnapshot,
+  getOrderMetaServerSnapshot,
+  getOrderMetaSnapshot,
+  getProspectsServerSnapshot,
+  getProspectsSnapshot,
+  hasB2bDemoData,
+  persistB2bRole,
+  promoteProspectToClient,
+  resetB2bSimulationDemoData,
+  seedB2bSimulationDemoData,
+  subscribeB2bRole,
+  subscribeOrderMeta,
+  subscribeProspects,
+  upsertOrderMeta,
+} from "@/lib/portal/b2b-simulation";
 import {
   computePurchaseCashOutSummary,
   getInventoryLotsServerSnapshot,
@@ -113,6 +133,7 @@ import {
   type EmployeeAssignedMission,
 } from "./EmployeeDetailView";
 import { ChartFullscreenWorkspace } from "./ExpandableChartCard";
+import { DemoGuideView } from "./DemoGuideView";
 import { FinanceView } from "./FinanceView";
 import {
   EmployeesGridView,
@@ -148,6 +169,7 @@ import { SalesActivityChart, SalesHeatmap, TargetGauge } from "./SalesCharts";
 import { SalesDetailView } from "./SalesDetailView";
 
 type PortalTab =
+  | "guide"
   | "dashboard"
   | "purchasing"
   | "inventory"
@@ -163,30 +185,53 @@ type PortalTab =
   | "account"
   | "master-admin";
 
-const MAIN_NAV: Array<{
-  id: "dashboard" | "purchasing" | "inventory" | "sales" | "hr" | "finance";
+const ROLE_FLOW_NAV: Array<{
+  id: "sales" | "purchasing" | "finance";
   label: string;
-  icon: typeof SquaresFour;
+  targetTab: PortalTab;
+  icon: typeof ChartBar;
 }> = [
-  { id: "dashboard", label: "Dashboard", icon: SquaresFour },
-  { id: "purchasing", label: "Purchasing", icon: ShoppingCartSimple },
-  { id: "inventory", label: "Inventory", icon: Package },
-  { id: "sales", label: "Sales", icon: ChartBar },
-  { id: "hr", label: "Human Resource", icon: UsersThree },
-  { id: "finance", label: "Finance", icon: Bank },
+  { id: "sales", label: "Sales", targetTab: "order-requests", icon: ChartBar },
+  {
+    id: "purchasing",
+    label: "Procurement",
+    targetTab: "purchasing",
+    icon: ShoppingCartSimple,
+  },
+  { id: "finance", label: "Finance", targetTab: "finance", icon: Bank },
 ];
 
+const MODULE_NAV: Array<{
+  id: "inventory";
+  label: string;
+  targetTab: PortalTab;
+  icon: typeof Package;
+}> = [
+  {
+    id: "inventory",
+    label: "Inventory / Gudang",
+    targetTab: "inventory",
+    icon: Package,
+  },
+];
+
+const DEMO_HIDE_CHARTS = true;
+
 const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
+  guide: {
+    title: "Panduan Flow",
+    subtitle: "Cara penggunaan simulasi B2B & Order Management berdasarkan flow dan role",
+  },
   dashboard: {
     title: "Dashboard",
     subtitle: "IT-Com Net sales recap & analytics overview",
   },
   purchasing: {
-    title: "Purchasing",
-    subtitle: "Purchase order & procurement workspace",
+    title: "Procurement",
+    subtitle: "Step 5–9: Cek stok, PO Supplier, Terima & QC, Surat Jalan, Beres",
   },
   inventory: {
-    title: "Inventory",
+    title: "Inventory / Gudang",
     subtitle: "Stock & warehouse inventory workspace",
   },
   sales: {
@@ -195,10 +240,10 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   "order-requests": {
     title: "Sales",
-    subtitle: "Client PO (Surat Misi) intake, stock tagging, and invoice conversion",
+    subtitle: "Step 1–4: Prospek, Cek Stok & HPP, SPH, dan Terima PO Client",
   },
   invoices: {
-    title: "Sales",
+    title: "Invoice",
     subtitle: "Complete invoice registry across ICT, Managed Service, and FOA",
   },
   "new-invoice": {
@@ -207,7 +252,7 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   clients: {
     title: "Sales",
-    subtitle: "Revenue and receivables summary per client entity",
+    subtitle: "Step 1: Daftar Prospek & Client simulasi",
   },
   hr: {
     title: "Human Resource",
@@ -223,7 +268,7 @@ const TAB_TITLES: Record<PortalTab, { title: string; subtitle: string }> = {
   },
   finance: {
     title: "Finance",
-    subtitle: "General ledger, cashflow, and accounting workspace",
+    subtitle: "Step 10–13 & SELESAI: Konfirmasi 'Beres', Invoice, Pembayaran Client & Supplier",
   },
   account: {
     title: "Account",
@@ -457,6 +502,25 @@ export function PortalDashboard() {
     getOvertimeRequestsSnapshot,
     getOvertimeRequestsServerSnapshot
   );
+  const b2bRole = useSyncExternalStore(
+    subscribeB2bRole,
+    getB2bRoleSnapshot,
+    getB2bRoleServerSnapshot
+  );
+  const prospects = useSyncExternalStore(
+    subscribeProspects,
+    getProspectsSnapshot,
+    getProspectsServerSnapshot
+  );
+  const orderMetaMap = useSyncExternalStore(
+    subscribeOrderMeta,
+    getOrderMetaSnapshot,
+    getOrderMetaServerSnapshot
+  );
+  const demoLoaded = useMemo(
+    () => hasB2bDemoData(missionOrders, orderMetaMap),
+    [missionOrders, orderMetaMap]
+  );
   const customDraftByInvNo = useMemo(() => {
     const map = new Map<string, InvoiceDraft>();
     for (const item of customInvoiceDetails) {
@@ -526,7 +590,7 @@ export function PortalDashboard() {
     [employeesRaw, seedSalesQuotas]
   );
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<PortalTab>("dashboard");
+  const [activeTab, setActiveTab] = useState<PortalTab>("guide");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [periodScope, setPeriodScope] =
     useState<PeriodScope>(DEFAULT_PERIOD_SCOPE);
@@ -542,6 +606,10 @@ export function PortalDashboard() {
     useState<InventoryLot | null>(null);
   const [preselectedMissionOrder, setPreselectedMissionOrder] =
     useState<MissionOrderRecord | null>(null);
+  const [initialClientPreset, setInitialClientPreset] = useState<{
+    name: string;
+    division: MissionDivision;
+  } | null>(null);
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(
@@ -793,7 +861,64 @@ export function PortalDashboard() {
     );
   }
 
+  const salesDraftCount = useMemo(
+    () => missionOrders.filter((mItem) => mItem.status === "draft").length,
+    [missionOrders]
+  );
+  const procurementActiveCount = useMemo(
+    () =>
+      purchaseOrders.filter((po) => po.isDraftRequest).length +
+      missionOrders.filter(
+        (mItem) =>
+          mItem.status === "waiting_procurement" ||
+          mItem.status === "ready_to_install" ||
+          mItem.status === "on_progress"
+      ).length,
+    [purchaseOrders, missionOrders]
+  );
+  const financeActiveCount = useMemo(
+    () =>
+      missionOrders.filter((mItem) => {
+        if (mItem.status !== "completed" && mItem.status !== "invoiced") {
+          return false;
+        }
+        return !deriveB2bOrderFlowState({
+          mission: mItem,
+          meta: orderMetaMap[mItem.id],
+          purchaseOrders,
+          invoices: data.invoices,
+        }).isFinished;
+      }).length,
+    [missionOrders, orderMetaMap, purchaseOrders, data.invoices]
+  );
+
+  function handleLoadOrResetDemo() {
+    if (demoLoaded) {
+      resetB2bSimulationDemoData();
+      setSavedBanner("Data simulasi B2B direset ulang (2 skenario siap uji).");
+    } else {
+      seedB2bSimulationDemoData();
+      setSavedBanner(
+        "Data simulasi dimuat: 2 skenario order (Stok Cukup & Stok Kurang), stok awal gudang, dan 3 prospek."
+      );
+    }
+    setActiveTab(
+      b2bRole === "procurement"
+        ? "purchasing"
+        : b2bRole === "finance"
+          ? "finance"
+          : "order-requests"
+    );
+  }
+
   function handleSelectTab(tab: PortalTab) {
+    if (tab === "order-requests" || tab === "clients") {
+      persistB2bRole("sales");
+    } else if (tab === "purchasing") {
+      persistB2bRole("procurement");
+    } else if (tab === "finance") {
+      persistB2bRole("finance");
+    }
     setActiveTab(tab);
     setSelectedSalesDetail(null);
     setSelectedInvoice(null);
@@ -887,6 +1012,67 @@ export function PortalDashboard() {
         >
           {/* Main Menu */}
           <nav aria-label="Portal main menu">
+            {/* Top Guide Module */}
+            <ul className="mb-3 space-y-1">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("guide")}
+                  onMouseEnter={(e) =>
+                    isCollapsed &&
+                    showNavTooltip(e.currentTarget, "Panduan Flow")
+                  }
+                  onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
+                  onFocus={(e) =>
+                    isCollapsed &&
+                    showNavTooltip(e.currentTarget, "Panduan Flow")
+                  }
+                  onBlur={() => isCollapsed && setHoveredTooltip(null)}
+                  data-active={activeTab === "guide"}
+                  aria-label="Panduan Flow"
+                  aria-current={activeTab === "guide" ? "page" : undefined}
+                  className="p-nav-item"
+                >
+                  {activeTab === "guide" && (
+                    <m.span
+                      layoutId={indicatorLayoutId}
+                      transition={{ duration: 0.2, ease: PORTAL_EASE }}
+                      className="p-nav-indicator"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
+                    <BookOpen
+                      size={18}
+                      weight={activeTab === "guide" ? "fill" : "regular"}
+                      className="shrink-0"
+                      style={{
+                        color:
+                          activeTab === "guide"
+                            ? "var(--p-accent)"
+                            : "var(--p-muted)",
+                      }}
+                      aria-hidden="true"
+                    />
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <m.span
+                          key="guide-label"
+                          initial={{ opacity: 0, width: 0 }}
+                          animate={{ opacity: 1, width: "auto" }}
+                          exit={{ opacity: 0, width: 0 }}
+                          transition={LABEL_TRANSITION}
+                          className="overflow-hidden whitespace-nowrap"
+                        >
+                          Panduan Flow
+                        </m.span>
+                      )}
+                    </AnimatePresence>
+                  </span>
+                </button>
+              </li>
+            </ul>
+
             <AnimatePresence initial={false}>
               {!isCollapsed && (
                 <m.p
@@ -897,42 +1083,36 @@ export function PortalDashboard() {
                   transition={LABEL_TRANSITION}
                   className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
                 >
-                  Main Menu
+                  Role Flow
                 </m.p>
               )}
             </AnimatePresence>
             <ul className="space-y-1">
-              {MAIN_NAV.map((item) => {
+              {ROLE_FLOW_NAV.map((item) => {
                 const Icon = item.icon;
                 const isActive =
                   item.id === "sales"
                     ? activeTab === "sales" ||
                       activeTab === "order-requests" ||
-                      activeTab === "invoices" ||
-                      activeTab === "new-invoice" ||
                       activeTab === "clients"
-                    : item.id === "hr"
-                      ? activeTab === "hr" ||
-                        activeTab === "hr-presences" ||
-                        activeTab === "hr-overtime"
+                    : item.id === "finance"
+                      ? activeTab === "finance" ||
+                        activeTab === "invoices" ||
+                        activeTab === "new-invoice"
                       : activeTab === item.id;
-                const badge =
+                const badgeRaw =
                   item.id === "sales"
-                    ? data.invoices.length
-                    : item.id === "purchasing" && purchaseOrders.length > 0
-                      ? purchaseOrders.length
-                      : item.id === "inventory" &&
-                          inventoryLots.filter((l) => l.remainingQty > 0).length > 0
-                        ? inventoryLots.filter((l) => l.remainingQty > 0).length
-                        : item.id === "hr"
-                          ? employees.length
-                          : null;
+                    ? salesDraftCount
+                    : item.id === "purchasing"
+                      ? procurementActiveCount
+                      : financeActiveCount;
+                const badge = badgeRaw > 0 ? badgeRaw : null;
 
                 return (
                   <li key={item.id}>
                     <button
                       type="button"
-                      onClick={() => handleSelectTab(item.id)}
+                      onClick={() => handleSelectTab(item.targetTab)}
                       onMouseEnter={(e) =>
                         isCollapsed &&
                         showNavTooltip(e.currentTarget, item.label, badge)
@@ -1002,6 +1182,107 @@ export function PortalDashboard() {
                 );
               })}
             </ul>
+
+            {/* Modules (Invoice & Inventory / Gudang) */}
+            <div className="p-divider mt-4 border-t pt-4">
+              <AnimatePresence initial={false}>
+                {!isCollapsed && (
+                  <m.p
+                    key="modules-heading"
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={LABEL_TRANSITION}
+                    className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                  >
+                    Modules
+                  </m.p>
+                )}
+              </AnimatePresence>
+              <ul className="space-y-1">
+                {MODULE_NAV.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  const activeLotCount = inventoryLots.filter(
+                    (l) => l.remainingQty > 0
+                  ).length;
+                  const badge = activeLotCount > 0 ? activeLotCount : null;
+
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab(item.targetTab)}
+                        onMouseEnter={(e) =>
+                          isCollapsed &&
+                          showNavTooltip(e.currentTarget, item.label, badge)
+                        }
+                        onMouseLeave={() => isCollapsed && setHoveredTooltip(null)}
+                        onFocus={(e) =>
+                          isCollapsed &&
+                          showNavTooltip(e.currentTarget, item.label, badge)
+                        }
+                        onBlur={() => isCollapsed && setHoveredTooltip(null)}
+                        data-active={isActive}
+                        aria-label={
+                          badge !== null ? `${item.label} (${badge})` : item.label
+                        }
+                        aria-current={isActive ? "page" : undefined}
+                        className="p-nav-item"
+                      >
+                        {isActive && (
+                          <m.span
+                            layoutId={indicatorLayoutId}
+                            transition={{ duration: 0.2, ease: PORTAL_EASE }}
+                            className="p-nav-indicator"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
+                          <Icon
+                            size={18}
+                            weight={isActive ? "fill" : "regular"}
+                            className="shrink-0"
+                            style={{
+                              color: isActive ? "var(--p-accent)" : "var(--p-muted)",
+                            }}
+                            aria-hidden="true"
+                          />
+                          <AnimatePresence initial={false}>
+                            {!isCollapsed && (
+                              <m.span
+                                key="mod-label"
+                                initial={{ opacity: 0, width: 0 }}
+                                animate={{ opacity: 1, width: "auto" }}
+                                exit={{ opacity: 0, width: 0 }}
+                                transition={LABEL_TRANSITION}
+                                className="overflow-hidden whitespace-nowrap"
+                              >
+                                {item.label}
+                              </m.span>
+                            )}
+                          </AnimatePresence>
+                        </span>
+                        <AnimatePresence initial={false}>
+                          {!isCollapsed && badge !== null && (
+                            <m.span
+                              key="mod-badge"
+                              initial={{ opacity: 0, scale: 0.85 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 0.85 }}
+                              transition={LABEL_TRANSITION}
+                              className="p-chip shrink-0 tabular-nums"
+                            >
+                              {badge}
+                            </m.span>
+                          )}
+                        </AnimatePresence>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </nav>
 
           {/* Other */}
@@ -1215,96 +1496,7 @@ export function PortalDashboard() {
           </div>
         </div>
 
-        {/* Bottom pastel summary card with smooth crossfade on collapse/expand */}
-        <div className="shrink-0 px-4 pt-3">
-          <AnimatePresence mode="wait" initial={false}>
-            {isCollapsed ? (
-              <m.button
-                key="promo-compact"
-                type="button"
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92 }}
-                transition={LABEL_TRANSITION}
-                onClick={() => handleSelectTab("sales")}
-                onMouseEnter={(e) =>
-                  showNavTooltip(
-                    e.currentTarget,
-                    `FY ${masterAdminConfig.fiscalYear} Target Recap`,
-                    formatPercent(metrics.targetProgressRatio)
-                  )
-                }
-                onMouseLeave={() => setHoveredTooltip(null)}
-                onFocus={(e) =>
-                  showNavTooltip(
-                    e.currentTarget,
-                    `FY ${masterAdminConfig.fiscalYear} Target Recap`,
-                    formatPercent(metrics.targetProgressRatio)
-                  )
-                }
-                onBlur={() => setHoveredTooltip(null)}
-                aria-label={`FY ${masterAdminConfig.fiscalYear} Target Recap: ${formatPercent(metrics.targetProgressRatio)}`}
-                className="p-sidebar-promo-compact"
-              >
-                <span
-                  className="flex h-7 w-7 items-center justify-center rounded-full"
-                  style={{
-                    backgroundColor: "var(--p-ink)",
-                    color: "var(--p-surface)",
-                    borderRadius: "9999px",
-                  }}
-                  aria-hidden="true"
-                >
-                  <RocketLaunch size={14} weight="fill" />
-                </span>
-              </m.button>
-            ) : (
-              <m.div
-                key="promo-expanded"
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={LABEL_TRANSITION}
-                className="p-sidebar-promo overflow-hidden"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="p-t14 p-ink font-semibold leading-snug">
-                      Target Recap
-                      <br />
-                      FY {masterAdminConfig.fiscalYear}
-                    </p>
-                  </div>
-                  <span
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                    style={{
-                      backgroundColor: "var(--p-ink)",
-                      color: "var(--p-surface)",
-                      borderRadius: "9999px",
-                    }}
-                    aria-hidden="true"
-                  >
-                    <RocketLaunch size={15} weight="fill" />
-                  </span>
-                </div>
-                <p className="p-t11 p-charcoal mt-2">
-                  Achieved {formatPercent(metrics.targetProgressRatio)} of{" "}
-                  {targetCompact.prefix}
-                  {targetCompact.main}
-                  {targetCompact.suffix} target.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab("sales")}
-                  className="p-promo-btn mt-3"
-                >
-                  <span>View Targets</span>
-                  <ArrowUpRight size={13} aria-hidden="true" />
-                </button>
-              </m.div>
-            )}
-          </AnimatePresence>
-        </div>
+        {/* Bottom promo card hidden in demo mode to keep focus on Role Flow */}
       </div>
     );
   }
@@ -1318,10 +1510,8 @@ export function PortalDashboard() {
     !activeSelectedEmployee &&
     (activeTab === "dashboard" ||
       activeTab === "sales" ||
-      activeTab === "order-requests" ||
       activeTab === "invoices" ||
-      activeTab === "clients" ||
-      activeTab === "finance");
+      (activeTab === "finance" && !DEMO_HIDE_CHARTS));
   const showHrPeriodFilterBar =
     !activeSelectedInvoice &&
     !activeSelectedEmployee &&
@@ -1331,10 +1521,10 @@ export function PortalDashboard() {
   const showSalesSubNav =
     !activeSelectedInvoice &&
     !selectedSalesDetail &&
-    (activeTab === "sales" ||
-      activeTab === "order-requests" ||
-      activeTab === "invoices" ||
-      activeTab === "clients");
+    (activeTab === "order-requests" || activeTab === "clients");
+  const showFinanceSubNav =
+    !activeSelectedInvoice &&
+    (activeTab === "finance" || activeTab === "invoices");
   const showHrSubNav =
     !activeSelectedInvoice && !activeSelectedEmployee && isHrTab;
   const completedMissionOrders = useMemo(
@@ -1490,6 +1680,14 @@ export function PortalDashboard() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleLoadOrResetDemo}
+                  className="p-btn-sm cursor-pointer"
+                >
+                  {demoLoaded ? "Reset Demo" : "Load Demo Data"}
+                </button>
+
                 <m.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
@@ -1548,19 +1746,6 @@ export function PortalDashboard() {
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={activeTab === "sales"}
-                        data-active={activeTab === "sales"}
-                        onClick={() => {
-                          setSelectedInvoice(null);
-                          setActiveTab("sales");
-                        }}
-                        className="p-seg-tab"
-                      >
-                        Sales &amp; Targets
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
                         aria-selected={activeTab === "order-requests"}
                         data-active={activeTab === "order-requests"}
                         onClick={() => {
@@ -1574,19 +1759,6 @@ export function PortalDashboard() {
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={activeTab === "invoices"}
-                        data-active={activeTab === "invoices"}
-                        onClick={() => {
-                          setSelectedInvoice(null);
-                          setActiveTab("invoices");
-                        }}
-                        className="p-seg-tab"
-                      >
-                        Invoices ({data.invoices.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
                         aria-selected={activeTab === "clients"}
                         data-active={activeTab === "clients"}
                         onClick={() => {
@@ -1595,24 +1767,46 @@ export function PortalDashboard() {
                         }}
                         className="p-seg-tab"
                       >
-                        Client
+                        Prospek &amp; Client
                       </button>
                     </div>
+                  </div>
+                )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSavedBanner(null);
-                        setSelectedInvoice(null);
-                        setPreselectedInventoryLot(null);
-                        setPreselectedMissionOrder(null);
-                        setActiveTab("new-invoice");
-                      }}
-                      className="p-btn-save"
+                {showFinanceSubNav && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      className="p-seg-tabs"
+                      role="tablist"
+                      aria-label="Finance workspace sections"
                     >
-                      <Plus size={13} weight="bold" aria-hidden="true" />
-                      <span>Create Invoice</span>
-                    </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "finance"}
+                        data-active={activeTab === "finance"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("finance");
+                        }}
+                        className="p-seg-tab cursor-pointer"
+                      >
+                        Order &amp; Cashflow
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "invoices"}
+                        data-active={activeTab === "invoices"}
+                        onClick={() => {
+                          setSelectedInvoice(null);
+                          setActiveTab("invoices");
+                        }}
+                        className="p-seg-tab cursor-pointer"
+                      >
+                        Invoices ({data.invoices.length})
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1720,6 +1914,17 @@ export function PortalDashboard() {
                           onSelectInvoice={(inv) => setSelectedInvoice(inv)}
                         />
                       )}
+
+                    {activeTab === "guide" && (
+                      <DemoGuideView
+                        salesDraftCount={salesDraftCount}
+                        procurementActiveCount={procurementActiveCount}
+                        financeActiveCount={financeActiveCount}
+                        demoLoaded={demoLoaded}
+                        onLoadOrResetDemo={handleLoadOrResetDemo}
+                        onOpenRole={(tab) => handleSelectTab(tab)}
+                      />
+                    )}
 
                     {activeTab === "dashboard" && !selectedSalesDetail && (
                       <>
@@ -2036,6 +2241,7 @@ export function PortalDashboard() {
                         orders={purchaseOrders}
                         lots={inventoryLots}
                         missions={missionOrders}
+                        orderMetaMap={orderMetaMap}
                         periodScope={periodScope}
                         onPeriodScopeChange={setPeriodScope}
                         onSavePurchaseOrder={(draft) => {
@@ -2050,6 +2256,32 @@ export function PortalDashboard() {
                         onConfirmPurchaseArrival={(poId, deltaMap) =>
                           confirmPurchaseArrivalInStore(poId, deltaMap)
                         }
+                        onQcConfirmed={(missionId) => {
+                          upsertOrderMeta(missionId, {
+                            qcPassed: true,
+                            qcPassedAt: new Date().toISOString(),
+                          });
+                        }}
+                        onIssueSj={(missionId, deliveryPic) => {
+                          const sjCount = Object.values(orderMetaMap).filter((m) =>
+                            Boolean(m.sjNo)
+                          ).length;
+                          const existingSj = orderMetaMap[missionId]?.sjNo;
+                          const sjNo = existingSj || generateSjNo(sjCount);
+                          upsertOrderMeta(missionId, {
+                            sjNo,
+                            sjIssuedAt: new Date().toISOString(),
+                            deliveryPic: deliveryPic?.trim() || "",
+                          });
+                          advanceMissionStatusInStore(missionId, "on_progress");
+                          return sjNo;
+                        }}
+                        onMarkBeres={(missionId) => {
+                          upsertOrderMeta(missionId, {
+                            deliveredAt: new Date().toISOString(),
+                          });
+                          advanceMissionStatusInStore(missionId, "completed");
+                        }}
                         onTogglePaymentStatus={(poId) => {
                           togglePurchasePaymentStatusInStore(poId);
                         }}
@@ -2083,7 +2315,11 @@ export function PortalDashboard() {
                       />
                     )}
 
-                    {savedBanner && activeTab === "invoices" && (
+                    {savedBanner &&
+                      (activeTab === "invoices" ||
+                        activeTab === "order-requests" ||
+                        activeTab === "purchasing" ||
+                        activeTab === "finance") && (
                       <div
                         role="status"
                         className="p-t12 flex items-center justify-between gap-3 px-4 py-3"
@@ -2111,13 +2347,29 @@ export function PortalDashboard() {
 
                     {activeTab === "order-requests" && (
                       <OrderRequestsView
+                        key={initialClientPreset ? `preset-${initialClientPreset.name}` : "order-requests"}
                         data={data}
                         missions={missionOrders}
                         inventoryLots={inventoryLots}
+                        prospects={prospects}
+                        orderMetaMap={orderMetaMap}
+                        initialClientPreset={initialClientPreset}
+                        onClearInitialClientPreset={() => setInitialClientPreset(null)}
                         periodScope={periodScope}
                         onPeriodScopeChange={setPeriodScope}
                         onSaveMission={(draft, takeImmediately) => {
                           const mission = saveMissionOrderToStore(draft);
+                          const sphCount = Object.values(orderMetaMap).filter((m) =>
+                            Boolean(m.sphNo)
+                          ).length;
+                          const sphNo = generateSphNo(sphCount, draft.requestDate);
+                          upsertOrderMeta(mission.id, {
+                            sphNo,
+                            sphStatus: takeImmediately ? "po_received" : "draft",
+                            poReceivedAt: takeImmediately
+                              ? new Date().toISOString()
+                              : "",
+                          });
                           if (!takeImmediately) {
                             return {
                               mission,
@@ -2125,6 +2377,7 @@ export function PortalDashboard() {
                               shortfallLineCount: 0,
                             };
                           }
+                          promoteProspectToClient(draft.clientName);
                           const res = approveAndTakeMissionOrderInStore(
                             mission.id
                           );
@@ -2147,6 +2400,35 @@ export function PortalDashboard() {
                         onCancelMission={(missionId) => {
                           cancelMissionOrderInStore(missionId);
                         }}
+                        onSendSph={(missionId) => {
+                          const existing = orderMetaMap[missionId];
+                          const sphCount = Object.values(orderMetaMap).filter((m) =>
+                            Boolean(m.sphNo)
+                          ).length;
+                          upsertOrderMeta(missionId, {
+                            sphNo: existing?.sphNo || generateSphNo(sphCount),
+                            sphStatus: "sent",
+                            sphSentAt: new Date().toISOString(),
+                          });
+                        }}
+                        onReceiveClientPo={(missionId, clientPoNo) => {
+                          const current = getMissionOrdersSnapshot();
+                          const target = current.find((m) => m.id === missionId);
+                          if (target && clientPoNo.trim()) {
+                            persistMissionOrders(
+                              current.map((m) =>
+                                m.id === missionId
+                                  ? { ...m, clientPoNo: clientPoNo.trim() }
+                                  : m
+                              )
+                            );
+                            promoteProspectToClient(target.clientName);
+                          }
+                          upsertOrderMeta(missionId, {
+                            sphStatus: "po_received",
+                            poReceivedAt: new Date().toISOString(),
+                          });
+                        }}
                         onTakeMission={(missionId) => {
                           const res = approveAndTakeMissionOrderInStore(
                             missionId
@@ -2156,16 +2438,6 @@ export function PortalDashboard() {
                             reservedLineCount: res.reservedLineCount,
                             shortfallLineCount: res.shortfallLineCount,
                           };
-                        }}
-                        onAdvanceStatus={(missionId, nextStatus) => {
-                          advanceMissionStatusInStore(missionId, nextStatus);
-                        }}
-                        onConvertToInvoice={(mission) => {
-                          setPreselectedMissionOrder(mission);
-                          setPreselectedInventoryLot(null);
-                          setSavedBanner(null);
-                          setSelectedInvoice(null);
-                          setActiveTab("new-invoice");
                         }}
                         onOpenPurchasing={() => handleSelectTab("purchasing")}
                       />
@@ -2178,6 +2450,13 @@ export function PortalDashboard() {
                         category={category}
                         initialQuery={invoiceSearchQuery}
                         onCategoryChange={setCategory}
+                        onCreateInvoice={() => {
+                          setSavedBanner(null);
+                          setSelectedInvoice(null);
+                          setPreselectedInventoryLot(null);
+                          setPreselectedMissionOrder(null);
+                          setActiveTab("new-invoice");
+                        }}
                         onSelectInvoice={(inv) => setSelectedInvoice(inv)}
                       />
                     )}
@@ -2299,7 +2578,16 @@ export function PortalDashboard() {
                       <ClientsView
                         invoices={metrics.filteredInvoices}
                         category={category}
+                        hideCharts={DEMO_HIDE_CHARTS}
                         onCategoryChange={setCategory}
+                        prospects={prospects}
+                        onAddProspect={(input) => {
+                          addProspectToStore(input);
+                        }}
+                        onCreateSphForClient={(clientName, division) => {
+                          setInitialClientPreset({ name: clientName, division });
+                          setActiveTab("order-requests");
+                        }}
                       />
                     )}
 
@@ -2339,11 +2627,26 @@ export function PortalDashboard() {
                       <FinanceView
                         data={data}
                         purchaseOrders={purchaseOrders}
+                        missions={missionOrders}
+                        orderMetaMap={orderMetaMap}
+                        hideCharts={DEMO_HIDE_CHARTS}
                         periodScope={periodScope}
                         onPeriodScopeChange={setPeriodScope}
                         onSelectInvoice={(inv) => setSelectedInvoice(inv)}
                         onTogglePurchasePaid={(poId) => {
                           togglePurchasePaymentStatusInStore(poId);
+                        }}
+                        onConfirmOrderBeres={(missionId) => {
+                          upsertOrderMeta(missionId, {
+                            financeConfirmedAt: new Date().toISOString(),
+                          });
+                        }}
+                        onIssueInvoiceFromMission={(mission) => {
+                          setPreselectedMissionOrder(mission);
+                          setPreselectedInventoryLot(null);
+                          setSavedBanner(null);
+                          setSelectedInvoice(null);
+                          setActiveTab("new-invoice");
                         }}
                       />
                     )}

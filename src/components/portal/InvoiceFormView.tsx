@@ -1260,7 +1260,7 @@ export function InvoiceFormView({
                                 unitPrice: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            placeholder="0"
+                            placeholder=""
                             className="p-cell-pill text-right tabular-nums"
                           />
                         </td>
@@ -1279,7 +1279,7 @@ export function InvoiceFormView({
                                 ),
                               })
                             }
-                            placeholder="0"
+                            placeholder=""
                             className="p-cell-pill text-right tabular-nums"
                           />
                         </td>

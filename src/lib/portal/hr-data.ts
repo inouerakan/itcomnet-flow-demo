@@ -7,6 +7,7 @@ export const HR_DIVISIONS = [
   "FOA",
   "Operations",
   "Finance & Admin",
+  "Lainnya",
 ] as const;
 
 export type HrDivision = (typeof HR_DIVISIONS)[number];

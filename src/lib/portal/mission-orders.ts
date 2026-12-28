@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UOM_OPTIONS, type DivisionCode } from "./data";
+import { UOM_OPTIONS } from "./data";
 import {
   PO_CATEGORY_OPTIONS,
   applyPurchaseArrivalToOrdersAndLots,
@@ -18,6 +18,9 @@ import {
   type PurchaseOrderRecord,
   fulfillDraftPoRequestInStore,
 } from "./purchasing-inventory";
+
+export const MISSION_DIVISION_OPTIONS = ["ICT", "MS", "FOA", "Lainnya"] as const;
+export type MissionDivision = (typeof MISSION_DIVISION_OPTIONS)[number];
 
 export const MISSION_LINE_KIND = ["goods", "service"] as const;
 export type MissionLineKind = (typeof MISSION_LINE_KIND)[number];
@@ -54,7 +57,7 @@ export const missionOrderDraftSchema = z.object({
   clientName: z.string().trim().min(1, "Client / Customer name is required"),
   projectName: z.string().trim().optional().default(""),
   projectSite: z.string().trim().optional().default(""),
-  division: z.enum(["ICT", "MS", "FOA"]),
+  division: z.enum(MISSION_DIVISION_OPTIONS),
   salesPerson: z.string().trim().min(1, "Salesperson is required"),
   requestDate: z.string().trim().min(1, "Order request date is required"),
   targetDeadline: z.string().trim().optional().default(""),
@@ -133,7 +136,7 @@ export function createMissionOrderRecord(
   };
 }
 
-function divisionToPoCategory(division: DivisionCode): PoCategory {
+function divisionToPoCategory(division: MissionDivision): PoCategory {
   if ((PO_CATEGORY_OPTIONS as readonly string[]).includes(division)) {
     return division;
   }

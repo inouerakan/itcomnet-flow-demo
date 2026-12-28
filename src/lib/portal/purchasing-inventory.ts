@@ -6,7 +6,13 @@ import {
   type InvoiceLineDraft,
 } from "./data";
 
-export const PO_CATEGORY_OPTIONS = ["ICT", "MS", "FOA", "General"] as const;
+export const PO_CATEGORY_OPTIONS = [
+  "ICT",
+  "MS",
+  "FOA",
+  "General",
+  "Lainnya",
+] as const;
 export type PoCategory = (typeof PO_CATEGORY_OPTIONS)[number];
 
 export const PO_PAYMENT_STATUS = ["paid", "unpaid"] as const;

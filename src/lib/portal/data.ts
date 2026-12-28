@@ -1734,6 +1734,7 @@ export const SALES_CHANNEL_OPTIONS = [
   "ICT",
   "MS",
   "FOA",
+  "Lainnya",
 ] as const;
 
 export const ACCOUNT_OPTIONS = [

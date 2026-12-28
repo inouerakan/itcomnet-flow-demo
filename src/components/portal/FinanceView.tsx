@@ -4,8 +4,23 @@ import { useId, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Check,
+  CheckCircle,
+  Eye,
   MagnifyingGlass,
+  Receipt,
 } from "@phosphor-icons/react";
+import {
+  DocumentPreviewModal,
+  buildPoSupplierPreviewDoc,
+  buildSjPreviewDoc,
+  type PreviewDocPayload,
+} from "./DocumentPreviewModal";
+import {
+  deriveB2bOrderFlowState,
+  type SimulationOrderMetaMap,
+} from "@/lib/portal/b2b-simulation";
+import type { MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
   buildCashInReceiptsLedger,
   buildUnifiedCashOutLedger,
@@ -36,10 +51,15 @@ import {
 interface FinanceViewProps {
   data: PortalData;
   purchaseOrders: PurchaseOrderRecord[];
+  missions?: MissionOrderRecord[];
+  orderMetaMap?: SimulationOrderMetaMap;
+  hideCharts?: boolean;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
   onSelectInvoice: (invoice: InvoiceRecord) => void;
   onTogglePurchasePaid: (poId: string) => void;
+  onConfirmOrderBeres?: (missionId: string) => void;
+  onIssueInvoiceFromMission?: (mission: MissionOrderRecord) => void;
 }
 
 type ChartHorizon = "full-year" | "h1";
@@ -62,10 +82,15 @@ const CASH_OUT_DONUT_COLORS = [
 export function FinanceView({
   data,
   purchaseOrders,
+  missions = [],
+  orderMetaMap = {},
+  hideCharts = false,
   periodScope: controlledPeriodScope,
   onPeriodScopeChange,
   onSelectInvoice,
   onTogglePurchasePaid,
+  onConfirmOrderBeres,
+  onIssueInvoiceFromMission,
 }: FinanceViewProps) {
   const areaGradientId = useId();
 
@@ -82,9 +107,18 @@ export function FinanceView({
   const [allocationMode, setAllocationMode] =
     useState<AllocationMode>("cash-in");
 
-  const [activePanel, setActivePanel] = useState<"cash-in" | "cash-out">(
-    "cash-in"
+  const financeQueueMissions = useMemo(
+    () =>
+      missions.filter(
+        (mItem) => mItem.status === "completed" || mItem.status === "invoiced"
+      ),
+    [missions]
   );
+
+  const [activePanel, setActivePanel] = useState<
+    "cash-in" | "cash-out" | "order-queue"
+  >(financeQueueMissions.length > 0 ? "order-queue" : "cash-in");
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocPayload | null>(null);
 
   // Cash In filters (defaults to received funds only)
   const [cashInQuery, setCashInQuery] = useState("");
@@ -363,6 +397,7 @@ export function FinanceView({
       {/* ═══════════════════════════════════════════════════════════
           TOP OVERVIEW ROW (8-col Line+Area Performance · 4-col Donut)
           ═══════════════════════════════════════════════════════════ */}
+      {!hideCharts && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* LEFT CARD: Cash Flow Performance (Line + Soft Area SVG) */}
         <ExpandableChartFrame
@@ -983,6 +1018,7 @@ export function FinanceView({
           )}
         </ExpandableChartFrame>
       </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════
           SEGMENTED PILL SWITCHER (Strict Focus: Cash In OR Cash Out)
@@ -993,6 +1029,16 @@ export function FinanceView({
           role="tablist"
           aria-label="Finance ledger focus"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "order-queue"}
+            data-active={activePanel === "order-queue"}
+            onClick={() => setActivePanel("order-queue")}
+            className="p-seg-tab cursor-pointer"
+          >
+            Order Queue ({financeQueueMissions.length})
+          </button>
           <button
             type="button"
             role="tab"
@@ -1016,7 +1062,11 @@ export function FinanceView({
         </div>
 
         {/* Active Panel Filters */}
-        {activePanel === "cash-in" ? (
+        {activePanel === "order-queue" ? (
+          <p className="p-t11 p-muted">
+            Step 10–13 &amp; SELESAI — Step 13 hanya aktif jika ada PO Supplier.
+          </p>
+        ) : activePanel === "cash-in" ? (
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative min-w-[220px]">
               <MagnifyingGlass
@@ -1119,7 +1169,231 @@ export function FinanceView({
       {/* ═══════════════════════════════════════════════════════════
           FOCUSED PANEL: STRICTLY CASH IN OR CASH OUT
           ═══════════════════════════════════════════════════════════ */}
-      {activePanel === "cash-in" ? (
+      {activePanel === "order-queue" ? (
+        <div className="space-y-3">
+          {financeQueueMissions.length === 0 ? (
+            <div className="p-card p-8 text-center">
+              <Receipt size={26} className="p-muted mx-auto" aria-hidden="true" />
+              <p className="p-t14 p-ink mt-3 font-semibold">
+                Belum ada order berstatus &apos;Beres&apos; dari Pengadaan
+              </p>
+              <p className="p-t12 p-muted mt-1">
+                Setelah Pengadaan &amp; Gudang menyelesaikan Step 9 (Kirim &amp; Tandai &apos;Beres&apos;), order otomatis muncul di antrean ini untuk diproses Step 10–13.
+              </p>
+            </div>
+          ) : (
+            financeQueueMissions.map((mission) => {
+              const simMeta = orderMetaMap[mission.id];
+              const flow = deriveB2bOrderFlowState({
+                mission,
+                meta: simMeta,
+                purchaseOrders,
+                invoices: data.invoices,
+              });
+              const poTotalSell = mission.lines.reduce(
+                (s, l) => s + l.qtyRequested * l.unitSellPrice,
+                0
+              );
+
+              return (
+                <article
+                  key={mission.id}
+                  className="p-card space-y-3 p-5"
+                  aria-label={`Antrean Keuangan ${mission.missionNo}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="p-t14 p-ink font-semibold tabular-nums">
+                          {mission.missionNo}
+                        </span>
+                        <span className="p-chip tabular-nums">
+                          PO Client: {mission.clientPoNo}
+                        </span>
+                        {simMeta?.sjNo && (
+                          <span className="p-chip tabular-nums">
+                            {simMeta.sjNo}
+                          </span>
+                        )}
+                        <span
+                          className={
+                            flow.step13Required ? "p-badge-warn" : "p-badge-ok"
+                          }
+                        >
+                          {flow.step13Required
+                            ? "Ada PO Supplier"
+                            : "Stok Cukup (Tanpa PO Supplier)"}
+                        </span>
+                        {flow.isFinished ? (
+                          <span className="p-badge-ok">SELESAI</span>
+                        ) : (
+                          <span className="p-badge-muted">
+                            {flow.currentStepLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="p-t13 p-ink font-medium">
+                        {mission.clientName}
+                        {mission.projectName ? (
+                          <span className="p-muted font-normal">
+                            {" "}
+                            · {mission.projectName}
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="p-t11 p-muted tabular-nums">
+                        Nilai PO Client (sebelum PPN):{" "}
+                        <span className="p-ink font-semibold">
+                          {formatIdr(poTotalSell)}
+                        </span>
+                        {flow.step13Required && (
+                          <>
+                            {" "}
+                            · Total Tagihan Supplier:{" "}
+                            <span className="p-ink font-semibold">
+                              {formatIdr(flow.supplierPoTotal)}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    {/* Step 10–13 Action Controls */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {simMeta?.sjNo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc(buildSjPreviewDoc(mission, simMeta))
+                          }
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                        >
+                          <Eye size={13} aria-hidden="true" />
+                          <span>Preview SJ</span>
+                        </button>
+                      )}
+                      {flow.linkedSupplierPos[0] && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc(
+                              buildPoSupplierPreviewDoc(
+                                flow.linkedSupplierPos[0]!
+                              )
+                            )
+                          }
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                        >
+                          <Eye size={13} aria-hidden="true" />
+                          <span>Preview PO</span>
+                        </button>
+                      )}
+                      {/* Step 10: Confirm Beres */}
+                      {!flow.isFinanceConfirmed && onConfirmOrderBeres && (
+                        <button
+                          type="button"
+                          onClick={() => onConfirmOrderBeres(mission.id)}
+                          className="p-btn-save cursor-pointer"
+                        >
+                          <Check size={14} weight="bold" aria-hidden="true" />
+                          <span>Step 10: Konfirmasi &apos;Beres&apos;</span>
+                        </button>
+                      )}
+
+                      {/* Step 11: Issue Invoice */}
+                      {flow.isFinanceConfirmed &&
+                        !flow.clientInvoiceIssued &&
+                        onIssueInvoiceFromMission && (
+                          <button
+                            type="button"
+                            onClick={() => onIssueInvoiceFromMission(mission)}
+                            className="p-btn-save cursor-pointer"
+                          >
+                            <Receipt size={14} weight="bold" aria-hidden="true" />
+                            <span>Step 11: Terbitkan Invoice</span>
+                          </button>
+                        )}
+
+                      {/* Step 12: Record Client Payment */}
+                      {flow.linkedInvoice && !flow.clientInvoicePaid && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectInvoice(flow.linkedInvoice!)}
+                          className="p-btn-save cursor-pointer"
+                        >
+                          <span>Step 12: Catat Pembayaran Client</span>
+                          <ArrowUpRight size={13} aria-hidden="true" />
+                        </button>
+                      )}
+
+                      {flow.linkedInvoice && flow.clientInvoicePaid && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectInvoice(flow.linkedInvoice!)}
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1"
+                        >
+                          <CheckCircle size={13} weight="fill" aria-hidden="true" />
+                          <span>Invoice Lunas ({flow.linkedInvoice.invNo})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Step 13 Conditional Supplier Payment Row */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+                    style={{
+                      borderColor: "var(--p-border)",
+                      backgroundColor: "var(--p-surface-subtle)",
+                    }}
+                  >
+                    <div className="p-t11 flex flex-wrap items-center gap-2">
+                      <span className="p-ink font-semibold">
+                        Step 13 — Tagihan Supplier:
+                      </span>
+                      {!flow.step13Required ? (
+                        <span className="p-badge-muted">
+                          Tidak Diperlukan (Stok Cukup)
+                        </span>
+                      ) : flow.allSupplierPosPaid ? (
+                        <span className="p-badge-ok">
+                          Lunas ({flow.linkedSupplierPos.length} PO Supplier)
+                        </span>
+                      ) : (
+                        <span className="p-badge-warn">
+                          Aktif — Belum Dibayar
+                        </span>
+                      )}
+                    </div>
+
+                    {flow.step13Required && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {flow.linkedSupplierPos.map((po) => (
+                          <button
+                            key={po.id}
+                            type="button"
+                            onClick={() => onTogglePurchasePaid(po.id)}
+                            className={
+                              po.paymentStatus === "paid"
+                                ? "p-btn-sm cursor-pointer"
+                                : "p-btn-save cursor-pointer"
+                            }
+                          >
+                            {po.paymentStatus === "paid"
+                              ? `${po.poNo} (Paid)`
+                              : `Bayar ${po.poNo} (${formatIdr(po.grandTotal)})`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      ) : activePanel === "cash-in" ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div className="p-card p-4">
@@ -1510,6 +1784,11 @@ export function FinanceView({
           </div>
         </div>
       )}
+
+      <DocumentPreviewModal
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   );
 }
