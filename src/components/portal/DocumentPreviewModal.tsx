@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { ArrowRight, Printer, X } from "@phosphor-icons/react";
 import { BRAND_LOGO } from "@/components/layout/BrandLogo";
 import { company, getHeadOffice } from "@/lib/content";
@@ -86,7 +87,10 @@ export function DocumentPreviewModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [doc, onClose]);
 
-  if (!doc) return null;
+  if (!doc || typeof document === "undefined") return null;
+
+  const portalThemeClass =
+    document.querySelector(".portal-theme")?.className || "portal-theme";
 
   const isDeliveryNote = doc.kind === "sj";
   const subtotal =
@@ -106,22 +110,80 @@ export function DocumentPreviewModal({
         ? "p-badge-warn"
         : "p-badge-muted";
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Preview ${DOC_TITLES[doc.kind]}`}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-6 print:static print:bg-transparent print:p-0"
-      style={{ backgroundColor: "rgba(17, 24, 39, 0.45)" }}
+      className={`${portalThemeClass} doc-print-portal fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-6`}
+      style={{
+        backgroundColor: "rgba(17, 24, 39, 0.45)",
+        minHeight: "100dvh",
+      }}
       onClick={onClose}
     >
+      <style>{`
+        @media print {
+          html,
+          body {
+            height: auto !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: transparent !important;
+          }
+          body > *:not(.doc-print-portal) {
+            display: none !important;
+          }
+          .doc-print-portal {
+            position: static !important;
+            inset: auto !important;
+            display: block !important;
+            width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            background: var(--p-surface) !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .doc-print-portal * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .doc-print-portal .doc-print-card {
+            width: 100% !important;
+            max-width: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            overflow: visible !important;
+          }
+          .doc-print-portal .doc-print-sheet {
+            padding: 0 !important;
+            background: var(--p-surface) !important;
+          }
+          .doc-print-portal .doc-print-avoid-break {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          .doc-print-portal .doc-print-toolbar {
+            display: none !important;
+          }
+        }
+      `}</style>
       <div
-        className="p-card my-auto w-full max-w-[820px] overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none"
+        className="doc-print-card p-card my-auto w-full max-w-[820px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Toolbar (hidden when printing) */}
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 print:hidden"
+          className="doc-print-toolbar flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 print:hidden"
           style={{
             borderColor: "var(--p-border)",
             backgroundColor: "var(--p-surface-subtle)",
@@ -167,7 +229,7 @@ export function DocumentPreviewModal({
 
         {/* Printable Document Sheet (mirrors IT-Com Net real letterhead layout) */}
         <div
-          className="space-y-5 p-6 sm:p-10"
+          className="doc-print-sheet space-y-5 p-6 sm:p-10"
           style={{ backgroundColor: "var(--p-surface)" }}
         >
           {/* 1. Letterhead Row: Company Info (Left) + Boxed Meta Table (Right) */}
@@ -259,8 +321,8 @@ export function DocumentPreviewModal({
           </div>
 
           {/* 3. Line Items Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] border-collapse text-left">
+          <div className="overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[520px] border-collapse text-left print:min-w-0">
               <thead>
                 <tr
                   style={{
@@ -405,7 +467,7 @@ export function DocumentPreviewModal({
           </div>
 
           {/* 4. Bottom Section: Terms (Left) + Totals Summary (Right, non-SJ) */}
-          <div className="grid grid-cols-1 gap-6 pt-1 sm:grid-cols-12">
+          <div className="doc-print-avoid-break grid grid-cols-1 gap-6 pt-1 sm:grid-cols-12">
             <div className={isDeliveryNote ? "sm:col-span-12" : "sm:col-span-7"}>
               <div
                 className="p-t10 px-3 py-1 font-semibold uppercase tracking-wide"
@@ -505,7 +567,7 @@ export function DocumentPreviewModal({
 
           {/* 5. Footer: Closing Tagline + Signature Area */}
           {isDeliveryNote ? (
-            <div className="grid grid-cols-1 gap-6 pt-8 text-center sm:grid-cols-3">
+            <div className="doc-print-avoid-break grid grid-cols-1 gap-6 pt-8 text-center sm:grid-cols-3">
               {[
                 { label: "Pengirim / Gudang", name: company.brand },
                 { label: "Supir / Kurir", name: doc.signatoryName || "........................" },
@@ -524,7 +586,7 @@ export function DocumentPreviewModal({
               ))}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-between gap-6 pt-8 sm:flex-row sm:items-end">
+            <div className="doc-print-avoid-break flex flex-col items-center justify-between gap-6 pt-8 sm:flex-row sm:items-end">
               <div className="flex-1 text-center">
                 <p className="p-t14 p-ink font-semibold italic">
                   {doc.closingText || "Thank You For Your Business!"}
@@ -557,7 +619,8 @@ export function DocumentPreviewModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
