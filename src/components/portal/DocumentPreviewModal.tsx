@@ -220,7 +220,7 @@ export function DocumentPreviewModal({
               type="button"
               onClick={onClose}
               aria-label="Tutup preview dokumen"
-              className="p-btn-circle cursor-pointer"
+              className="p-btn-circle inline-flex shrink-0 cursor-pointer items-center justify-center p-0"
             >
               <X size={15} aria-hidden="true" />
             </button>

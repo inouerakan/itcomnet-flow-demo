@@ -1620,7 +1620,7 @@ export function PurchasingView({
                   type="button"
                   onClick={() => setReceivingPoId(null)}
                   aria-label="Close arrival confirmation"
-                  className="p-btn-circle"
+                  className="p-btn-circle inline-flex shrink-0 cursor-pointer items-center justify-center p-0"
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
