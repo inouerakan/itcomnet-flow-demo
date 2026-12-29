@@ -29,6 +29,11 @@ import {
   type InvoicePaymentLog,
   type InvoiceRecord,
 } from "@/lib/portal/data";
+import {
+  DocumentPreviewModal,
+  buildReceiptPreviewDoc,
+  type PreviewDocPayload,
+} from "./DocumentPreviewModal";
 import { CurrencyInput } from "./CurrencyInput";
 import { getEnglishInvoiceStatusLabel } from "./PortalSubViews";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
@@ -177,6 +182,8 @@ export function InvoiceDetailView({
 
   // Record Payment Modal State
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [receiptPreviewDoc, setReceiptPreviewDoc] =
+    useState<PreviewDocPayload | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payDate, setPayDate] = useState<string>(getTodayIso);
   const [payNote, setPayNote] = useState("");
@@ -294,6 +301,35 @@ export function InvoiceDetailView({
               >
                 <Plus size={14} weight="bold" aria-hidden="true" />
                 <span>Record Payment</span>
+              </button>
+            )}
+            {invoice.totalDiterima > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const latestEntry = paymentEntries[paymentEntries.length - 1];
+                  setReceiptPreviewDoc(
+                    buildReceiptPreviewDoc({
+                      invoiceNo: invoice.invNo,
+                      paymentDate: latestEntry?.date || invoice.invDate,
+                      clientName: invoice.clientName,
+                      clientAddress: resolvedAddress,
+                      projectName: invoice.projectName,
+                      clientPoNo:
+                        referenceNo !== invoice.invNo ? referenceNo : undefined,
+                      amountReceived: invoice.totalDiterima,
+                      totalBilled:
+                        invoice.totalPiutang > 0
+                          ? invoice.totalPiutang
+                          : invoice.nettSales,
+                      paymentNote: latestEntry?.note || undefined,
+                    })
+                  );
+                }}
+                className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5 px-4 py-2 font-medium"
+              >
+                <Receipt size={14} weight="bold" aria-hidden="true" />
+                <span>Preview Receipt</span>
               </button>
             )}
             <button
@@ -1041,6 +1077,11 @@ export function InvoiceDetailView({
           </form>
         </div>
       )}
+
+      <DocumentPreviewModal
+        doc={receiptPreviewDoc}
+        onClose={() => setReceiptPreviewDoc(null)}
+      />
 
       {/* ═══════════════════════════════════════════════════════════
           PRINT A4 FAKTUR LAYOUT (Visible ONLY during window.print())

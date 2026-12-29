@@ -7,11 +7,20 @@ import { ArrowRight, Printer, X } from "@phosphor-icons/react";
 import { BRAND_LOGO } from "@/components/layout/BrandLogo";
 import { company, getHeadOffice } from "@/lib/content";
 import { formatIdr, formatTerbilangIdr } from "@/lib/portal/data";
-import type { SimulationOrderMeta } from "@/lib/portal/b2b-simulation";
+import {
+  generateReceiptNo,
+  type SimulationOrderMeta,
+} from "@/lib/portal/b2b-simulation";
 import type { MissionOrderLine, MissionOrderRecord } from "@/lib/portal/mission-orders";
 import type { PurchaseOrderRecord } from "@/lib/portal/purchasing-inventory";
 
-export type PreviewDocKind = "sph" | "po-supplier" | "sj" | "bast" | "basp";
+export type PreviewDocKind =
+  | "sph"
+  | "po-supplier"
+  | "sj"
+  | "bast"
+  | "basp"
+  | "receipt";
 
 export interface PreviewDocLine {
   id: string;
@@ -49,6 +58,17 @@ export interface PreviewDocPayload {
   signatoryName?: string;
   secondPartyName?: string;
   secondPartyTitle?: string;
+  receiptDetails?: {
+    receivedFrom: string;
+    clientAddress: string;
+    amountReceived: number;
+    totalBilled: number;
+    isPaidInFull: boolean;
+    paymentFor: string;
+    invoiceNo: string;
+    clientPoNo?: string;
+    paymentNote?: string;
+  };
   primaryAction?: {
     label: string;
     onClick: () => void;
@@ -66,6 +86,7 @@ const DOC_TITLES: Record<PreviewDocKind, string> = {
   sj: "Delivery Order (SJ)",
   bast: "Goods Handover Certificate (BAST)",
   basp: "Work Completion Certificate (BASP)",
+  receipt: "Payment Receipt (Kwitansi)",
 };
 
 export function DocumentPreviewModal({
@@ -92,6 +113,7 @@ export function DocumentPreviewModal({
     doc.kind === "sj" || doc.kind === "bast" || doc.kind === "basp";
   const isHandoverDoc = doc.kind === "bast" || doc.kind === "basp";
   const isDeliveryNote = doc.kind === "sj";
+  const isReceiptDoc = doc.kind === "receipt" && Boolean(doc.receiptDetails);
 
   const subtotal =
     doc.subtotal ??
@@ -118,7 +140,7 @@ export function DocumentPreviewModal({
       aria-label={`Preview ${DOC_TITLES[doc.kind]}`}
       className={`${portalThemeClass} doc-print-portal fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-6`}
       style={{
-        backgroundColor: "rgba(29, 28, 26, 0.48)",
+        backgroundColor: "var(--p-backdrop)",
         minHeight: "100dvh",
       }}
       onClick={onClose}
@@ -234,7 +256,10 @@ export function DocumentPreviewModal({
           style={{ backgroundColor: "var(--p-surface)" }}
         >
           {/* 1. Letterhead Row */}
-          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
+          <div
+            className="flex flex-col justify-between gap-5 border-b-2 pb-4 sm:flex-row sm:items-start"
+            style={{ borderColor: "var(--p-accent)" }}
+          >
             <div className="space-y-2">
               <div className="flex items-center gap-2.5">
                 <Image
@@ -257,7 +282,10 @@ export function DocumentPreviewModal({
 
             <div className="w-full shrink-0 sm:w-[276px]">
               <div className="mb-1.5 text-left sm:text-right">
-                <span className="p-t10 p-muted font-semibold uppercase tracking-widest">
+                <span
+                  className="p-t10 font-bold uppercase tracking-widest"
+                  style={{ color: "var(--p-accent-text)" }}
+                >
                   {DOC_TITLES[doc.kind]}
                 </span>
               </div>
@@ -290,14 +318,217 @@ export function DocumentPreviewModal({
             </div>
           </div>
 
+          {isReceiptDoc && doc.receiptDetails ? (
+            <div className="space-y-5">
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+                style={{
+                  borderColor: "var(--p-accent-border)",
+                  backgroundColor: "var(--p-accent-soft)",
+                }}
+              >
+                <div>
+                  <p
+                    className="p-t10 font-bold uppercase tracking-widest"
+                    style={{ color: "var(--p-accent-text)" }}
+                  >
+                    Official Payment Receipt
+                  </p>
+                  <p className="p-t18 p-ink font-bold tabular-nums">
+                    {doc.docNo}
+                  </p>
+                </div>
+                <span
+                  className={
+                    doc.receiptDetails.isPaidInFull
+                      ? "p-badge-ok font-bold uppercase tracking-wider"
+                      : "p-badge-warn font-bold uppercase tracking-wider"
+                  }
+                >
+                  <span className="p-status-dot" aria-hidden="true" />
+                  <span>
+                    {doc.receiptDetails.isPaidInFull
+                      ? "Paid in Full"
+                      : "Partial Payment"}
+                  </span>
+                </span>
+              </div>
+
+              <table className="w-full border-collapse text-left">
+                <tbody className="p-t12">
+                  <tr>
+                    <th
+                      className="p-charcoal w-[180px] border px-3.5 py-2.5 font-semibold"
+                      style={{
+                        borderColor: "var(--p-border-strong)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      Received From
+                    </th>
+                    <td
+                      className="p-ink border px-3.5 py-2.5"
+                      style={{ borderColor: "var(--p-border-strong)" }}
+                    >
+                      <p className="font-semibold">
+                        {doc.receiptDetails.receivedFrom}
+                      </p>
+                      {doc.receiptDetails.clientAddress && (
+                        <p className="p-t11 p-muted mt-0.5">
+                          {doc.receiptDetails.clientAddress}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th
+                      className="p-charcoal border px-3.5 py-2.5 font-semibold"
+                      style={{
+                        borderColor: "var(--p-border-strong)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      Amount Received
+                    </th>
+                    <td
+                      className="border px-3.5 py-3"
+                      style={{
+                        borderColor: "var(--p-accent-border)",
+                        backgroundColor: "var(--p-accent-soft)",
+                      }}
+                    >
+                      <p
+                        className="p-t22 font-bold tabular-nums"
+                        style={{ color: "var(--p-hero-bg)" }}
+                      >
+                        {formatIdr(doc.receiptDetails.amountReceived)}
+                      </p>
+                      <p className="p-t11 p-charcoal mt-1 italic">
+                        {formatTerbilangIdr(doc.receiptDetails.amountReceived)}
+                      </p>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th
+                      className="p-charcoal border px-3.5 py-2.5 font-semibold"
+                      style={{
+                        borderColor: "var(--p-border-strong)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      Payment For
+                    </th>
+                    <td
+                      className="p-ink border px-3.5 py-2.5"
+                      style={{ borderColor: "var(--p-border-strong)" }}
+                    >
+                      {doc.receiptDetails.paymentFor}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th
+                      className="p-charcoal border px-3.5 py-2.5 font-semibold"
+                      style={{
+                        borderColor: "var(--p-border-strong)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      Reference Documents
+                    </th>
+                    <td
+                      className="p-ink border px-3.5 py-2.5 tabular-nums"
+                      style={{ borderColor: "var(--p-border-strong)" }}
+                    >
+                      Invoice: <strong>{doc.receiptDetails.invoiceNo}</strong>
+                      {doc.receiptDetails.clientPoNo
+                        ? ` · Client PO: ${doc.receiptDetails.clientPoNo}`
+                        : ""}
+                      <span className="p-muted block pt-0.5 text-[11px]">
+                        Total Billed: {formatIdr(doc.receiptDetails.totalBilled)}
+                        {!doc.receiptDetails.isPaidInFull &&
+                          ` · Remaining Balance: ${formatIdr(Math.max(0, doc.receiptDetails.totalBilled - doc.receiptDetails.amountReceived))}`}
+                      </span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th
+                      className="p-charcoal border px-3.5 py-2.5 font-semibold"
+                      style={{
+                        borderColor: "var(--p-border-strong)",
+                        backgroundColor: "var(--p-surface-subtle)",
+                      }}
+                    >
+                      Payment Method / Notes
+                    </th>
+                    <td
+                      className="p-charcoal border px-3.5 py-2.5"
+                      style={{ borderColor: "var(--p-border-strong)" }}
+                    >
+                      {doc.receiptDetails.paymentNote || "Bank Transfer / Verified by Finance"}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="doc-print-avoid-break flex items-end justify-between gap-6 pt-6">
+                <div
+                  className="rounded-xl border-2 px-5 py-2.5 text-center"
+                  style={{
+                    borderColor: doc.receiptDetails.isPaidInFull
+                      ? "var(--p-success-border)"
+                      : "var(--p-warning-border)",
+                    backgroundColor: doc.receiptDetails.isPaidInFull
+                      ? "var(--p-success-soft)"
+                      : "var(--p-warning-soft)",
+                    color: doc.receiptDetails.isPaidInFull
+                      ? "var(--p-success-text)"
+                      : "var(--p-warning-text)",
+                  }}
+                >
+                  <p className="p-t14 font-bold tracking-widest uppercase">
+                    {doc.receiptDetails.isPaidInFull ? "PAID" : "PARTIAL"}
+                  </p>
+                  <p className="p-t10 tabular-nums">{doc.date}</p>
+                </div>
+
+                <div className="w-52 text-center">
+                  <p className="p-t11 p-muted">{headOffice.city}, {doc.date}</p>
+                  <p className="p-t11 p-ink mt-0.5 font-medium">
+                    Authorized Signatory,
+                  </p>
+                  <div className="my-5 flex justify-center">
+                    <Image
+                      src={BRAND_LOGO.src}
+                      alt=""
+                      width={34}
+                      height={34}
+                      aria-hidden="true"
+                      className="h-8 w-8 object-contain opacity-25"
+                    />
+                  </div>
+                  <div
+                    className="mx-auto w-44 border-b"
+                    style={{ borderColor: "var(--p-border-strong)" }}
+                  />
+                  <p className="p-t11 p-ink mt-1 font-semibold">
+                    {doc.signatoryName || `${company.brand} Finance`}
+                  </p>
+                  <p className="p-t10 p-muted">
+                    {doc.signatoryTitle || "Finance & Accounting"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* 2. Recipient Block */}
           <div className="space-y-1.5">
             <div className="w-full sm:max-w-[66%]">
               <div
                 className="p-t11 px-3 py-1 font-semibold"
                 style={{
-                  backgroundColor: "var(--p-ink)",
-                  color: "var(--p-surface)",
+                  backgroundColor: "var(--p-hero-bg)",
+                  color: "var(--p-hero-text)",
                 }}
               >
                 {doc.recipientHeading}
@@ -327,38 +558,38 @@ export function DocumentPreviewModal({
               <thead>
                 <tr
                   style={{
-                    backgroundColor: "var(--p-ink)",
-                    color: "var(--p-surface)",
+                    backgroundColor: "var(--p-hero-bg)",
+                    color: "var(--p-hero-text)",
                   }}
                 >
                   <th
                     className="p-t11 w-11 border px-2.5 py-1.5 text-center font-semibold"
-                    style={{ borderColor: "var(--p-ink)" }}
+                    style={{ borderColor: "var(--p-hero-bg)" }}
                   >
                     No
                   </th>
                   <th
                     className="p-t11 border px-2.5 py-1.5 font-semibold"
-                    style={{ borderColor: "var(--p-ink)" }}
+                    style={{ borderColor: "var(--p-hero-bg)" }}
                   >
                     Description
                   </th>
                   <th
                     className="p-t11 w-20 border px-2.5 py-1.5 text-center font-semibold"
-                    style={{ borderColor: "var(--p-ink)" }}
+                    style={{ borderColor: "var(--p-hero-bg)" }}
                   >
                     UoM
                   </th>
                   <th
                     className="p-t11 w-16 border px-2.5 py-1.5 text-center font-semibold"
-                    style={{ borderColor: "var(--p-ink)" }}
+                    style={{ borderColor: "var(--p-hero-bg)" }}
                   >
                     Qty
                   </th>
                   {isNonPricedDoc ? (
                     <th
                       className="p-t11 w-40 border px-2.5 py-1.5 text-center font-semibold"
-                      style={{ borderColor: "var(--p-ink)" }}
+                      style={{ borderColor: "var(--p-hero-bg)" }}
                     >
                       Condition / Notes
                     </th>
@@ -366,13 +597,13 @@ export function DocumentPreviewModal({
                     <>
                       <th
                         className="p-t11 w-32 border px-2.5 py-1.5 text-right font-semibold"
-                        style={{ borderColor: "var(--p-ink)" }}
+                        style={{ borderColor: "var(--p-hero-bg)" }}
                       >
                         Price
                       </th>
                       <th
                         className="p-t11 w-32 border px-2.5 py-1.5 text-right font-semibold"
-                        style={{ borderColor: "var(--p-ink)" }}
+                        style={{ borderColor: "var(--p-hero-bg)" }}
                       >
                         Amount
                       </th>
@@ -485,8 +716,8 @@ export function DocumentPreviewModal({
               <div
                 className="p-t10 px-3 py-1 font-semibold uppercase tracking-wide"
                 style={{
-                  backgroundColor: "var(--p-ink)",
-                  color: "var(--p-surface)",
+                  backgroundColor: "var(--p-hero-bg)",
+                  color: "var(--p-hero-text)",
                 }}
               >
                 {doc.termsHeading ||
@@ -565,14 +796,20 @@ export function DocumentPreviewModal({
                     </tr>
                     <tr
                       style={{
-                        borderTop: "1px solid var(--p-border-strong)",
-                        backgroundColor: "var(--p-accent-wash)",
+                        borderTop: "1px solid var(--p-accent-border)",
+                        backgroundColor: "var(--p-accent-soft)",
                       }}
                     >
-                      <td className="p-t12 p-ink px-2 py-2 font-bold uppercase">
+                      <td
+                        className="p-t12 px-2 py-2 font-bold uppercase"
+                        style={{ color: "var(--p-accent-text)" }}
+                      >
                         TOTAL DUE
                       </td>
-                      <td className="p-t12 p-ink px-2 py-2 text-right font-bold tabular-nums">
+                      <td
+                        className="p-t12 px-2 py-2 text-right font-bold tabular-nums"
+                        style={{ color: "var(--p-hero-bg)" }}
+                      >
                         {formatIdr(grandTotal)}
                       </td>
                     </tr>
@@ -684,6 +921,8 @@ export function DocumentPreviewModal({
                 </p>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>
@@ -871,14 +1110,24 @@ export function buildSjPreviewDoc(
     introText:
       "We hereby deliver the items/equipment listed below in good and complete condition:",
     projectTitle: mission.projectName || `Delivery — ${mission.division} Division`,
-    lines: mission.lines.map((l) => ({
-      id: l.id,
-      description: l.itemName,
-      subText: l.sku ? `SKU: ${l.sku}` : undefined,
-      uom: l.uom,
-      qty: l.qtyRequested,
-      note: meta?.qcPassed ? "QC OK / Complete" : "Good / Complete",
-    })),
+    lines: mission.lines.map((l) => {
+      const assigned =
+        meta?.assignedSerialNumbers?.[l.id] ??
+        meta?.assignedSerialNumbers?.[l.itemName] ??
+        [];
+      const parts = [
+        l.sku ? `SKU: ${l.sku}` : "",
+        assigned.length > 0 ? `SN/MAC: ${assigned.join(", ")}` : "",
+      ].filter(Boolean);
+      return {
+        id: l.id,
+        description: l.itemName,
+        subText: parts.length > 0 ? parts.join(" · ") : undefined,
+        uom: l.uom,
+        qty: l.qtyRequested,
+        note: meta?.qcPassed ? "QC OK / Complete" : "Good / Complete",
+      };
+    }),
     termsHeading: "Delivery Notes",
     termsLines: [
       mission.notes?.trim() ||
@@ -927,14 +1176,24 @@ export function buildBastPreviewDoc(
     ],
     introText: `On ${issueDate}, ${company.legalName} (First Party) has handed over the goods listed below to ${mission.clientName} (Second Party) in complete and satisfactory condition:`,
     projectTitle: mission.projectName || `Goods Handover — ${mission.division} Division`,
-    lines: displayLines.map((l) => ({
-      id: l.id,
-      description: l.itemName,
-      subText: l.sku ? `SKU: ${l.sku}` : undefined,
-      uom: l.uom,
-      qty: l.qtyRequested,
-      note: meta?.qcPassed ? "QC OK / Accepted" : "Complete / Accepted",
-    })),
+    lines: displayLines.map((l) => {
+      const assigned =
+        meta?.assignedSerialNumbers?.[l.id] ??
+        meta?.assignedSerialNumbers?.[l.itemName] ??
+        [];
+      const parts = [
+        l.sku ? `SKU: ${l.sku}` : "",
+        assigned.length > 0 ? `SN/MAC: ${assigned.join(", ")}` : "",
+      ].filter(Boolean);
+      return {
+        id: l.id,
+        description: l.itemName,
+        subText: parts.length > 0 ? parts.join(" · ") : undefined,
+        uom: l.uom,
+        qty: l.qtyRequested,
+        note: meta?.qcPassed ? "QC OK / Accepted" : "Complete / Accepted",
+      };
+    }),
     termsHeading: "Handover Statement",
     termsLines: [
       meta?.handoverNotes?.trim() ||
@@ -1004,5 +1263,54 @@ export function buildBaspPreviewDoc(
     signatoryTitle: "First Party Representative",
     secondPartyName: mission.clientName,
     secondPartyTitle: "Name, Position & Stamp",
+  };
+}
+
+export function buildReceiptPreviewDoc(params: {
+  invoiceNo: string;
+  paymentDate: string;
+  clientName: string;
+  clientAddress?: string;
+  projectName?: string;
+  clientPoNo?: string;
+  amountReceived: number;
+  totalBilled: number;
+  paymentNote?: string;
+}): PreviewDocPayload {
+  const receiptNo = generateReceiptNo(params.invoiceNo);
+  const isPaidInFull =
+    params.totalBilled > 0 && params.amountReceived >= params.totalBilled;
+  const dateStr = params.paymentDate || new Date().toISOString().slice(0, 10);
+
+  return {
+    kind: "receipt",
+    docNo: receiptNo,
+    date: dateStr,
+    statusLabel: isPaidInFull ? "Paid in Full" : "Partial Payment",
+    statusTone: isPaidInFull ? "ok" : "warn",
+    metaRows: [
+      { label: "RECEIPT NO.", value: receiptNo },
+      { label: "PAY DATE", value: dateStr },
+      { label: "INVOICE NO.", value: params.invoiceNo },
+      { label: "CLIENT PO", value: params.clientPoNo || "—" },
+    ],
+    recipientHeading: "Received From",
+    recipientLines: [params.clientName, params.clientAddress || ""],
+    lines: [],
+    receiptDetails: {
+      receivedFrom: params.clientName,
+      clientAddress: (params.clientAddress || "").trim(),
+      amountReceived: params.amountReceived,
+      totalBilled: params.totalBilled,
+      isPaidInFull,
+      paymentFor:
+        params.projectName?.trim() ||
+        `Settlement for Invoice ${params.invoiceNo}`,
+      invoiceNo: params.invoiceNo,
+      clientPoNo: params.clientPoNo?.trim() || undefined,
+      paymentNote: params.paymentNote?.trim() || undefined,
+    },
+    signatoryName: `${company.brand} Finance`,
+    signatoryTitle: "Finance & Accounting",
   };
 }

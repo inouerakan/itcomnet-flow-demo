@@ -21,11 +21,39 @@ export type PoPaymentStatus = (typeof PO_PAYMENT_STATUS)[number];
 export const PO_DELIVERY_STATUS = ["pending", "partial", "received"] as const;
 export type PoDeliveryStatus = (typeof PO_DELIVERY_STATUS)[number];
 
-export const PO_ORIGIN_OPTIONS = ["manual", "mission-request"] as const;
+export const PO_ORIGIN_OPTIONS = [
+  "manual",
+  "mission-request",
+  "restock-alert",
+] as const;
 export type PoOrigin = (typeof PO_ORIGIN_OPTIONS)[number];
+
+export const WAREHOUSE_LOCATIONS = [
+  "main",
+  "retail",
+  "project",
+  "mobile_tech",
+] as const;
+export type WarehouseLocation = (typeof WAREHOUSE_LOCATIONS)[number];
+
+export const WAREHOUSE_LOCATION_LABELS: Record<WarehouseLocation, string> = {
+  main: "Main Warehouse",
+  retail: "Retail Warehouse",
+  project: "Project Warehouse",
+  mobile_tech: "Mobile Technician",
+};
+
+export const DEFAULT_LOW_STOCK_THRESHOLD = 3;
 
 export const LOT_ALLOCATION_STATUS = ["available", "reserved"] as const;
 export type LotAllocationStatus = (typeof LOT_ALLOCATION_STATUS)[number];
+
+export const PR_APPROVAL_STATUSES = [
+  "pending_approval",
+  "approved",
+  "rejected",
+] as const;
+export type PrApprovalStatus = (typeof PR_APPROVAL_STATUSES)[number];
 
 export const PO_UOM_OPTIONS = UOM_OPTIONS;
 
@@ -80,6 +108,10 @@ export const purchaseOrderRecordSchema = purchaseOrderDraftSchema.extend({
   taxTotal: z.number(),
   grandTotal: z.number().nonnegative(),
   createdAt: z.string(),
+  prApprovalStatus: z.enum(PR_APPROVAL_STATUSES).optional(),
+  prApprovedAt: z.string().optional(),
+  prRejectionReason: z.string().optional(),
+  receivedAt: z.string().optional(),
 });
 
 export const inventoryLotSchema = z.object({
@@ -104,6 +136,9 @@ export const inventoryLotSchema = z.object({
   reservedMissionId: z.string().trim().optional().default(""),
   reservedClientName: z.string().trim().optional().default(""),
   lastUpdatedAt: z.string(),
+  warehouseLocation: z.enum(WAREHOUSE_LOCATIONS).optional(),
+  serialNumbers: z.array(z.string()).optional(),
+  minStockThreshold: z.number().int().min(0).optional(),
 });
 
 export type PurchaseLineDraft = z.infer<typeof purchaseLineRecordSchema>;
@@ -122,6 +157,9 @@ export const stockAdjustmentDraftSchema = z.object({
   buyUnitPrice: z.number().nonnegative().default(0),
   defaultSellPrice: z.number().nonnegative().optional(),
   reason: z.string().trim().optional().default(""),
+  warehouseLocation: z.enum(WAREHOUSE_LOCATIONS).optional(),
+  minStockThreshold: z.number().int().min(0).optional(),
+  serialNumbers: z.array(z.string()).optional(),
 });
 
 export type StockAdjustmentDraft = z.infer<typeof stockAdjustmentDraftSchema>;
@@ -206,6 +244,7 @@ export function buildPurchaseOrderAndLots(
     taxTotal: totals.taxTotal,
     grandTotal: totals.grandTotal,
     createdAt: nowIso,
+    receivedAt: receiveImmediately ? nowIso.slice(0, 10) : undefined,
   };
 
   const lots: InventoryLot[] = receiveImmediately
@@ -608,7 +647,9 @@ export function persistPurchaseOrders(orders: PurchaseOrderRecord[]) {
   } catch {
     // Fallback relies on in-memory cache
   }
-  window.dispatchEvent(new Event(PO_STORAGE_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(PO_STORAGE_EVENT));
+  }
 }
 
 export function persistInventoryLots(lots: InventoryLot[]) {
@@ -621,7 +662,9 @@ export function persistInventoryLots(lots: InventoryLot[]) {
   } catch {
     // Fallback relies on in-memory cache
   }
-  window.dispatchEvent(new Event(INVENTORY_STORAGE_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(INVENTORY_STORAGE_EVENT));
+  }
 }
 
 export function savePurchaseOrderToStore(draft: PurchaseOrderDraft): {
@@ -719,6 +762,147 @@ export function fulfillDraftPoRequestInStore(
   return { order: updatedOrder, addedLots: newLots };
 }
 
+export function parseSerialNumbersInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[\n,;]+/)) {
+    const cleaned = part.trim();
+    if (!cleaned) continue;
+    const key = cleaned.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+export function resolveWarehouseLocation(
+  lot: Pick<InventoryLot, "warehouseLocation">
+): WarehouseLocation {
+  return lot.warehouseLocation ?? "main";
+}
+
+export interface LowStockItemSummary {
+  key: string;
+  itemName: string;
+  sku: string;
+  category: PoCategory;
+  uom: string;
+  availableQty: number;
+  reservedQty: number;
+  threshold: number;
+  refBuyPrice: number;
+  status: "low_stock" | "depleted";
+}
+
+export function getLowStockItems(
+  lots: readonly InventoryLot[],
+  defaultThreshold = DEFAULT_LOW_STOCK_THRESHOLD
+): LowStockItemSummary[] {
+  const map = new Map<
+    string,
+    {
+      key: string;
+      itemName: string;
+      sku: string;
+      category: PoCategory;
+      uom: string;
+      availableQty: number;
+      reservedQty: number;
+      threshold: number;
+      refBuyPrice: number;
+    }
+  >();
+
+  for (const lot of lots) {
+    if (lot.source !== "po") continue;
+    const key = normalizeStockKey(lot.sku || lot.itemName);
+    if (!key) continue;
+    const existing = map.get(key);
+    const lotThreshold =
+      typeof lot.minStockThreshold === "number"
+        ? lot.minStockThreshold
+        : defaultThreshold;
+    const isAvail = lot.allocationStatus === "available";
+    if (!existing) {
+      map.set(key, {
+        key,
+        itemName: lot.itemName,
+        sku: lot.sku,
+        category: lot.category,
+        uom: lot.uom,
+        availableQty: isAvail ? lot.remainingQty : 0,
+        reservedQty: isAvail ? 0 : lot.remainingQty,
+        threshold: lotThreshold,
+        refBuyPrice: lot.buyUnitPrice,
+      });
+    } else {
+      if (isAvail) existing.availableQty += lot.remainingQty;
+      else existing.reservedQty += lot.remainingQty;
+      if (typeof lot.minStockThreshold === "number") {
+        existing.threshold = Math.min(existing.threshold, lot.minStockThreshold);
+      }
+      if (lot.buyUnitPrice > 0) existing.refBuyPrice = lot.buyUnitPrice;
+    }
+  }
+
+  const out: LowStockItemSummary[] = [];
+  for (const entry of map.values()) {
+    if (entry.availableQty <= entry.threshold) {
+      out.push({
+        ...entry,
+        status: entry.availableQty <= 0 ? "depleted" : "low_stock",
+      });
+    }
+  }
+
+  return out.sort((a, b) => a.availableQty - b.availableQty || a.itemName.localeCompare(b.itemName));
+}
+
+export interface WarehouseDistributionEntry {
+  location: WarehouseLocation;
+  label: string;
+  lotCount: number;
+  availableUnits: number;
+  reservedUnits: number;
+  totalUnits: number;
+  valuation: number;
+}
+
+export function getWarehouseDistribution(
+  lots: readonly InventoryLot[]
+): WarehouseDistributionEntry[] {
+  const buckets = new Map<WarehouseLocation, WarehouseDistributionEntry>();
+  for (const loc of WAREHOUSE_LOCATIONS) {
+    buckets.set(loc, {
+      location: loc,
+      label: WAREHOUSE_LOCATION_LABELS[loc],
+      lotCount: 0,
+      availableUnits: 0,
+      reservedUnits: 0,
+      totalUnits: 0,
+      valuation: 0,
+    });
+  }
+
+  for (const lot of lots) {
+    if (lot.source !== "po" || lot.remainingQty <= 0) continue;
+    const loc = resolveWarehouseLocation(lot);
+    const bucket = buckets.get(loc);
+    if (!bucket) continue;
+    bucket.lotCount += 1;
+    if (lot.allocationStatus === "reserved") {
+      bucket.reservedUnits += lot.remainingQty;
+    } else {
+      bucket.availableUnits += lot.remainingQty;
+    }
+    bucket.totalUnits += lot.remainingQty;
+    bucket.valuation += lot.remainingQty * lot.buyUnitPrice;
+  }
+
+  return WAREHOUSE_LOCATIONS.map((loc) => buckets.get(loc)!);
+}
+
 export function applyPurchaseArrivalToOrdersAndLots(
   orders: readonly PurchaseOrderRecord[],
   lots: readonly InventoryLot[],
@@ -729,7 +913,8 @@ export function applyPurchaseArrivalToOrdersAndLots(
     clientPoNo: string;
     clientName: string;
     neededByItemKey: Record<string, number>;
-  }
+  },
+  serialNumbersByLineId?: Record<string, string[]>
 ): {
   nextOrders: PurchaseOrderRecord[];
   nextLots: InventoryLot[];
@@ -776,6 +961,11 @@ export function applyPurchaseArrivalToOrdersAndLots(
         ? Math.min(delta, neededForMission)
         : 0;
       const freeSurplus = delta - reserveTake;
+      const incomingSerials = serialNumbersByLineId?.[line.id] ?? [];
+      const reservedSerials =
+        reserveTake > 0 ? incomingSerials.slice(0, reserveTake) : [];
+      const freeSerials =
+        reserveTake > 0 ? incomingSerials.slice(reserveTake) : incomingSerials;
 
       if (reserveTake > 0 && reservationMeta) {
         if (neededForMission === (reservationMeta.neededByItemKey[itemKey] ?? 0)) {
@@ -812,6 +1002,9 @@ export function applyPurchaseArrivalToOrdersAndLots(
           reservedForClientPoNo: reservationMeta.clientPoNo,
           reservedMissionId: reservationMeta.missionId,
           reservedClientName: reservationMeta.clientName,
+          warehouseLocation: "main",
+          serialNumbers:
+            reservedSerials.length > 0 ? reservedSerials : undefined,
           lastUpdatedAt: nowIso,
         });
       }
@@ -838,6 +1031,8 @@ export function applyPurchaseArrivalToOrdersAndLots(
           reservedForClientPoNo: "",
           reservedMissionId: "",
           reservedClientName: "",
+          warehouseLocation: "main",
+          serialNumbers: freeSerials.length > 0 ? freeSerials : undefined,
           lastUpdatedAt: nowIso,
         });
       }
@@ -861,6 +1056,10 @@ export function applyPurchaseArrivalToOrdersAndLots(
     ...target,
     lines: nextLines,
     deliveryStatus: nextStatus,
+    receivedAt:
+      nextStatus === "received"
+        ? target.receivedAt || nowIso.slice(0, 10)
+        : target.receivedAt,
   };
 
   return {
@@ -869,6 +1068,110 @@ export function applyPurchaseArrivalToOrdersAndLots(
     updatedOrder,
     addedLots: arrivedLots,
     reservedByArrivalCount,
+  };
+}
+
+export function resolvePrApprovalStatus(
+  order: Pick<PurchaseOrderRecord, "isDraftRequest" | "prApprovalStatus">
+): PrApprovalStatus {
+  if (!order.isDraftRequest) return "approved";
+  return order.prApprovalStatus ?? "pending_approval";
+}
+
+export function approveDraftPurchaseRequest(
+  poId: string
+): PurchaseOrderRecord | null {
+  const current = getPurchaseOrdersSnapshot();
+  let updated: PurchaseOrderRecord | null = null;
+  const nowIso = new Date().toISOString();
+  const next = current.map((po) => {
+    if (po.id !== poId || !po.isDraftRequest) return po;
+    updated = {
+      ...po,
+      prApprovalStatus: "approved",
+      prApprovedAt: nowIso,
+      prRejectionReason: "",
+    };
+    return updated;
+  });
+  if (updated) {
+    persistPurchaseOrders(next);
+  }
+  return updated;
+}
+
+export function rejectDraftPurchaseRequest(
+  poId: string,
+  reason?: string
+): PurchaseOrderRecord | null {
+  const current = getPurchaseOrdersSnapshot();
+  let updated: PurchaseOrderRecord | null = null;
+  const next = current.map((po) => {
+    if (po.id !== poId || !po.isDraftRequest) return po;
+    updated = {
+      ...po,
+      prApprovalStatus: "rejected",
+      prApprovedAt: "",
+      prRejectionReason:
+        reason?.trim() || "Rejected by reviewer — revise or reopen.",
+    };
+    return updated;
+  });
+  if (updated) {
+    persistPurchaseOrders(next);
+  }
+  return updated;
+}
+
+export function reopenDraftPurchaseRequest(
+  poId: string
+): PurchaseOrderRecord | null {
+  const current = getPurchaseOrdersSnapshot();
+  let updated: PurchaseOrderRecord | null = null;
+  const next = current.map((po) => {
+    if (po.id !== poId || !po.isDraftRequest) return po;
+    updated = {
+      ...po,
+      prApprovalStatus: "pending_approval",
+      prApprovedAt: "",
+      prRejectionReason: "",
+    };
+    return updated;
+  });
+  if (updated) {
+    persistPurchaseOrders(next);
+  }
+  return updated;
+}
+
+export function calculateVendorOnTimeDeliveryRate(
+  purchaseOrders: readonly PurchaseOrderRecord[]
+): {
+  ratePct: number | null;
+  onTimeCount: number;
+  evaluatedCount: number;
+} {
+  let evaluatedCount = 0;
+  let onTimeCount = 0;
+
+  for (const po of purchaseOrders) {
+    if (po.isDraftRequest || po.deliveryStatus !== "received") continue;
+    const due = po.dueDate?.trim();
+    if (!due) continue;
+    evaluatedCount += 1;
+    const delivered = (po.receivedAt || po.purchaseDate || "").slice(0, 10);
+    if (delivered && delivered <= due) {
+      onTimeCount += 1;
+    }
+  }
+
+  return {
+    ratePct:
+      evaluatedCount > 0
+        ? Math.round((onTimeCount / evaluatedCount) * 1000) / 10
+        : null,
+    onTimeCount,
+    evaluatedCount,
   };
 }
 
@@ -1032,11 +1335,176 @@ export function recordStockAdjustmentInStore(
     reservedForClientPoNo: "",
     reservedMissionId: "",
     reservedClientName: "",
+    warehouseLocation: draft.warehouseLocation ?? "main",
+    minStockThreshold:
+      typeof draft.minStockThreshold === "number"
+        ? draft.minStockThreshold
+        : undefined,
+    serialNumbers:
+      draft.serialNumbers && draft.serialNumbers.length > 0
+        ? draft.serialNumbers
+        : undefined,
     lastUpdatedAt: nowIso,
   };
 
   persistInventoryLots([newLot, ...currentLots]);
   return newLot;
+}
+
+export function transferInventoryLotLocation(
+  lotId: string,
+  targetLocation: WarehouseLocation,
+  qtyToTransfer: number,
+  selectedSerials?: string[],
+  notes?: string
+): { movedLot: InventoryLot | null; sourceLot: InventoryLot | null } {
+  void notes;
+  const currentLots = getInventoryLotsSnapshot();
+  const target = currentLots.find((l) => l.id === lotId);
+  if (
+    !target ||
+    target.source !== "po" ||
+    target.allocationStatus !== "available" ||
+    target.remainingQty <= 0
+  ) {
+    return { movedLot: null, sourceLot: null };
+  }
+
+  const currentLoc = resolveWarehouseLocation(target);
+  if (currentLoc === targetLocation) {
+    return { movedLot: null, sourceLot: null };
+  }
+
+  const qty = Math.min(
+    target.remainingQty,
+    Math.max(0, Math.round(qtyToTransfer))
+  );
+  if (qty <= 0) {
+    return { movedLot: null, sourceLot: null };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // Full lot move
+  if (qty >= target.remainingQty) {
+    const movedLot: InventoryLot = {
+      ...target,
+      warehouseLocation: targetLocation,
+      lastUpdatedAt: nowIso,
+    };
+    const nextLots = currentLots.map((l) => (l.id === lotId ? movedLot : l));
+    persistInventoryLots(nextLots);
+    return { movedLot, sourceLot: null };
+  }
+
+  // Partial split move
+  const existingSerials = target.serialNumbers ?? [];
+  let movedSerials: string[] = [];
+  let remainingSerials: string[] = existingSerials;
+
+  if (existingSerials.length > 0) {
+    if (selectedSerials && selectedSerials.length > 0) {
+      const pickSet = new Set(
+        selectedSerials.map((s) => s.trim().toUpperCase())
+      );
+      movedSerials = existingSerials.filter((s) =>
+        pickSet.has(s.trim().toUpperCase())
+      );
+      remainingSerials = existingSerials.filter(
+        (s) => !pickSet.has(s.trim().toUpperCase())
+      );
+    } else {
+      movedSerials = existingSerials.slice(0, qty);
+      remainingSerials = existingSerials.slice(qty);
+    }
+  }
+
+  const sourceLot: InventoryLot = {
+    ...target,
+    initialQty: Math.max(target.soldQty, target.initialQty - qty),
+    remainingQty: target.remainingQty - qty,
+    serialNumbers:
+      remainingSerials.length > 0 ? remainingSerials : undefined,
+    lastUpdatedAt: nowIso,
+  };
+
+  const movedLot: InventoryLot = {
+    ...target,
+    id: `${target.id}-tr-${targetLocation}-${Date.now()}`,
+    initialQty: qty,
+    remainingQty: qty,
+    soldQty: 0,
+    warehouseLocation: targetLocation,
+    serialNumbers: movedSerials.length > 0 ? movedSerials : undefined,
+    lastUpdatedAt: nowIso,
+  };
+
+  const nextLots: InventoryLot[] = [];
+  for (const l of currentLots) {
+    if (l.id === lotId) {
+      nextLots.push(movedLot, sourceLot);
+    } else {
+      nextLots.push(l);
+    }
+  }
+  persistInventoryLots(nextLots);
+  return { movedLot, sourceLot };
+}
+
+export function createRestockDraftPurchaseRequest(
+  itemName: string,
+  sku: string,
+  suggestedQty: number,
+  category: PoCategory,
+  refBuyPrice: number,
+  uom = "Unit(s)"
+): PurchaseOrderRecord {
+  const currentOrders = getPurchaseOrdersSnapshot();
+  const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+  const seq = String(currentOrders.length + 1).padStart(3, "0");
+  const poId = `pr-restock-${Date.now()}-${seq}`;
+  const cleanQty = Math.max(1, Math.round(suggestedQty));
+  const cleanPrice = Math.max(0, Math.round(refBuyPrice));
+
+  const pr: PurchaseOrderRecord = {
+    id: poId,
+    poNo: `RST-${today.slice(2, 7).replace("-", "")}-${seq}`,
+    purchaseDate: today,
+    dueDate: "",
+    supplier: "Pending Supplier Selection",
+    paymentStatus: "unpaid",
+    category,
+    reference: sku || "Low Stock Alert",
+    notes: `Auto-generated Restock PR from Inventory Low Stock Alert (${itemName})`,
+    isDraftRequest: true,
+    poOrigin: "restock-alert",
+    prApprovalStatus: "pending_approval",
+    deliveryStatus: "pending",
+    missionOrderId: "",
+    clientPoNo: "",
+    markReceivedNow: false,
+    lines: [
+      {
+        id: `${poId}-line-1`,
+        itemName: itemName.trim(),
+        sku: sku.trim(),
+        category,
+        quantity: cleanQty,
+        qtyReceived: 0,
+        uom,
+        buyUnitPrice: cleanPrice,
+        taxes: ["PPN 11%"],
+      },
+    ],
+    untaxedTotal: 0,
+    taxTotal: 0,
+    grandTotal: 0,
+    createdAt: nowIso,
+  };
+
+  persistPurchaseOrders([pr, ...currentOrders]);
+  return pr;
 }
 
 export function updateInventoryLotSellPriceInStore(

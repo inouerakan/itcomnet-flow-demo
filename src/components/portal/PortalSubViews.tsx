@@ -42,6 +42,10 @@ import {
   type PurchaseOrderRecord,
 } from "@/lib/portal/purchasing-inventory";
 import {
+  getDueStatus,
+  resolveInvoiceDueDate,
+} from "@/lib/portal/finance";
+import {
   resolveClientMeta,
   type ClientOverride,
   type ClientOverrideMap,
@@ -367,8 +371,40 @@ export function InvoicesView({
                     <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium tabular-nums">
                       {inv.invNo}
                     </td>
-                    <td className="p-t12 p-muted truncate px-3 py-2.5 tabular-nums">
-                      {inv.invDate}
+                    <td className="p-t12 p-muted px-3 py-2.5 tabular-nums">
+                      <p className="truncate">{inv.invDate}</p>
+                      {(() => {
+                        const isSettled =
+                          inv.totalPiutang > 0 &&
+                          inv.totalDiterima >= inv.totalPiutang;
+                        const due = getDueStatus(
+                          resolveInvoiceDueDate(inv),
+                          isSettled
+                        );
+                        if (due === "overdue") {
+                          return (
+                            <span className="p-status-text p-tone-danger mt-0.5 text-[10px]">
+                              <span
+                                className="p-status-dot"
+                                aria-hidden="true"
+                              />
+                              <span>Overdue</span>
+                            </span>
+                          );
+                        }
+                        if (due === "due_soon") {
+                          return (
+                            <span className="p-status-text p-tone-warn mt-0.5 text-[10px]">
+                              <span
+                                className="p-status-dot"
+                                aria-hidden="true"
+                              />
+                              <span>Due Soon</span>
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </td>
                     <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
                       {inv.clientName}
@@ -622,7 +658,7 @@ export function SalesTargetsView({
                       style={{
                         backgroundColor: "var(--p-heat-1)",
                         color: "var(--p-accent-hover)",
-                        border: "1px solid var(--p-accent-soft)",
+                        border: "1px solid var(--p-accent-border)",
                       }}
                     >
                       {getSalesInitials(row.salesPerson)}
@@ -1996,7 +2032,7 @@ export function ClientsView({
               onSubmit={handleAddProspectSubmit}
               className="space-y-2.5 rounded-xl border p-3.5"
               style={{
-                borderColor: "var(--p-accent-soft)",
+                borderColor: "var(--p-accent-border)",
                 backgroundColor: "var(--p-surface-subtle)",
               }}
             >

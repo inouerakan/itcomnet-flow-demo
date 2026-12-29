@@ -4,10 +4,18 @@ import {
   parseDotThousands,
 } from "@/components/portal/CurrencyInput";
 import {
+  MIN_MARGIN_THRESHOLD_PCT,
+  approveOrderMargin,
   buildWarehouseCatalogWithHpp,
+  calculateQuotationMargin,
   deriveB2bOrderFlowState,
+  evaluateMarginGate,
+  generateReceiptNo,
+  getOrderMetaSnapshot,
   inferHandoverDocType,
+  rejectOrderMargin,
   resolveClientMeta,
+  upsertOrderMeta,
   type ClientOverrideMap,
   type ProspectRecord,
   type SimulationOrderMeta,
@@ -446,5 +454,62 @@ describe("B2B & Order Management Simulation Helpers", () => {
     expect(cashOutRows[0]?.source).toBe("manual");
     expect(cashOutRows[0]?.kind).toBe("manual-out");
     expect(cashOutRows[0]?.amount).toBe(850_000);
+  });
+
+  it("calculates quotation margin accurately and evaluates the <20% approval gate", () => {
+    const lowMargin = calculateQuotationMargin([
+      { qtyRequested: 2, unitSellPrice: 1_000_000, estimatedCost: 850_000 },
+    ]);
+    expect(lowMargin.hasCogs).toBe(true);
+    expect(lowMargin.estimatedValue).toBe(2_000_000);
+    expect(lowMargin.estimatedCogs).toBe(1_700_000);
+    expect(lowMargin.estimatedGrossProfit).toBe(300_000);
+    expect(lowMargin.marginPct).toBeCloseTo(15, 2);
+
+    const lowGate = evaluateMarginGate(lowMargin.marginPct, lowMargin.hasCogs);
+    expect(lowGate.requiresApproval).toBe(true);
+    expect(lowGate.thresholdPct).toBe(MIN_MARGIN_THRESHOLD_PCT);
+    expect(lowGate.status).toBe("pending_approval");
+
+    const healthyMargin = calculateQuotationMargin([
+      { qtyRequested: 4, unitSellPrice: 4_500_000, estimatedCost: 3_200_000 },
+    ]);
+    expect(healthyMargin.marginPct).toBeGreaterThanOrEqual(20);
+    expect(
+      evaluateMarginGate(healthyMargin.marginPct, healthyMargin.hasCogs).status
+    ).toBe("not_required");
+
+    const noCogs = calculateQuotationMargin([
+      { qtyRequested: 1, unitSellPrice: 5_000_000, estimatedCost: 0 },
+    ]);
+    expect(noCogs.hasCogs).toBe(false);
+    expect(noCogs.marginPct).toBeNull();
+    expect(evaluateMarginGate(noCogs.marginPct, noCogs.hasCogs).requiresApproval).toBe(
+      false
+    );
+  });
+
+  it("approves and rejects order margin in store and derives receipt numbers", () => {
+    const missionId = "test-margin-gate-001";
+    upsertOrderMeta(missionId, {
+      workflowType: "direct_retail",
+      estimatedCogs: 850_000,
+      estimatedMarginPct: 15,
+      marginApprovalStatus: "pending_approval",
+    });
+
+    const approved = approveOrderMargin(missionId);
+    expect(approved.marginApprovalStatus).toBe("approved");
+    expect(approved.marginApprovedAt).toBeTruthy();
+    expect(getOrderMetaSnapshot()[missionId]?.marginApprovalStatus).toBe("approved");
+
+    const rejected = rejectOrderMargin(missionId, "Increase sell price first");
+    expect(rejected.marginApprovalStatus).toBe("rejected");
+    expect(rejected.marginRejectionNote).toBe("Increase sell price first");
+    expect(getOrderMetaSnapshot()[missionId]?.marginApprovalStatus).toBe("rejected");
+
+    expect(generateReceiptNo("INV/2026/12/452")).toBe("KW/2026/12/452");
+    expect(generateReceiptNo("INV-2026-001")).toBe("KW-2026-001");
+    expect(generateReceiptNo("CUSTOM-99")).toBe("KW/CUSTOM-99");
   });
 });

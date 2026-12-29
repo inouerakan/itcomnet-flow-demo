@@ -49,6 +49,29 @@ export type ClientType = (typeof CLIENT_TYPES)[number];
 export const HANDOVER_DOC_TYPES = ["bast", "basp", "both"] as const;
 export type HandoverDocType = (typeof HANDOVER_DOC_TYPES)[number];
 
+export const WORKFLOW_TYPES = [
+  "project_survey",
+  "direct_retail",
+  "blanket_contract",
+] as const;
+export type WorkflowType = (typeof WORKFLOW_TYPES)[number];
+
+export const WORKFLOW_TYPE_LABELS: Record<WorkflowType, string> = {
+  project_survey: "Project w/ Survey",
+  direct_retail: "Direct Retail",
+  blanket_contract: "Blanket Contract",
+};
+
+export const MARGIN_APPROVAL_STATUSES = [
+  "not_required",
+  "pending_approval",
+  "approved",
+  "rejected",
+] as const;
+export type MarginApprovalStatus = (typeof MARGIN_APPROVAL_STATUSES)[number];
+
+export const MIN_MARGIN_THRESHOLD_PCT = 20;
+
 export const prospectSchema = z.object({
   id: z.string(),
   name: z.string().trim().min(1, "Client / prospect name is required"),
@@ -99,6 +122,13 @@ export const simulationOrderMetaSchema = z.object({
   handoverNotes: z.string().optional().default(""),
   financeConfirmedAt: z.string().optional().default(""),
   isDemo: z.boolean().optional().default(false),
+  workflowType: z.enum(WORKFLOW_TYPES).optional(),
+  estimatedCogs: z.number().nonnegative().optional(),
+  estimatedMarginPct: z.number().optional(),
+  marginApprovalStatus: z.enum(MARGIN_APPROVAL_STATUSES).optional(),
+  marginApprovedAt: z.string().optional(),
+  marginRejectionNote: z.string().optional(),
+  assignedSerialNumbers: z.record(z.string(), z.array(z.string())).optional(),
 });
 
 export type SimulationOrderMeta = z.infer<typeof simulationOrderMetaSchema>;
@@ -138,8 +168,11 @@ let cachedParsedOrderMeta: SimulationOrderMetaMap = EMPTY_ORDER_META;
 export const DEMO_IDS = {
   stockPoMikrotikId: "sim-po-stock-mikrotik",
   stockPoCiscoId: "sim-po-stock-cisco",
+  stockPoUnifiId: "sim-po-stock-unifi",
+  unpaidOverduePoId: "sim-po-unpaid-overdue",
   missionOkId: "sim-mission-stock-ok-001",
   missionShortId: "sim-mission-stock-short-002",
+  missionLowMarginId: "sim-mission-low-margin-003",
   prospectIds: [
     "sim-prospect-al-ihsan",
     "sim-prospect-karya-tel",
@@ -147,6 +180,7 @@ export const DEMO_IDS = {
   ],
   manualCashInId: "sim-mcf-in-001",
   manualCashOutId: "sim-mcf-out-001",
+  manualCashOutCogsId: "sim-mcf-out-cogs-002",
 } as const;
 
 export function normalizeClientKey(name: string): string {
@@ -452,7 +486,9 @@ export function persistOrderMeta(next: SimulationOrderMetaMap) {
   } catch {
     // Fallback relies on memory
   }
-  window.dispatchEvent(new Event(ORDER_META_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ORDER_META_EVENT));
+  }
 }
 
 export function upsertOrderMeta(
@@ -491,6 +527,107 @@ export function upsertOrderMeta(
     [missionId]: updated,
   });
   return updated;
+}
+
+export function approveOrderMargin(missionId: string): SimulationOrderMeta {
+  return upsertOrderMeta(missionId, {
+    marginApprovalStatus: "approved",
+    marginApprovedAt: new Date().toISOString(),
+    marginRejectionNote: "",
+  });
+}
+
+export function rejectOrderMargin(
+  missionId: string,
+  reason?: string
+): SimulationOrderMeta {
+  return upsertOrderMeta(missionId, {
+    marginApprovalStatus: "rejected",
+    marginApprovedAt: "",
+    marginRejectionNote:
+      reason?.trim() || "Margin below 20% threshold — revise pricing or COGS.",
+  });
+}
+
+export function calculateQuotationMargin(
+  lines: ReadonlyArray<{
+    qtyRequested: number;
+    unitSellPrice: number;
+    estimatedCost?: number;
+  }>
+): {
+  estimatedValue: number;
+  estimatedCogs: number;
+  estimatedGrossProfit: number;
+  marginPct: number | null;
+  hasCogs: boolean;
+} {
+  let estimatedValue = 0;
+  let estimatedCogs = 0;
+
+  for (const line of lines) {
+    const qty = Math.max(0, line.qtyRequested || 0);
+    const sell = Math.max(0, line.unitSellPrice || 0);
+    const cost = Math.max(0, line.estimatedCost ?? 0);
+    estimatedValue += qty * sell;
+    estimatedCogs += qty * cost;
+  }
+
+  const hasCogs = estimatedCogs > 0;
+  const estimatedGrossProfit = estimatedValue - estimatedCogs;
+  const marginPct = !hasCogs
+    ? null
+    : estimatedValue > 0
+      ? (estimatedGrossProfit / estimatedValue) * 100
+      : 0;
+
+  return {
+    estimatedValue,
+    estimatedCogs,
+    estimatedGrossProfit,
+    marginPct,
+    hasCogs,
+  };
+}
+
+export function evaluateMarginGate(
+  marginPct: number | null,
+  hasCogs: boolean
+): {
+  requiresApproval: boolean;
+  thresholdPct: number;
+  status: MarginApprovalStatus;
+} {
+  if (!hasCogs || marginPct === null) {
+    return {
+      requiresApproval: false,
+      thresholdPct: MIN_MARGIN_THRESHOLD_PCT,
+      status: "not_required",
+    };
+  }
+  if (marginPct < MIN_MARGIN_THRESHOLD_PCT) {
+    return {
+      requiresApproval: true,
+      thresholdPct: MIN_MARGIN_THRESHOLD_PCT,
+      status: "pending_approval",
+    };
+  }
+  return {
+    requiresApproval: false,
+    thresholdPct: MIN_MARGIN_THRESHOLD_PCT,
+    status: "not_required",
+  };
+}
+
+export function generateReceiptNo(invNo: string): string {
+  const trimmed = invNo.trim();
+  if (/^INV\//i.test(trimmed)) {
+    return trimmed.replace(/^INV\//i, "KW/");
+  }
+  if (/^INV-/i.test(trimmed)) {
+    return trimmed.replace(/^INV-/i, "KW-");
+  }
+  return `KW/${trimmed}`;
 }
 
 export function generateSphNo(existingCount: number, dateIso?: string): string {
@@ -872,15 +1009,19 @@ export function seedB2bSimulationDemoData(): {
   const newLots: InventoryLot[] = [];
 
   if (!existingOrders.some((o) => o.id === DEMO_IDS.stockPoMikrotikId)) {
+    const dueIso = new Date(Date.now() + 7 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     const built = buildPurchaseOrderAndLots(
       purchaseOrderDraftSchema.parse({
         poNo: "PO/SIM/INIT/001",
         purchaseDate: today,
+        dueDate: dueIso,
         supplier: "PT Distribusi Jaringan Nusantara",
         paymentStatus: "paid",
         category: "ICT",
         reference: "OPENING-STOCK-SIM",
-        notes: "Initial demo stock (MikroTik — sufficient stock scenario)",
+        notes: "Initial demo stock (MikroTik — sufficient stock scenario, Main Warehouse)",
         markReceivedNow: true,
         lines: [
           {
@@ -900,20 +1041,30 @@ export function seedB2bSimulationDemoData(): {
     );
     newOrders.push({ ...built.order, id: DEMO_IDS.stockPoMikrotikId });
     newLots.push(
-      ...built.lots.map((l) => ({ ...l, poId: DEMO_IDS.stockPoMikrotikId }))
+      ...built.lots.map((l) => ({
+        ...l,
+        poId: DEMO_IDS.stockPoMikrotikId,
+        warehouseLocation: "main" as const,
+        minStockThreshold: 3,
+        serialNumbers: ["MTK-26-001", "MTK-26-002", "MTK-26-003", "MTK-26-004"],
+      }))
     );
   }
 
   if (!existingOrders.some((o) => o.id === DEMO_IDS.stockPoCiscoId)) {
+    const dueIso = new Date(Date.now() + 5 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     const built = buildPurchaseOrderAndLots(
       purchaseOrderDraftSchema.parse({
         poNo: "PO/SIM/INIT/002",
         purchaseDate: today,
+        dueDate: dueIso,
         supplier: "PT Mitra Hardware Bandung",
         paymentStatus: "paid",
         category: "ICT",
         reference: "OPENING-STOCK-SIM",
-        notes: "Initial demo stock (Cisco Switch — only 2 units, triggers shortage)",
+        notes: "Initial demo stock (Cisco Switch — only 2 units, triggers Low Stock & Shortage)",
         markReceivedNow: true,
         lines: [
           {
@@ -933,7 +1084,101 @@ export function seedB2bSimulationDemoData(): {
     );
     newOrders.push({ ...built.order, id: DEMO_IDS.stockPoCiscoId });
     newLots.push(
-      ...built.lots.map((l) => ({ ...l, poId: DEMO_IDS.stockPoCiscoId }))
+      ...built.lots.map((l) => ({
+        ...l,
+        poId: DEMO_IDS.stockPoCiscoId,
+        warehouseLocation: "project" as const,
+        minStockThreshold: 3,
+        serialNumbers: ["CSC-2960-A1", "CSC-2960-A2"],
+      }))
+    );
+  }
+
+  if (!existingOrders.some((o) => o.id === DEMO_IDS.stockPoUnifiId)) {
+    const dueIso = new Date(Date.now() + 10 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const built = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        poNo: "PO/SIM/INIT/003",
+        purchaseDate: today,
+        dueDate: dueIso,
+        supplier: "PT Wireless Pratama",
+        paymentStatus: "paid",
+        category: "ICT",
+        reference: "RETAIL-STOCK-SIM",
+        notes: "Retail showroom stock (UniFi AP with SN/MAC)",
+        markReceivedNow: true,
+        lines: [
+          {
+            id: "sim-line-u6-1",
+            itemName: "Ubiquiti UniFi U6 Pro",
+            sku: "U6-PRO",
+            category: "ICT",
+            quantity: 6,
+            uom: "Unit(s)",
+            buyUnitPrice: 2_550_000,
+            defaultSellPrice: 3_450_000,
+            taxes: [],
+          },
+        ],
+      }),
+      existingOrders.length + newOrders.length
+    );
+    newOrders.push({ ...built.order, id: DEMO_IDS.stockPoUnifiId });
+    newLots.push(
+      ...built.lots.map((l) => ({
+        ...l,
+        poId: DEMO_IDS.stockPoUnifiId,
+        warehouseLocation: "retail" as const,
+        minStockThreshold: 2,
+        serialNumbers: ["U6P-881", "U6P-882", "U6P-883"],
+      }))
+    );
+  }
+
+  if (!existingOrders.some((o) => o.id === DEMO_IDS.unpaidOverduePoId)) {
+    const pastDue = new Date(Date.now() - 5 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const pastPurchase = new Date(Date.now() - 18 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const built = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        poNo: "PO/SIM/AP/004",
+        purchaseDate: pastPurchase,
+        dueDate: pastDue,
+        supplier: "CV Sumber Kabel Mandiri",
+        paymentStatus: "unpaid",
+        category: "FOA",
+        reference: "AP-OVERDUE-DEMO",
+        notes: "Sample unpaid Supplier PO past due date (AP Overdue indicator)",
+        markReceivedNow: true,
+        lines: [
+          {
+            id: "sim-line-fo-1",
+            itemName: "Fiber Patchcord LC-LC 3m",
+            sku: "FO-PC-3M",
+            category: "FOA",
+            quantity: 20,
+            uom: "Pcs",
+            buyUnitPrice: 75_000,
+            defaultSellPrice: 120_000,
+            taxes: ["PPN 11%"],
+          },
+        ],
+      }),
+      existingOrders.length + newOrders.length
+    );
+    newOrders.push({ ...built.order, id: DEMO_IDS.unpaidOverduePoId });
+    newLots.push(
+      ...built.lots.map((l) => ({
+        ...l,
+        poId: DEMO_IDS.unpaidOverduePoId,
+        warehouseLocation: "main" as const,
+        minStockThreshold: 5,
+      }))
     );
   }
 
@@ -1008,6 +1253,10 @@ export function seedB2bSimulationDemoData(): {
       handoverNotes: "",
       financeConfirmedAt: "",
       isDemo: true,
+      workflowType: "project_survey",
+      estimatedCogs: 12_400_000,
+      estimatedMarginPct: 31.1,
+      marginApprovalStatus: "not_required",
     };
   }
 
@@ -1082,6 +1331,75 @@ export function seedB2bSimulationDemoData(): {
       handoverNotes: "",
       financeConfirmedAt: "",
       isDemo: true,
+      workflowType: "project_survey",
+      estimatedCogs: 32_500_000,
+      estimatedMarginPct: 34.3,
+      marginApprovalStatus: "not_required",
+    };
+  }
+
+  if (!existingMissions.some((m) => m.id === DEMO_IDS.missionLowMarginId)) {
+    newMissions.push({
+      id: DEMO_IDS.missionLowMarginId,
+      missionNo: "SM/2026/12/SIM-3",
+      clientPoNo: "PO-SIM-RTL-003",
+      clientPoAttachmentName: "",
+      clientPoAttachmentDataUrl: "",
+      clientName: "PT Karya Telekomunikasi Bandung",
+      projectName: "Direct Retail AP Replacement (Low Margin Demo)",
+      projectSite: "Jl. Soekarno-Hatta No. 412, Buahbatu, Bandung, Jawa Barat",
+      division: "ICT",
+      salesPerson: "Ardian",
+      requestDate: today,
+      targetDeadline: "",
+      notes: "Sample <20% margin quotation locked behind manager approval gate.",
+      status: "draft",
+      progressNotes: "",
+      takenAt: "",
+      completedAt: "",
+      convertedInvoiceNo: "",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lines: [
+        {
+          id: "sim-m3-line-1",
+          kind: "goods",
+          itemName: "Ubiquiti UniFi U6 Pro",
+          sku: "U6-PRO",
+          uom: "Unit(s)",
+          qtyRequested: 2,
+          unitSellPrice: 2_950_000,
+          qtyReserved: 0,
+          qtyShortfall: 0,
+          reservedLotIds: [],
+          linkedPoId: "",
+        },
+      ],
+    });
+    nextMeta[DEMO_IDS.missionLowMarginId] = {
+      missionId: DEMO_IDS.missionLowMarginId,
+      sphNo: "SPH/2026/12/003",
+      sphStatus: "draft",
+      sphSentAt: "",
+      revisedCount: 0,
+      revisedAt: "",
+      poReceivedAt: "",
+      qcPassed: false,
+      qcPassedAt: "",
+      sjNo: "",
+      sjIssuedAt: "",
+      deliveryPic: "",
+      deliveredAt: "",
+      bastNo: "",
+      baspNo: "",
+      handoverIssuedAt: "",
+      handoverNotes: "",
+      financeConfirmedAt: "",
+      isDemo: true,
+      workflowType: "direct_retail",
+      estimatedCogs: 5_100_000,
+      estimatedMarginPct: 13.6,
+      marginApprovalStatus: "pending_approval",
     };
   }
 
@@ -1108,9 +1426,21 @@ export function seedB2bSimulationDemoData(): {
       type: "out",
       date: today,
       category: "Office Operations",
-      description: "Warehouse packaging & office supplies",
-      amount: 850_000,
+      description: "Office Rent & Utilities — December",
+      amount: 4_500_000,
       referenceNo: "MCF-OUT-001",
+      costCenter: "office_opex",
+      createdAt: nowIso,
+    },
+    {
+      id: DEMO_IDS.manualCashOutCogsId,
+      type: "out",
+      date: today,
+      category: "Incidental Procurement",
+      description: "Emergency fiber patchcords for client site",
+      amount: 850_000,
+      referenceNo: "MCF-OUT-002",
+      costCenter: "project_cogs",
       createdAt: nowIso,
     },
   ];
@@ -1131,15 +1461,19 @@ export function resetB2bSimulationDemoData() {
   const demoMissionIds = new Set<string>([
     DEMO_IDS.missionOkId,
     DEMO_IDS.missionShortId,
+    DEMO_IDS.missionLowMarginId,
   ]);
   const demoPoIds = new Set<string>([
     DEMO_IDS.stockPoMikrotikId,
     DEMO_IDS.stockPoCiscoId,
+    DEMO_IDS.stockPoUnifiId,
+    DEMO_IDS.unpaidOverduePoId,
   ]);
   const demoProspectIds = new Set<string>(DEMO_IDS.prospectIds);
   const demoManualIds = new Set<string>([
     DEMO_IDS.manualCashInId,
     DEMO_IDS.manualCashOutId,
+    DEMO_IDS.manualCashOutCogsId,
   ]);
 
   const currentMissions = getMissionOrdersSnapshot();

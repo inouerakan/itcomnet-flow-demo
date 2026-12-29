@@ -3,22 +3,34 @@
 import { useMemo, useState } from "react";
 import {
   ArrowCounterClockwise,
+  ArrowsLeftRight,
   Check,
   CheckCircle,
   MagnifyingGlass,
   Package,
   Plus,
+  ShoppingCartSimple,
   SlidersHorizontal,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { UOM_OPTIONS, formatIdr } from "@/lib/portal/data";
 import {
+  DEFAULT_LOW_STOCK_THRESHOLD,
   PO_CATEGORY_OPTIONS,
+  WAREHOUSE_LOCATIONS,
+  WAREHOUSE_LOCATION_LABELS,
+  createRestockDraftPurchaseRequest,
+  getLowStockItems,
+  normalizeStockKey,
+  parseSerialNumbersInput,
+  resolveWarehouseLocation,
   stockAdjustmentDraftSchema,
+  transferInventoryLotLocation,
   type InventoryLot,
   type PoCategory,
   type StockAdjustmentDraft,
+  type WarehouseLocation,
 } from "@/lib/portal/purchasing-inventory";
 import { CurrencyInput } from "./CurrencyInput";
 import { InventoryOverviewCharts } from "./ModuleOverviewCharts";
@@ -27,6 +39,7 @@ import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTabl
 
 interface InventoryViewProps {
   lots: InventoryLot[];
+  initialQuery?: string;
   onOpenPurchasing: () => void;
   onUseLotInInvoice?: (lot: InventoryLot) => void;
   onRecordStockAdjustment?: (draft: StockAdjustmentDraft) => InventoryLot | null;
@@ -39,6 +52,7 @@ interface InventoryViewProps {
 
 export function InventoryView({
   lots,
+  initialQuery = "",
   onOpenPurchasing,
   onUseLotInInvoice,
   onRecordStockAdjustment,
@@ -46,14 +60,29 @@ export function InventoryView({
   onReleaseReservedLot,
 }: InventoryViewProps) {
   const [invTab, setInvTab] = useState<"stock" | "overview">("stock");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [availabilityFilter, setAvailabilityFilter] = useState<
-    "all" | "available" | "reserved" | "depleted"
+    "all" | "available" | "low_stock" | "reserved" | "depleted"
+  >("all");
+  const [warehouseFilter, setWarehouseFilter] = useState<
+    "all" | WarehouseLocation
   >("all");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [confirmReleaseLotId, setConfirmReleaseLotId] = useState<string | null>(
     null
   );
+  const [expandedSnLotId, setExpandedSnLotId] = useState<string | null>(null);
+
+  // Transfer Modal State
+  const [transferLot, setTransferLot] = useState<InventoryLot | null>(null);
+  const [transferTarget, setTransferTarget] =
+    useState<WarehouseLocation>("retail");
+  const [transferQty, setTransferQty] = useState<number>(1);
+  const [transferSelectedSerials, setTransferSelectedSerials] = useState<
+    string[]
+  >([]);
+  const [transferNotes, setTransferNotes] = useState("");
+  const [transferError, setTransferError] = useState<string | null>(null);
 
   // Stock Adjustment Modal State
   const [showAdjustmentModal, setShowAdjustmentModal] = useState(false);
@@ -66,6 +95,11 @@ export function InventoryView({
   const [adjQty, setAdjQty] = useState<number>(1);
   const [adjBuyPrice, setAdjBuyPrice] = useState<number>(0);
   const [adjDefaultSellPrice, setAdjDefaultSellPrice] = useState<number>(0);
+  const [adjWarehouse, setAdjWarehouse] = useState<WarehouseLocation>("main");
+  const [adjMinThreshold, setAdjMinThreshold] = useState<number>(
+    DEFAULT_LOW_STOCK_THRESHOLD
+  );
+  const [adjSerialsRaw, setAdjSerialsRaw] = useState("");
   const [adjReason, setAdjReason] = useState("");
   const [adjError, setAdjError] = useState<string | null>(null);
 
@@ -78,7 +112,7 @@ export function InventoryView({
     customTotalWidth: invTableWidth,
     startResize: startInvResize,
     resetColumn: resetInvCol,
-  } = useResizableColumns([205, 155, 120, 72, 118, 138, 108, 118, 138]);
+  } = useResizableColumns([235, 155, 120, 72, 118, 138, 108, 118, 138]);
 
   const variantCountsByName = useMemo(() => {
     const counts = new Map<string, number>();
@@ -150,14 +184,32 @@ export function InventoryView({
     return availableLots.find((l) => l.id === adjLotId) ?? availableLots[0]!;
   }, [availableLots, adjLotId]);
 
+  const lowStockMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getLowStockItems>[number]>();
+    for (const item of getLowStockItems(lots)) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [lots]);
+
   const filteredLots = useMemo(() => {
     const q = query.trim().toLowerCase();
     return lots.filter((lot) => {
+      const loc = resolveWarehouseLocation(lot);
+      if (warehouseFilter !== "all" && loc !== warehouseFilter) {
+        return false;
+      }
       if (
         availabilityFilter === "available" &&
         (lot.allocationStatus === "reserved" || lot.remainingQty <= 0)
       ) {
         return false;
+      }
+      if (availabilityFilter === "low_stock") {
+        const key = normalizeStockKey(lot.sku || lot.itemName);
+        if (lot.source !== "po" || !lowStockMap.has(key)) {
+          return false;
+        }
       }
       if (
         availabilityFilter === "reserved" &&
@@ -169,16 +221,89 @@ export function InventoryView({
         return false;
       }
       if (!q) return true;
+      const whLabel = WAREHOUSE_LOCATION_LABELS[loc].toLowerCase();
+      const snMatch = (lot.serialNumbers ?? []).some((sn) =>
+        sn.toLowerCase().includes(q)
+      );
       return (
         lot.itemName.toLowerCase().includes(q) ||
         lot.sku.toLowerCase().includes(q) ||
         lot.supplier.toLowerCase().includes(q) ||
         lot.poNo.toLowerCase().includes(q) ||
+        loc.toLowerCase().includes(q) ||
+        whLabel.includes(q) ||
+        snMatch ||
         (lot.reservedForClientPoNo ?? "").toLowerCase().includes(q) ||
         (lot.reservedClientName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [lots, query, availabilityFilter]);
+  }, [lots, query, availabilityFilter, warehouseFilter, lowStockMap]);
+
+  function openTransferModal(lot: InventoryLot) {
+    const curLoc = resolveWarehouseLocation(lot);
+    const firstAlt =
+      WAREHOUSE_LOCATIONS.find((loc) => loc !== curLoc) ?? "main";
+    setTransferLot(lot);
+    setTransferTarget(firstAlt);
+    setTransferQty(1);
+    setTransferSelectedSerials([]);
+    setTransferNotes("");
+    setTransferError(null);
+  }
+
+  function handleSaveTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transferLot) return;
+    const curLoc = resolveWarehouseLocation(transferLot);
+    if (transferTarget === curLoc) {
+      setTransferError("Select a different destination warehouse.");
+      return;
+    }
+    if (transferQty < 1 || transferQty > transferLot.remainingQty) {
+      setTransferError(
+        `Transfer quantity must be between 1 and ${transferLot.remainingQty}.`
+      );
+      return;
+    }
+    const res = transferInventoryLotLocation(
+      transferLot.id,
+      transferTarget,
+      transferQty,
+      transferSelectedSerials.length > 0 ? transferSelectedSerials : undefined,
+      transferNotes
+    );
+    if (!res.movedLot) {
+      setTransferError("Unable to transfer this stock lot.");
+      return;
+    }
+    setStatusBanner(
+      `Transferred ${transferQty} ${transferLot.uom} of ${transferLot.itemName} to ${WAREHOUSE_LOCATION_LABELS[transferTarget]}${
+        res.sourceLot
+          ? ` (${res.sourceLot.remainingQty} remaining in ${WAREHOUSE_LOCATION_LABELS[curLoc]}).`
+          : " (full lot moved)."
+      }`
+    );
+    setTransferLot(null);
+  }
+
+  function handleRequestRestock(lot: InventoryLot) {
+    const key = normalizeStockKey(lot.sku || lot.itemName);
+    const lowInfo = lowStockMap.get(key);
+    const threshold = lowInfo?.threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+    const avail = lowInfo?.availableQty ?? 0;
+    const suggestedQty = Math.max(1, threshold * 2 - avail);
+    const createdPr = createRestockDraftPurchaseRequest(
+      lot.itemName,
+      lot.sku,
+      suggestedQty,
+      lot.category,
+      lot.buyUnitPrice,
+      lot.uom
+    );
+    setStatusBanner(
+      `Restock Draft PR ${createdPr.poNo} (${suggestedQty} ${lot.uom} of ${lot.itemName}) sent to Procurement → Draft Requests for approval.`
+    );
+  }
 
   function openAdjustmentModal(defaultMode: "in" | "out" = "in") {
     setAdjMode(defaultMode);
@@ -190,6 +315,9 @@ export function InventoryView({
     setAdjQty(1);
     setAdjBuyPrice(0);
     setAdjDefaultSellPrice(0);
+    setAdjWarehouse("main");
+    setAdjMinThreshold(DEFAULT_LOW_STOCK_THRESHOLD);
+    setAdjSerialsRaw("");
     setAdjReason("");
     setAdjError(null);
     setShowAdjustmentModal(true);
@@ -237,6 +365,7 @@ export function InventoryView({
       return;
     }
 
+    const parsedSerials = parseSerialNumbersInput(adjSerialsRaw);
     const parsed = stockAdjustmentDraftSchema.safeParse({
       mode: "in",
       lotId: "",
@@ -247,6 +376,9 @@ export function InventoryView({
       quantity: adjQty,
       buyUnitPrice: adjBuyPrice,
       defaultSellPrice: adjDefaultSellPrice,
+      warehouseLocation: adjWarehouse,
+      minStockThreshold: adjMinThreshold,
+      serialNumbers: parsedSerials.length > 0 ? parsedSerials : undefined,
       reason: adjReason,
     });
     if (!parsed.success) {
@@ -348,7 +480,7 @@ export function InventoryView({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search item, SKU, supplier, or PO..."
+            placeholder="Search item, SKU, warehouse, SN/MAC, or PO..."
             aria-label="Search inventory stock"
             className="p-t13 p-ink w-full border py-2 pr-3 pl-9 focus:outline-none"
             style={{
@@ -369,6 +501,7 @@ export function InventoryView({
               [
                 { id: "all", label: "All" },
                 { id: "available", label: "Available" },
+                { id: "low_stock", label: `Low Stock (${lowStockMap.size})` },
                 { id: "reserved", label: "Reserved PO" },
                 { id: "depleted", label: "Depleted / History" },
               ] as const
@@ -384,6 +517,23 @@ export function InventoryView({
               </button>
             ))}
           </div>
+
+          <select
+            aria-label="Filter by warehouse location"
+            value={warehouseFilter}
+            onChange={(e) =>
+              setWarehouseFilter(e.target.value as "all" | WarehouseLocation)
+            }
+            className="p-field-pill"
+            style={{ width: "auto", height: "32px", fontSize: "11px" }}
+          >
+            <option value="all">All Warehouses</option>
+            {WAREHOUSE_LOCATIONS.map((loc) => (
+              <option key={loc} value={loc}>
+                {WAREHOUSE_LOCATION_LABELS[loc]}
+              </option>
+            ))}
+          </select>
 
           <button
             type="button"
@@ -511,6 +661,37 @@ export function InventoryView({
                 const isReserved = lot.allocationStatus === "reserved";
                 const isManualHistory = lot.source === "invoice-manual";
 
+                const lotLoc = resolveWarehouseLocation(lot);
+                const locDotColor =
+                  lotLoc === "retail"
+                    ? "var(--p-teal)"
+                    : lotLoc === "project"
+                      ? "var(--p-warning)"
+                      : lotLoc === "mobile_tech"
+                        ? "var(--p-violet)"
+                        : "var(--p-info)";
+                const locShortLabel =
+                  lotLoc === "retail"
+                    ? "Retail"
+                    : lotLoc === "project"
+                      ? "Project"
+                      : lotLoc === "mobile_tech"
+                        ? "Mobile"
+                        : "Main";
+                const lowItemInfo = lowStockMap.get(
+                  normalizeStockKey(lot.sku || lot.itemName)
+                );
+                const isLowStockItem =
+                  lot.source === "po" &&
+                  !isReserved &&
+                  Boolean(lowItemInfo) &&
+                  lowItemInfo?.status === "low_stock";
+                const canRestock =
+                  lot.source === "po" &&
+                  !isReserved &&
+                  Boolean(lowItemInfo);
+                const serials = lot.serialNumbers ?? [];
+
                 return (
                   <tr
                     key={lot.id}
@@ -526,34 +707,82 @@ export function InventoryView({
                       <p className="p-t12 p-ink truncate font-medium">
                         {lot.itemName}
                       </p>
-                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                        {lot.sku && (
-                          <span className="p-t10 p-muted shrink-0">
-                            {lot.sku}
-                          </span>
-                        )}
-                        {variantCount > 1 && (
-                          <span className="p-pill-tag shrink-0">
-                            {variantCount} lots
-                          </span>
-                        )}
-                        {isReserved && (
+
+                      {/* Quiet single-line metadata (no stacked pill soup) */}
+                      <div className="p-t10 p-muted mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        {lot.sku && <span className="truncate">{lot.sku}</span>}
+                        {lot.sku && <span aria-hidden="true">·</span>}
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1"
+                          title={WAREHOUSE_LOCATION_LABELS[lotLoc]}
+                        >
                           <span
-                            className="p-badge-warn max-w-full tabular-nums"
-                            title={`Reserved · ${
-                              lot.reservedForClientPoNo || "-"
-                            }${
-                              lot.reservedClientName
-                                ? ` (${lot.reservedClientName})`
-                                : ""
-                            }`}
-                          >
-                            <span className="truncate">
-                              Reserved · {lot.reservedForClientPoNo || "-"}
+                            className="p-meta-dot"
+                            style={{ backgroundColor: locDotColor }}
+                            aria-hidden="true"
+                          />
+                          <span>{locShortLabel}</span>
+                        </span>
+                        {variantCount > 1 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="shrink-0 tabular-nums">
+                              {variantCount} lots
                             </span>
-                          </span>
+                          </>
+                        )}
+                        {serials.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSnLotId((prev) =>
+                                  prev === lot.id ? null : lot.id
+                                )
+                              }
+                              title={serials.join(", ")}
+                              className="cursor-pointer font-medium tabular-nums underline decoration-dotted underline-offset-2 hover:opacity-80"
+                              style={{ color: "var(--p-accent-text)" }}
+                            >
+                              {serials.length} SN/MAC
+                            </button>
+                          </>
                         )}
                       </div>
+
+                      {/* At most one quiet status line for Reserved / Low Stock */}
+                      {(isReserved || isLowStockItem) && (
+                        <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                          <span className="p-status-text p-tone-warn shrink-0 text-[10.5px]">
+                            <span className="p-status-dot" aria-hidden="true" />
+                            <span>{isReserved ? "Reserved" : "Low Stock"}</span>
+                          </span>
+                          {isReserved && (
+                            <span
+                              className="p-t10 p-muted truncate tabular-nums"
+                              title={`Client PO: ${lot.reservedForClientPoNo || "-"}${
+                                lot.reservedClientName
+                                  ? ` (${lot.reservedClientName})`
+                                  : ""
+                              }`}
+                            >
+                              · {lot.reservedForClientPoNo || "—"}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {expandedSnLotId === lot.id && serials.length > 0 && (
+                        <div
+                          className="p-t10 p-charcoal mt-1.5 rounded-lg border px-2 py-1 font-mono"
+                          style={{
+                            borderColor: "var(--p-border)",
+                            backgroundColor: "var(--p-surface-subtle)",
+                          }}
+                        >
+                          {serials.join(", ")}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <p className="p-t12 p-ink truncate font-medium">
@@ -709,13 +938,56 @@ export function InventoryView({
                         ) : (
                           <span className="p-badge-warn">Locked to PO</span>
                         )
-                      ) : onUseLotInInvoice && lot.remainingQty > 0 ? (
+                      ) : lot.source === "po" && lot.remainingQty > 0 ? (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openTransferModal(lot)}
+                            title="Transfer stock to another warehouse location"
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1 px-2"
+                          >
+                            <ArrowsLeftRight size={11} aria-hidden="true" />
+                            <span>Transfer</span>
+                          </button>
+                          {canRestock && (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestRestock(lot)}
+                              title="Create Restock Draft PR in Procurement"
+                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1 px-2"
+                              style={{
+                                borderColor: "var(--p-warning-border)",
+                                backgroundColor: "var(--p-warning-soft)",
+                                color: "var(--p-warning-text)",
+                              }}
+                            >
+                              <ShoppingCartSimple size={11} aria-hidden="true" />
+                              <span>Restock</span>
+                            </button>
+                          )}
+                          {onUseLotInInvoice && (
+                            <button
+                              type="button"
+                              onClick={() => onUseLotInInvoice(lot)}
+                              className="p-btn-sm cursor-pointer px-2"
+                            >
+                              Invoice
+                            </button>
+                          )}
+                        </div>
+                      ) : canRestock ? (
                         <button
                           type="button"
-                          onClick={() => onUseLotInInvoice(lot)}
-                          className="p-btn-sm cursor-pointer"
+                          onClick={() => handleRequestRestock(lot)}
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1 px-2"
+                          style={{
+                            borderColor: "var(--p-warning-border)",
+                            backgroundColor: "var(--p-warning-soft)",
+                            color: "var(--p-warning-text)",
+                          }}
                         >
-                          Invoice
+                          <ShoppingCartSimple size={11} aria-hidden="true" />
+                          <span>Request Restock</span>
                         </button>
                       ) : (
                         <span
@@ -1033,6 +1305,69 @@ export function InventoryView({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="adj-warehouse"
+                      className="p-t12 p-ink mb-1 block font-semibold"
+                    >
+                      Warehouse Location
+                    </label>
+                    <select
+                      id="adj-warehouse"
+                      value={adjWarehouse}
+                      onChange={(e) =>
+                        setAdjWarehouse(e.target.value as WarehouseLocation)
+                      }
+                      className="p-field-pill"
+                    >
+                      {WAREHOUSE_LOCATIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {WAREHOUSE_LOCATION_LABELS[loc]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="adj-min-threshold"
+                      className="p-t12 p-ink mb-1 block font-semibold"
+                    >
+                      Min Stock Threshold
+                    </label>
+                    <input
+                      id="adj-min-threshold"
+                      type="number"
+                      min={0}
+                      value={adjMinThreshold}
+                      onChange={(e) =>
+                        setAdjMinThreshold(
+                          Math.max(0, Number(e.target.value) || 0)
+                        )
+                      }
+                      className="p-field-pill tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="adj-serials"
+                    className="p-t12 p-ink mb-1 block font-semibold"
+                  >
+                    Serial Numbers / MAC{" "}
+                    <span className="p-t10 p-muted font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    id="adj-serials"
+                    rows={2}
+                    value={adjSerialsRaw}
+                    onChange={(e) => setAdjSerialsRaw(e.target.value)}
+                    placeholder="Comma or newline separated, e.g. MTK-001, MTK-002"
+                    className="p-textarea-soft font-mono"
+                  />
+                </div>
+
                 <div>
                   <label
                     htmlFor="adj-reason-in"
@@ -1148,6 +1483,193 @@ export function InventoryView({
               >
                 <Check size={14} weight="bold" aria-hidden="true" />
                 <span>Apply Adjustment</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {transferLot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Transfer Inventory Lot"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "var(--p-backdrop)" }}
+          onClick={() => setTransferLot(null)}
+        >
+          <form
+            onSubmit={handleSaveTransfer}
+            className="p-card w-full max-w-md space-y-4 p-5 sm:p-6"
+            style={{ borderRadius: "16px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="p-t15 p-ink font-semibold">
+                  Transfer Warehouse Location
+                </h2>
+                <p className="p-t11 p-muted mt-0.5">
+                  {transferLot.itemName} · Currently at{" "}
+                  <strong>
+                    {WAREHOUSE_LOCATION_LABELS[resolveWarehouseLocation(transferLot)]}
+                  </strong>{" "}
+                  ({transferLot.remainingQty} {transferLot.uom} available)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransferLot(null)}
+                aria-label="Close transfer modal"
+                className="p-btn-circle inline-flex shrink-0 cursor-pointer items-center justify-center p-0"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            {transferError && (
+              <div
+                role="alert"
+                className="p-t12 flex items-center gap-2 rounded-xl border px-3 py-2"
+                style={{
+                  borderColor: "var(--p-danger-border)",
+                  backgroundColor: "var(--p-danger-soft)",
+                  color: "var(--p-danger-text)",
+                }}
+              >
+                <WarningCircle size={15} weight="fill" aria-hidden="true" />
+                <span>{transferError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="tr-target"
+                  className="p-t12 p-ink mb-1 block font-semibold"
+                >
+                  Target Warehouse
+                </label>
+                <select
+                  id="tr-target"
+                  value={transferTarget}
+                  onChange={(e) => {
+                    setTransferTarget(e.target.value as WarehouseLocation);
+                    setTransferError(null);
+                  }}
+                  className="p-field-pill"
+                >
+                  {WAREHOUSE_LOCATIONS.filter(
+                    (loc) => loc !== resolveWarehouseLocation(transferLot)
+                  ).map((loc) => (
+                    <option key={loc} value={loc}>
+                      {WAREHOUSE_LOCATION_LABELS[loc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tr-qty"
+                  className="p-t12 p-ink mb-1 block font-semibold"
+                >
+                  Qty to Move (Max {transferLot.remainingQty})
+                </label>
+                <input
+                  id="tr-qty"
+                  type="number"
+                  min={1}
+                  max={transferLot.remainingQty}
+                  value={transferQty}
+                  onChange={(e) => {
+                    setTransferQty(Math.max(1, Number(e.target.value) || 1));
+                    setTransferError(null);
+                  }}
+                  className="p-field-pill tabular-nums"
+                />
+              </div>
+            </div>
+
+            {(transferLot.serialNumbers ?? []).length > 0 && (
+              <div className="space-y-1.5">
+                <p className="p-t11 p-ink font-semibold">
+                  Select SN/MAC to Move (Optional)
+                </p>
+                <div
+                  className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-xl border p-2.5"
+                  style={{
+                    borderColor: "var(--p-border)",
+                    backgroundColor: "var(--p-surface-subtle)",
+                  }}
+                >
+                  {(transferLot.serialNumbers ?? []).map((sn) => {
+                    const checked = transferSelectedSerials.includes(sn);
+                    return (
+                      <label
+                        key={sn}
+                        className="p-t11 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono"
+                        style={{
+                          borderColor: checked
+                            ? "var(--p-accent)"
+                            : "var(--p-border)",
+                          backgroundColor: checked
+                            ? "var(--p-accent-soft)"
+                            : "var(--p-surface)",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setTransferSelectedSerials((prev) =>
+                              e.target.checked
+                                ? [...prev, sn]
+                                : prev.filter((item) => item !== sn)
+                            )
+                          }
+                          className="h-3.5 w-3.5 accent-[var(--p-accent)]"
+                        />
+                        <span>{sn}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="tr-notes"
+                className="p-t12 p-ink mb-1 block font-semibold"
+              >
+                Transfer Notes{" "}
+                <span className="p-t10 p-muted font-normal">(Optional)</span>
+              </label>
+              <input
+                id="tr-notes"
+                type="text"
+                value={transferNotes}
+                onChange={(e) => setTransferNotes(e.target.value)}
+                placeholder="e.g. Allocation for Bandung branch"
+                className="p-field-pill"
+              />
+            </div>
+
+            <div
+              className="flex items-center justify-end gap-2 border-t pt-4"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setTransferLot(null)}
+                className="p-btn-discard cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="p-btn-save cursor-pointer">
+                <ArrowsLeftRight size={14} weight="bold" aria-hidden="true" />
+                <span>Confirm Transfer</span>
               </button>
             </div>
           </form>

@@ -34,6 +34,7 @@ import {
   matchesPeriodScope,
   type PeriodScope,
 } from "@/lib/portal/data";
+import { getDueStatus } from "@/lib/portal/finance";
 import { type MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
   HANDOVER_DOC_TYPES,
@@ -50,10 +51,15 @@ import {
   PO_DELIVERY_STATUS,
   PO_PAYMENT_STATUS,
   PO_UOM_OPTIONS,
+  approveDraftPurchaseRequest,
   computePurchaseLineSubtotal,
   computePurchaseTotals,
   extractSupplierSuggestions,
+  parseSerialNumbersInput,
   purchaseOrderDraftSchema,
+  rejectDraftPurchaseRequest,
+  reopenDraftPurchaseRequest,
+  resolvePrApprovalStatus,
   type InventoryLot,
   type PoCategory,
   type PoDeliveryStatus,
@@ -75,6 +81,8 @@ interface PurchasingViewProps {
   clientOverrides?: ClientOverrideMap;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
+  initialSubTab?: "new" | "requests" | "fulfillment" | "history" | "overview";
+  initialHistoryQuery?: string;
   onSavePurchaseOrder: (draft: PurchaseOrderDraft) => void;
   onFulfillDraftRequest?: (
     draftPoId: string,
@@ -82,7 +90,8 @@ interface PurchasingViewProps {
   ) => { promotedMission?: MissionOrderRecord | null };
   onConfirmPurchaseArrival?: (
     poId: string,
-    arrivedDeltaByLineId: Record<string, number>
+    arrivedDeltaByLineId: Record<string, number>,
+    serialNumbersByLineId?: Record<string, string[]>
   ) => { promotedToReady?: boolean; updatedMission?: MissionOrderRecord | null };
   onQcConfirmed?: (missionId: string) => void;
   onIssueSj?: (missionId: string, deliveryPic?: string) => string;
@@ -146,6 +155,8 @@ export function PurchasingView({
   prospects = [],
   clientOverrides = {},
   periodScope: controlledPeriodScope,
+  initialSubTab,
+  initialHistoryQuery = "",
   onSavePurchaseOrder,
   onFulfillDraftRequest,
   onConfirmPurchaseArrival,
@@ -194,11 +205,12 @@ export function PurchasingView({
   const [subTab, setSubTab] = useState<
     "new" | "requests" | "fulfillment" | "history" | "overview"
   >(
-    draftRequests.length > 0
-      ? "requests"
-      : actionableFulfillmentCount > 0
-        ? "fulfillment"
-        : "new"
+    initialSubTab ??
+      (draftRequests.length > 0
+        ? "requests"
+        : actionableFulfillmentCount > 0
+          ? "fulfillment"
+          : "new")
   );
   const [fulfillingDraftId, setFulfillingDraftId] = useState<string | null>(
     null
@@ -207,6 +219,9 @@ export function PurchasingView({
   const [receiveQtyMap, setReceiveQtyMap] = useState<Record<string, number>>(
     {}
   );
+  const [receiveSerialsMap, setReceiveSerialsMap] = useState<
+    Record<string, string>
+  >({});
   const [qcPassedCheck, setQcPassedCheck] = useState(true);
   const [deliveryPicMap, setDeliveryPicMap] = useState<Record<string, string>>(
     {}
@@ -223,8 +238,10 @@ export function PurchasingView({
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [rejectingPrId, setRejectingPrId] = useState<string | null>(null);
+  const [prRejectReasonInput, setPrRejectReasonInput] = useState("");
 
-  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyQuery, setHistoryQuery] = useState(initialHistoryQuery);
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid">(
     "all"
   );
@@ -420,6 +437,7 @@ export function PurchasingView({
       initial[line.id] = Math.max(0, line.quantity - (line.qtyReceived ?? 0));
     }
     setReceiveQtyMap(initial);
+    setReceiveSerialsMap({});
     setQcPassedCheck(true);
     setReceivingPoId(order.id);
   }
@@ -433,13 +451,27 @@ export function PurchasingView({
       );
       return;
     }
-    const res = onConfirmPurchaseArrival(receivingPoId, receiveQtyMap);
+    const parsedSerialsByLine: Record<string, string[]> = {};
+    for (const [lineId, raw] of Object.entries(receiveSerialsMap)) {
+      const list = parseSerialNumbersInput(raw);
+      if (list.length > 0) {
+        parsedSerialsByLine[lineId] = list;
+      }
+    }
+    const res = onConfirmPurchaseArrival(
+      receivingPoId,
+      receiveQtyMap,
+      Object.keys(parsedSerialsByLine).length > 0
+        ? parsedSerialsByLine
+        : undefined
+    );
     const po = activeOrders.find((o) => o.id === receivingPoId);
     if (po?.missionOrderId && onQcConfirmed) {
       onQcConfirmed(po.missionOrderId);
     }
     setReceivingPoId(null);
     setReceiveQtyMap({});
+    setReceiveSerialsMap({});
     setErrorMessage(null);
     if (res.promotedToReady && res.updatedMission) {
       setSavedNotice(
@@ -623,34 +655,77 @@ export function PurchasingView({
               </button>
             </div>
           ) : (
-            draftRequests.map((req) => (
+            draftRequests.map((req) => {
+              const prStatus = resolvePrApprovalStatus(req);
+              const isApproved = prStatus === "approved";
+              const isRejected = prStatus === "rejected";
+              const isPending = prStatus === "pending_approval";
+              return (
               <article
                 key={req.id}
                 className="p-card flex flex-wrap items-center justify-between gap-4 p-4"
               >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="p-t14 p-ink font-semibold tabular-nums">
                       {req.poNo}
                     </span>
+                    <span
+                      className={`p-status-text ${
+                        isApproved
+                          ? "p-tone-ok"
+                          : isRejected
+                            ? "p-tone-danger"
+                            : "p-tone-warn"
+                      }`}
+                    >
+                      <span className="p-status-dot" aria-hidden="true" />
+                      <span>
+                        {isApproved
+                          ? "Approved"
+                          : isRejected
+                            ? "Rejected"
+                            : "Pending Approval"}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                    <span className="p-charcoal font-medium">
+                      {req.poOrigin === "mission-request"
+                        ? "Sales Shortage"
+                        : req.poOrigin === "restock-alert"
+                          ? "Restock Alert"
+                          : "Draft PR"}
+                    </span>
                     {req.clientPoNo && (
-                      <span className="p-chip tabular-nums">
-                        <Tag size={11} aria-hidden="true" />
-                        <span>Client PO: {req.clientPoNo}</span>
-                      </span>
+                      <>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Tag size={11} aria-hidden="true" />
+                          <span>Client PO {req.clientPoNo}</span>
+                        </span>
+                      </>
                     )}
-                    <span className="p-badge-warn">Draft Request (Shortage)</span>
-                  </div>
-                  <p className="p-t12 p-charcoal">
-                    {req.notes || `Triggered from ${req.reference || "Order"}`}
+                    {req.notes && (
+                      <>
+                        <span>·</span>
+                        <span>{req.notes}</span>
+                      </>
+                    )}
                   </p>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {req.lines.map((l) => (
-                      <span key={l.id} className="p-pill-tag tabular-nums">
-                        {l.itemName}: {l.quantity} {l.uom}
-                      </span>
-                    ))}
-                  </div>
+                  {isRejected && req.prRejectionReason && (
+                    <p
+                      className="p-t11"
+                      style={{ color: "var(--p-danger-text)" }}
+                    >
+                      Rejected: {req.prRejectionReason}
+                    </p>
+                  )}
+                  <p className="p-t12 p-ink pt-0.5 tabular-nums">
+                    {req.lines
+                      .map((l) => `${l.itemName} × ${l.quantity} ${l.uom}`)
+                      .join("  ·  ")}
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -662,17 +737,125 @@ export function PurchasingView({
                     <Eye size={13} aria-hidden="true" />
                     <span>Preview PO</span>
                   </button>
+
+                  {isPending &&
+                    (rejectingPrId === req.id ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={prRejectReasonInput}
+                          onChange={(e) =>
+                            setPrRejectReasonInput(e.target.value)
+                          }
+                          placeholder="Optional rejection reason..."
+                          aria-label="Draft PR rejection reason"
+                          className="p-cell-pill"
+                          style={{ width: "180px", height: "28px" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            rejectDraftPurchaseRequest(
+                              req.id,
+                              prRejectReasonInput
+                            );
+                            setSavedNotice(
+                              `Draft PR ${req.poNo} rejected.`
+                            );
+                            setRejectingPrId(null);
+                            setPrRejectReasonInput("");
+                          }}
+                          className="p-btn-sm cursor-pointer font-semibold"
+                          style={{
+                            borderColor: "var(--p-danger-border)",
+                            backgroundColor: "var(--p-danger-soft)",
+                            color: "var(--p-danger-text)",
+                          }}
+                        >
+                          Confirm Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingPrId(null);
+                            setPrRejectReasonInput("");
+                          }}
+                          className="p-btn-sm cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            approveDraftPurchaseRequest(req.id);
+                            setSavedNotice(
+                              `Draft PR ${req.poNo} approved. Ready to Issue PO Supplier.`
+                            );
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                          style={{
+                            backgroundColor: "var(--p-success-strong)",
+                            color: "var(--p-surface)",
+                          }}
+                        >
+                          <Check size={12} weight="bold" aria-hidden="true" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingPrId(req.id);
+                            setPrRejectReasonInput("");
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-semibold"
+                          style={{
+                            borderColor: "var(--p-danger-border)",
+                            backgroundColor: "var(--p-danger-soft)",
+                            color: "var(--p-danger-text)",
+                          }}
+                        >
+                          <X size={12} weight="bold" aria-hidden="true" />
+                          <span>Reject</span>
+                        </button>
+                      </>
+                    ))}
+
+                  {isRejected && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        reopenDraftPurchaseRequest(req.id);
+                        setSavedNotice(
+                          `Draft PR ${req.poNo} reopened for approval.`
+                        );
+                      }}
+                      className="p-btn-sm cursor-pointer font-semibold"
+                    >
+                      Reopen
+                    </button>
+                  )}
+
                   <button
                     type="button"
+                    disabled={!isApproved}
+                    title={
+                      !isApproved
+                        ? "Approve this Draft PR before issuing a Supplier PO"
+                        : undefined
+                    }
                     onClick={() => handleStartFulfillDraft(req)}
-                    className="p-btn-save cursor-pointer"
+                    className="p-btn-save cursor-pointer disabled:cursor-not-allowed"
                   >
                     <span>Complete &amp; Issue PO Supplier</span>
                     <ArrowRight size={13} weight="bold" aria-hidden="true" />
                   </button>
                 </div>
               </article>
-            ))
+              );
+            })
           )}
         </div>
       ) : subTab === "fulfillment" ? (
@@ -722,46 +905,30 @@ export function PurchasingView({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <span className="p-t14 p-ink font-semibold tabular-nums">
                           {mission.missionNo}
                         </span>
-                        <span className="p-chip tabular-nums">
-                          Client PO: {mission.clientPoNo}
-                        </span>
                         <span
-                          className={
-                            hasSupplierPo ? "p-badge-warn" : "p-badge-ok"
-                          }
+                          className={`p-status-text ${
+                            mission.status === "completed" ||
+                            mission.status === "invoiced"
+                              ? "p-tone-ok"
+                              : hasSupplierPo
+                                ? "p-tone-warn"
+                                : "p-tone-teal"
+                          }`}
                         >
-                          {hasSupplierPo
-                            ? "Shortage (Supplier PO)"
-                            : "In Stock (Direct DO)"}
+                          <span className="p-status-dot" aria-hidden="true" />
+                          <span>
+                            {mission.status === "completed" ||
+                            mission.status === "invoiced"
+                              ? "Completed — Ready for Finance"
+                              : hasSupplierPo
+                                ? "Shortage · Supplier PO"
+                                : "In Stock · Direct DO"}
+                          </span>
                         </span>
-                        {simMeta?.qcPassed && (
-                          <span className="p-badge-ok">QC OK</span>
-                        )}
-                        {simMeta?.sjNo && (
-                          <span className="p-chip tabular-nums">
-                            {simMeta.sjNo}
-                          </span>
-                        )}
-                        {simMeta?.bastNo && (
-                          <span className="p-chip tabular-nums">
-                            {simMeta.bastNo}
-                          </span>
-                        )}
-                        {simMeta?.baspNo && (
-                          <span className="p-chip tabular-nums">
-                            {simMeta.baspNo}
-                          </span>
-                        )}
-                        {(mission.status === "completed" ||
-                          mission.status === "invoiced") && (
-                          <span className="p-badge-ok">
-                            Completed — Ready for Finance
-                          </span>
-                        )}
                       </div>
                       <p className="p-t13 p-ink font-medium">
                         {mission.clientName}
@@ -772,18 +939,57 @@ export function PurchasingView({
                           </span>
                         ) : null}
                       </p>
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {mission.lines.map((l) => (
-                          <span key={l.id} className="p-pill-tag tabular-nums">
-                            {l.itemName}: {l.qtyRequested} {l.uom}
-                            {l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
-                              ? ` (Short ${l.qtyShortfall})`
-                              : l.kind === "goods"
-                                ? ` (Reserved ${l.qtyReserved ?? l.qtyRequested})`
-                                : " (Service)"}
-                          </span>
-                        ))}
-                      </div>
+                      <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                        <span>Client PO: {mission.clientPoNo}</span>
+                        <span>·</span>
+                        <span>
+                          {hasSupplierPo
+                            ? "Shortage (Supplier PO)"
+                            : "In Stock (Direct DO)"}
+                        </span>
+                        {simMeta?.qcPassed && (
+                          <>
+                            <span>·</span>
+                            <span
+                              className="font-medium"
+                              style={{ color: "var(--p-success-text)" }}
+                            >
+                              QC OK
+                            </span>
+                          </>
+                        )}
+                        {simMeta?.sjNo && (
+                          <>
+                            <span>·</span>
+                            <span>{simMeta.sjNo}</span>
+                          </>
+                        )}
+                        {simMeta?.bastNo && (
+                          <>
+                            <span>·</span>
+                            <span>{simMeta.bastNo}</span>
+                          </>
+                        )}
+                        {simMeta?.baspNo && (
+                          <>
+                            <span>·</span>
+                            <span>{simMeta.baspNo}</span>
+                          </>
+                        )}
+                      </p>
+                      <p className="p-t11 p-charcoal pt-0.5 tabular-nums">
+                        {mission.lines
+                          .map((l) => {
+                            const tag =
+                              l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
+                                ? `Short ${l.qtyShortfall}`
+                                : l.kind === "goods"
+                                  ? `Reserved ${l.qtyReserved ?? l.qtyRequested}`
+                                  : "Service";
+                            return `${l.itemName} × ${l.qtyRequested} ${l.uom} (${tag})`;
+                          })
+                          .join("  ·  ")}
+                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -861,10 +1067,24 @@ export function PurchasingView({
                         linkedDraft && (
                           <button
                             type="button"
-                            onClick={() => handleStartFulfillDraft(linkedDraft)}
+                            onClick={() => {
+                              if (
+                                resolvePrApprovalStatus(linkedDraft) ===
+                                "approved"
+                              ) {
+                                handleStartFulfillDraft(linkedDraft);
+                              } else {
+                                setSubTab("requests");
+                              }
+                            }}
                             className="p-btn-save cursor-pointer"
                           >
-                            <span>Step 6: Create Supplier PO</span>
+                            <span>
+                              {resolvePrApprovalStatus(linkedDraft) ===
+                              "approved"
+                                ? "Step 6: Create Supplier PO"
+                                : "Step 6: Approve Draft PR"}
+                            </span>
                             <ArrowRight size={13} weight="bold" aria-hidden="true" />
                           </button>
                         )}
@@ -1840,6 +2060,21 @@ export function PurchasingView({
                           className="p-cell-pill w-24 text-right tabular-nums"
                         />
                       </div>
+                      <div className="w-full pt-1">
+                        <input
+                          type="text"
+                          value={receiveSerialsMap[line.id] ?? ""}
+                          onChange={(e) =>
+                            setReceiveSerialsMap((prev) => ({
+                              ...prev,
+                              [line.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Serial Numbers / MAC (Optional — comma separated, e.g. SN-001, SN-002)"
+                          aria-label={`Serial numbers for ${line.itemName}`}
+                          className="p-cell-pill font-mono"
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -2030,9 +2265,40 @@ export function PurchasingView({
                             {order.purchaseDate}
                           </p>
                           {order.dueDate && (
-                            <p className="p-t10 p-muted truncate tabular-nums">
-                              Due {order.dueDate}
-                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                              <span className="p-t10 p-muted tabular-nums">
+                                Due {order.dueDate}
+                              </span>
+                              {(() => {
+                                const apDue = getDueStatus(
+                                  order.dueDate,
+                                  order.paymentStatus === "paid"
+                                );
+                                if (apDue === "overdue") {
+                                  return (
+                                    <span className="p-status-text p-tone-danger text-[10px]">
+                                      <span
+                                        className="p-status-dot"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Overdue</span>
+                                    </span>
+                                  );
+                                }
+                                if (apDue === "due_soon") {
+                                  return (
+                                    <span className="p-status-text p-tone-warn text-[10px]">
+                                      <span
+                                        className="p-status-dot"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Due Soon</span>
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
+                            </div>
                           )}
                         </td>
                         <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">

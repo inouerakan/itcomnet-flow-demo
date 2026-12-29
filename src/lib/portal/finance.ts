@@ -11,8 +11,110 @@ import {
   type PeriodScope,
   type PortalData,
 } from "./data";
-import type { ManualCashflowEntry } from "./manual-cashflow";
+import {
+  resolveManualCostCenter,
+  type CostCenterType,
+  type ManualCashflowEntry,
+} from "./manual-cashflow";
+import type { MissionOrderRecord } from "./mission-orders";
 import type { PurchaseOrderRecord } from "./purchasing-inventory";
+
+export type DueStatus = "settled" | "overdue" | "due_soon" | "upcoming";
+
+export interface TaxComplianceSummary {
+  outputVatPpn: number;
+  inputVatPpn: number;
+  netVatPosition: number;
+  withholdingPph23: number;
+}
+
+const DAY_MS = 86_400_000;
+
+function parseIsoDateUtc(dateIso: string): number | null {
+  const clean = dateIso.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const [y, m, d] = clean.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  return Date.UTC(y, m - 1, d);
+}
+
+export function resolveInvoiceDueDate(
+  inv: Pick<InvoiceRecord, "invDate" | "dueDate">
+): string {
+  const explicit = inv.dueDate?.trim();
+  if (explicit) return explicit.slice(0, 10);
+  const invMs = parseIsoDateUtc(inv.invDate);
+  if (invMs === null) return "";
+  return new Date(invMs + 30 * DAY_MS).toISOString().slice(0, 10);
+}
+
+export function getDueStatus(
+  dueDate: string | undefined,
+  isSettled: boolean,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): DueStatus {
+  if (isSettled) return "settled";
+  if (!dueDate?.trim()) return "upcoming";
+  const dueMs = parseIsoDateUtc(dueDate);
+  const todayMs = parseIsoDateUtc(todayIso);
+  if (dueMs === null || todayMs === null) return "upcoming";
+  const diffDays = Math.round((dueMs - todayMs) / DAY_MS);
+  if (diffDays < 0) return "overdue";
+  if (diffDays <= 7) return "due_soon";
+  return "upcoming";
+}
+
+export function computeTaxComplianceSummary(
+  invoices: readonly InvoiceRecord[],
+  purchaseOrders: readonly PurchaseOrderRecord[],
+  missions: readonly MissionOrderRecord[] = []
+): TaxComplianceSummary {
+  let outputVatPpn = 0;
+  let invPphSum = 0;
+
+  for (const inv of invoices) {
+    if (inv.ppn > 0) {
+      outputVatPpn += inv.ppn;
+    } else if (inv.totalPiutang > inv.nettSales && inv.nettSales > 0) {
+      outputVatPpn += inv.totalPiutang - inv.nettSales;
+    } else if (inv.nettSales > 0) {
+      outputVatPpn += Math.round(inv.nettSales * 0.11);
+    }
+    if (inv.pph > 0) {
+      invPphSum += inv.pph;
+    }
+  }
+
+  let inputVatPpn = 0;
+  for (const po of purchaseOrders) {
+    if (po.isDraftRequest) continue;
+    if (po.taxTotal > 0) {
+      inputVatPpn += po.taxTotal;
+    } else if (po.untaxedTotal > 0) {
+      inputVatPpn += Math.round(po.untaxedTotal * 0.11);
+    }
+  }
+
+  let serviceBase = 0;
+  for (const mission of missions) {
+    if (mission.status === "cancelled") continue;
+    for (const line of mission.lines) {
+      if (line.kind === "service") {
+        serviceBase += Math.max(0, line.qtyRequested) * Math.max(0, line.unitSellPrice);
+      }
+    }
+  }
+
+  const withholdingPph23 =
+    serviceBase > 0 ? Math.round(serviceBase * 0.02) : Math.round(invPphSum);
+
+  return {
+    outputVatPpn: Math.round(outputVatPpn),
+    inputVatPpn: Math.round(inputVatPpn),
+    netVatPosition: Math.round(outputVatPpn - inputVatPpn),
+    withholdingPph23,
+  };
+}
 
 const MONTH_LABELS = [
   "Jan",
@@ -92,6 +194,7 @@ export interface CashOutLedgerEntry {
   amount: number;
   status: "paid" | "unpaid";
   source: LedgerSourceKind;
+  costCenter: CostCenterType;
   poId?: string;
   manualEntryId?: string;
 }
@@ -118,8 +221,16 @@ export interface FinanceOverview {
   cashOutManual: number;
   cashOutManualCount: number;
   totalCashOut: number;
+  projectCogsTotal: number;
+  officeOpexTotal: number;
   unpaidPoTotal: number;
   unpaidPoCount: number;
+  overdueArCount: number;
+  overdueArAmount: number;
+  dueSoonArCount: number;
+  overdueApCount: number;
+  dueSoonApCount: number;
+  taxSummary: TaxComplianceSummary;
   netCash: number;
   activeMonthLabel: string | null;
   monthlyCashFlow: MonthlyCashFlowPoint[];
@@ -155,7 +266,8 @@ export function computeFinanceOverview(
   data: PortalData,
   purchaseOrders: readonly PurchaseOrderRecord[] = [],
   periodInput: PeriodScope | string | null = null,
-  manualEntries: readonly ManualCashflowEntry[] = []
+  manualEntries: readonly ManualCashflowEntry[] = [],
+  missions: readonly MissionOrderRecord[] = []
 ): FinanceOverview {
   const periodScope = normalizePeriodInput(periodInput);
   const monthlyCashFlow: MonthlyCashFlowPoint[] = MONTH_LABELS.map(
@@ -371,6 +483,8 @@ export function computeFinanceOverview(
   let cashInManualCount = 0;
   let cashOutManual = 0;
   let cashOutManualCount = 0;
+  let manualProjectCogs = 0;
+  let manualOfficeOpex = 0;
 
   for (const entry of scopedManual) {
     if (entry.type === "in") {
@@ -379,8 +493,50 @@ export function computeFinanceOverview(
     } else {
       cashOutManual += entry.amount;
       cashOutManualCount += 1;
+      if (resolveManualCostCenter(entry) === "project_cogs") {
+        manualProjectCogs += entry.amount;
+      } else {
+        manualOfficeOpex += entry.amount;
+      }
     }
   }
+
+  const projectCogsTotal = cashOutPoPaid + manualProjectCogs;
+  const officeOpexTotal = cashOutService + cashOutTax + manualOfficeOpex;
+
+  let overdueArCount = 0;
+  let overdueArAmount = 0;
+  let dueSoonArCount = 0;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  for (const inv of scopedInvoices) {
+    const remaining = Math.max(0, inv.totalPiutang - inv.totalDiterima);
+    const due = getDueStatus(resolveInvoiceDueDate(inv), remaining <= 0, todayIso);
+    if (due === "overdue") {
+      overdueArCount += 1;
+      overdueArAmount += remaining;
+    } else if (due === "due_soon") {
+      dueSoonArCount += 1;
+    }
+  }
+
+  let overdueApCount = 0;
+  let dueSoonApCount = 0;
+  for (const po of scopedPos) {
+    const due = getDueStatus(po.dueDate, po.paymentStatus === "paid", todayIso);
+    if (due === "overdue") overdueApCount += 1;
+    else if (due === "due_soon") dueSoonApCount += 1;
+  }
+
+  const scopedMissions = isFiltered
+    ? missions.filter((mItem) =>
+        matchesPeriodScope(mItem.requestDate, periodScope)
+      )
+    : missions;
+  const taxSummary = computeTaxComplianceSummary(
+    scopedInvoices,
+    scopedPos,
+    scopedMissions
+  );
 
   totalCashIn += cashInManual;
   const totalCashOut =
@@ -454,8 +610,16 @@ export function computeFinanceOverview(
     cashOutManual,
     cashOutManualCount,
     totalCashOut,
+    projectCogsTotal,
+    officeOpexTotal,
     unpaidPoTotal,
     unpaidPoCount,
+    overdueArCount,
+    overdueArAmount,
+    dueSoonArCount,
+    overdueApCount,
+    dueSoonApCount,
+    taxSummary,
     netCash,
     activeMonthLabel,
     monthlyCashFlow,
@@ -487,6 +651,7 @@ export function buildUnifiedCashOutLedger(
       amount: rec.biaya,
       status: "paid",
       source: "project-po",
+      costCenter: "office_opex",
     });
   }
 
@@ -507,6 +672,7 @@ export function buildUnifiedCashOutLedger(
       amount: po.grandTotal,
       status: po.paymentStatus,
       source: "project-po",
+      costCenter: "project_cogs",
       poId: po.id,
     });
   }
@@ -525,6 +691,7 @@ export function buildUnifiedCashOutLedger(
       amount: item.amount,
       status: "paid",
       source: "manual",
+      costCenter: resolveManualCostCenter(item),
       manualEntryId: item.id,
     });
   }

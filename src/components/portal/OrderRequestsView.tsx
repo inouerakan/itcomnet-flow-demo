@@ -54,11 +54,18 @@ import {
   type InventoryLot,
 } from "@/lib/portal/purchasing-inventory";
 import {
+  MIN_MARGIN_THRESHOLD_PCT,
+  WORKFLOW_TYPES,
+  WORKFLOW_TYPE_LABELS,
   buildWarehouseCatalogWithHpp,
+  calculateQuotationMargin,
+  evaluateMarginGate,
   resolveClientMeta,
   type ClientOverrideMap,
+  type MarginApprovalStatus,
   type ProspectRecord,
   type SimulationOrderMetaMap,
+  type WorkflowType,
 } from "@/lib/portal/b2b-simulation";
 import {
   PORTAL_STAGGER_CONTAINER,
@@ -80,11 +87,18 @@ interface OrderRequestsViewProps {
     address?: string;
   } | null;
   onClearInitialClientPreset?: () => void;
+  initialQuery?: string;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
   onSaveMission: (
     draft: MissionOrderDraft,
-    takeImmediately: boolean
+    takeImmediately: boolean,
+    metaPatch?: {
+      workflowType: WorkflowType;
+      estimatedCogs: number;
+      estimatedMarginPct?: number;
+      marginApprovalStatus: MarginApprovalStatus;
+    }
   ) => {
     mission: MissionOrderRecord;
     createdDraftPoNo?: string;
@@ -93,13 +107,21 @@ interface OrderRequestsViewProps {
   };
   onUpdateMission: (
     missionId: string,
-    draft: MissionOrderDraft
+    draft: MissionOrderDraft,
+    metaPatch?: {
+      workflowType: WorkflowType;
+      estimatedCogs: number;
+      estimatedMarginPct?: number;
+      marginApprovalStatus: MarginApprovalStatus;
+    }
   ) => {
     mission: MissionOrderRecord | null;
     createdDraftPoNo?: string;
     reservedLineCount: number;
     shortfallLineCount: number;
   };
+  onApproveMargin?: (missionId: string) => void;
+  onRejectMargin?: (missionId: string, reason?: string) => void;
   onCancelMission: (missionId: string) => void;
   onTakeMission: (missionId: string) => {
     createdDraftPoNo?: string;
@@ -275,6 +297,7 @@ export function OrderRequestsView({
   orderMetaMap = {},
   initialClientPreset = null,
   onClearInitialClientPreset,
+  initialQuery = "",
   periodScope = DEFAULT_PERIOD_SCOPE,
   onPeriodScopeChange,
   onSaveMission,
@@ -283,6 +306,8 @@ export function OrderRequestsView({
   onTakeMission,
   onSendSph,
   onReceiveClientPo,
+  onApproveMargin,
+  onRejectMargin,
   onOpenPurchasing,
 }: OrderRequestsViewProps) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -315,10 +340,29 @@ export function OrderRequestsView({
     text: string;
     showPurchasingShortcut?: boolean;
   } | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [statusFilter, setStatusFilter] = useState<"all" | MissionOrderStatus>(
     "all"
   );
+  const [workflowFilter, setWorkflowFilter] = useState<"all" | WorkflowType>(
+    "all"
+  );
+  const [workflowType, setWorkflowType] = useState<WorkflowType>(() => {
+    if (initialClientPreset) {
+      const meta = resolveClientMeta(
+        initialClientPreset.name,
+        prospects,
+        clientOverrides
+      );
+      if (meta.clientType === "contract") return "blanket_contract";
+    }
+    return "project_survey";
+  });
+  const [estCostMap, setEstCostMap] = useState<Record<string, number>>({});
+  const [rejectingMissionId, setRejectingMissionId] = useState<string | null>(
+    null
+  );
+  const [rejectReasonInput, setRejectReasonInput] = useState("");
   const [editingMission, setEditingMission] =
     useState<MissionOrderRecord | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -359,7 +403,10 @@ export function OrderRequestsView({
         notes: mission.notes,
         lines: mission.lines,
         primaryAction:
-          effectiveSphStatus === "draft" && onSendSph
+          effectiveSphStatus === "draft" &&
+          onSendSph &&
+          simMeta?.marginApprovalStatus !== "pending_approval" &&
+          simMeta?.marginApprovalStatus !== "rejected"
             ? {
                 label: "Send Quotation",
                 onClick: () => {
@@ -456,11 +503,32 @@ export function OrderRequestsView({
     );
   }, [missions, periodScope]);
 
+  const liveMargin = useMemo(
+    () =>
+      calculateQuotationMargin(
+        draft.lines.map((line) => ({
+          qtyRequested: line.qtyRequested,
+          unitSellPrice: line.unitSellPrice,
+          estimatedCost: estCostMap[line.id] ?? 0,
+        }))
+      ),
+    [draft.lines, estCostMap]
+  );
+
+  const liveMarginGate = useMemo(
+    () => evaluateMarginGate(liveMargin.marginPct, liveMargin.hasCogs),
+    [liveMargin.marginPct, liveMargin.hasCogs]
+  );
+
   const filteredMissions = useMemo(() => {
     const q = query.trim().toLowerCase();
     return scopedMissions.filter((mItem) => {
       if (statusFilter !== "all" && mItem.status !== statusFilter) {
         return false;
+      }
+      if (workflowFilter !== "all") {
+        const wf = orderMetaMap[mItem.id]?.workflowType ?? "project_survey";
+        if (wf !== workflowFilter) return false;
       }
       if (!q) return true;
       const linesHay = mItem.lines
@@ -475,7 +543,7 @@ export function OrderRequestsView({
         linesHay.includes(q)
       );
     });
-  }, [scopedMissions, statusFilter, query]);
+  }, [scopedMissions, statusFilter, workflowFilter, orderMetaMap, query]);
 
   function getAvailableWarehouseQty(itemName: string, sku: string): number {
     if (!itemName.trim() && !sku.trim()) return 0;
@@ -552,6 +620,20 @@ export function OrderRequestsView({
   function handleStartEditMission(mission: MissionOrderRecord) {
     setErrorMessage(null);
     setEditingMission(mission);
+    setWorkflowType(orderMetaMap[mission.id]?.workflowType ?? "project_survey");
+    const seededCosts: Record<string, number> = {};
+    for (const line of mission.lines) {
+      if (line.kind === "goods") {
+        const match = catalogItems.find(
+          (c) =>
+            c.itemName.toUpperCase() === line.itemName.trim().toUpperCase()
+        );
+        seededCosts[line.id] = match?.avgHpp ?? 0;
+      } else {
+        seededCosts[line.id] = 0;
+      }
+    }
+    setEstCostMap(seededCosts);
     setDraft({
       clientPoNo: mission.clientPoNo,
       clientPoAttachmentName: mission.clientPoAttachmentName ?? "",
@@ -572,6 +654,8 @@ export function OrderRequestsView({
   function handleCancelEditForm() {
     setEditingMission(null);
     setErrorMessage(null);
+    setWorkflowType("project_survey");
+    setEstCostMap({});
     setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
     onClearInitialClientPreset?.();
     setSubMode("queue");
@@ -588,28 +672,41 @@ export function OrderRequestsView({
       return;
     }
 
+    const metaPatch = {
+      workflowType,
+      estimatedCogs: liveMargin.estimatedCogs,
+      estimatedMarginPct: liveMargin.marginPct ?? undefined,
+      marginApprovalStatus: liveMarginGate.status,
+    };
+
+    const effectiveTake = takeImmediately && !liveMarginGate.requiresApproval;
+
     if (editingMission) {
       const wasSent = orderMetaMap[editingMission.id]?.sphStatus === "sent";
-      const updated = onUpdateMission(editingMission.id, parsed.data);
+      const updated = onUpdateMission(editingMission.id, parsed.data, metaPatch);
       if (updated.mission) {
         setStatusNotice({
           text: updated.createdDraftPoNo
             ? `${updated.mission.missionNo} updated & stock re-checked. Draft PO Request ${updated.createdDraftPoNo} generated for shortfall items.`
-            : wasSent
-              ? `${updated.mission.missionNo} revised & saved (marked as Revised). Ready to receive Client PO.`
-              : `${updated.mission.missionNo} (Client PO ${updated.mission.clientPoNo}) updated successfully.`,
+            : liveMarginGate.requiresApproval
+              ? `${updated.mission.missionNo} saved — margin below ${MIN_MARGIN_THRESHOLD_PCT}% requires manager approval before sending.`
+              : wasSent
+                ? `${updated.mission.missionNo} revised & saved (marked as Revised). Ready to receive Client PO.`
+                : `${updated.mission.missionNo} (Client PO ${updated.mission.clientPoNo}) updated successfully.`,
           showPurchasingShortcut: Boolean(updated.createdDraftPoNo),
         });
       }
       setEditingMission(null);
       setErrorMessage(null);
+      setWorkflowType("project_survey");
+      setEstCostMap({});
       setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
       setSubMode("queue");
       return;
     }
 
-    const result = onSaveMission(parsed.data, takeImmediately);
-    if (takeImmediately) {
+    const result = onSaveMission(parsed.data, effectiveTake, metaPatch);
+    if (effectiveTake) {
       if (result.createdDraftPoNo) {
         setStatusNotice({
           text: `${result.mission.missionNo} (Client PO ${result.mission.clientPoNo}) approved & forwarded. Reserved ${result.reservedLineCount} in-stock line(s) and auto-created Draft PO Request ${result.createdDraftPoNo} for Procurement.`,
@@ -620,6 +717,10 @@ export function OrderRequestsView({
           text: `${result.mission.missionNo} (Client PO ${result.mission.clientPoNo}) approved & forwarded. All items reserved — ready for DO (SJ).`,
         });
       }
+    } else if (liveMarginGate.requiresApproval) {
+      setStatusNotice({
+        text: `${result.mission.missionNo} saved as Draft (Pending Margin Approval). Margin is below ${MIN_MARGIN_THRESHOLD_PCT}%.`,
+      });
     } else {
       setStatusNotice({
         text: `${result.mission.missionNo} saved as Draft Quotation. Preview or click "Send Quotation" when ready.`,
@@ -630,6 +731,8 @@ export function OrderRequestsView({
       onPeriodScopeChange?.(DEFAULT_PERIOD_SCOPE);
     }
     setErrorMessage(null);
+    setWorkflowType("project_survey");
+    setEstCostMap({});
     setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
     onClearInitialClientPreset?.();
     setSubMode("queue");
@@ -906,6 +1009,11 @@ export function OrderRequestsView({
                       projectSite: meta.address || prev.projectSite,
                       division: meta.division || prev.division,
                     }));
+                    if (meta.clientType === "contract") {
+                      setWorkflowType("blanket_contract");
+                    } else if (workflowType === "blanket_contract") {
+                      setWorkflowType("project_survey");
+                    }
                   }}
                   options={clientComboboxOptions}
                   placeholder="Select prospect/client or type..."
@@ -1008,7 +1116,28 @@ export function OrderRequestsView({
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-1">
+                <label
+                  htmlFor="sm-workflow"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Workflow Type
+                </label>
+                <select
+                  id="sm-workflow"
+                  value={workflowType}
+                  onChange={(e) =>
+                    setWorkflowType(e.target.value as WorkflowType)
+                  }
+                  className="p-field-pill"
+                >
+                  <option value="project_survey">Project w/ Survey</option>
+                  <option value="direct_retail">Direct Retail (No Survey)</option>
+                  <option value="blanket_contract">Blanket Contract</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-1">
                 <label
                   htmlFor="sm-project"
                   className="p-t11 p-ink mb-1 block font-semibold"
@@ -1020,7 +1149,7 @@ export function OrderRequestsView({
                   type="text"
                   value={draft.projectName}
                   onChange={(e) => updateHeader("projectName", e.target.value)}
-                  placeholder="e.g. Network Switch Upgrade & Installation"
+                  placeholder="e.g. Network Switch Upgrade"
                   className="p-field-pill"
                 />
               </div>
@@ -1108,26 +1237,29 @@ export function OrderRequestsView({
             </div>
 
             <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
+              <table className="w-full min-w-[960px] table-fixed border-collapse text-left">
                 <thead>
                   <tr
                     className="p-table-head border-b"
                     style={{ borderColor: "var(--p-border)" }}
                   >
-                    <th className="w-[108px] px-2.5 py-2.5 font-medium">Type</th>
-                    <th className="w-[240px] px-2.5 py-2.5 font-medium">
+                    <th className="w-[100px] px-2.5 py-2.5 font-medium">Type</th>
+                    <th className="w-[225px] px-2.5 py-2.5 font-medium">
                       Item / Service Name
                     </th>
-                    <th className="w-[120px] px-2.5 py-2.5 font-medium">SKU</th>
-                    <th className="w-[90px] px-2.5 py-2.5 font-medium">Qty</th>
-                    <th className="w-[105px] px-2.5 py-2.5 font-medium">UoM</th>
-                    <th className="w-[145px] px-2.5 py-2.5 text-right font-medium">
+                    <th className="w-[110px] px-2.5 py-2.5 font-medium">SKU</th>
+                    <th className="w-[78px] px-2.5 py-2.5 font-medium">Qty</th>
+                    <th className="w-[95px] px-2.5 py-2.5 font-medium">UoM</th>
+                    <th className="w-[138px] px-2.5 py-2.5 text-right font-medium">
                       Sell Unit Price
                     </th>
-                    <th className="w-[155px] px-2.5 py-2.5 font-medium">
+                    <th className="w-[138px] px-2.5 py-2.5 text-right font-medium">
+                      Est. Cost / HPP
+                    </th>
+                    <th className="w-[148px] px-2.5 py-2.5 font-medium">
                       Warehouse Check
                     </th>
-                    <th className="w-[46px] px-1 py-2.5 text-center font-medium">
+                    <th className="w-[44px] px-1 py-2.5 text-center font-medium">
                       <span className="sr-only">Delete</span>
                     </th>
                   </tr>
@@ -1202,6 +1334,12 @@ export function OrderRequestsView({
                                       ? match.defaultSellPrice
                                       : line.unitSellPrice,
                                 });
+                                if (match && match.avgHpp > 0) {
+                                  setEstCostMap((prev) => ({
+                                    ...prev,
+                                    [line.id]: match.avgHpp,
+                                  }));
+                                }
                               }}
                               options={catalogComboboxOptions}
                               placeholder="Pick warehouse item or type..."
@@ -1294,6 +1432,21 @@ export function OrderRequestsView({
                           />
                         </td>
 
+                        <td className="px-2 py-2.5 align-top">
+                          <CurrencyInput
+                            aria-label="Estimated cost per unit (HPP)"
+                            value={estCostMap[line.id] ?? 0}
+                            onValueChange={(nextVal) =>
+                              setEstCostMap((prev) => ({
+                                ...prev,
+                                [line.id]: nextVal,
+                              }))
+                            }
+                            placeholder="Optional"
+                            className="p-cell-pill text-right tabular-nums"
+                          />
+                        </td>
+
                         <td className="px-2 py-3 align-top">
                           {line.kind === "service" ? (
                             <span className="p-badge-muted">No stock needed</span>
@@ -1364,49 +1517,123 @@ export function OrderRequestsView({
                 </button>
               </div>
 
-              <span className="p-t13 p-ink font-semibold tabular-nums">
-                Estimated Value:{" "}
-                {formatIdr(
-                  draft.lines.reduce(
-                    (s, l) => s + l.qtyRequested * l.unitSellPrice,
-                    0
-                  )
-                )}
-              </span>
+              <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                <span className="p-t12 p-charcoal">
+                  Est. Value:{" "}
+                  <strong className="p-ink">
+                    {formatIdr(liveMargin.estimatedValue)}
+                  </strong>
+                </span>
+                <span className="p-t12 p-charcoal">
+                  Est. COGS:{" "}
+                  <strong className="p-ink">
+                    {formatIdr(liveMargin.estimatedCogs)}
+                  </strong>
+                </span>
+                <span className="p-t12 p-charcoal">
+                  Est. Gross Profit:{" "}
+                  <strong
+                    style={{
+                      color:
+                        liveMargin.hasCogs && liveMargin.estimatedGrossProfit < 0
+                          ? "var(--p-danger-text)"
+                          : "var(--p-ink)",
+                    }}
+                  >
+                    {liveMargin.hasCogs
+                      ? formatIdr(liveMargin.estimatedGrossProfit)
+                      : "N/A"}
+                  </strong>
+                </span>
+                <span
+                  className={
+                    !liveMargin.hasCogs || liveMargin.marginPct === null
+                      ? "p-badge-muted"
+                      : liveMarginGate.requiresApproval
+                        ? "p-badge-danger"
+                        : "p-badge-ok"
+                  }
+                >
+                  <span className="p-status-dot" aria-hidden="true" />
+                  <span>
+                    {!liveMargin.hasCogs || liveMargin.marginPct === null
+                      ? "Margin: N/A"
+                      : `Margin ${liveMargin.marginPct.toFixed(1)}%`}
+                  </span>
+                </span>
+              </div>
             </div>
+
+            {liveMarginGate.requiresApproval && (
+              <div
+                role="alert"
+                className="p-t12 mt-3 flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5"
+                style={{
+                  borderColor: "var(--p-warning-border)",
+                  backgroundColor: "var(--p-warning-soft)",
+                  color: "var(--p-warning-text)",
+                }}
+              >
+                <WarningCircle size={16} weight="fill" aria-hidden="true" />
+                <span>
+                  Margin is below the {MIN_MARGIN_THRESHOLD_PCT}% company
+                  threshold. Manager approval is required before sending this
+                  quotation.
+                </span>
+              </div>
+            )}
           </section>
         </form>
       ) : (
         <div className="space-y-4">
-          {/* Status Filter Pills */}
+          {/* Status & Workflow Filter Pills */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div
-              className="p-filter-group"
-              role="group"
-              aria-label="Filter quotation order status"
-            >
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "draft", label: "Draft" },
-                  { id: "waiting_procurement", label: "Procurement" },
-                  { id: "ready_to_install", label: "Ready" },
-                  { id: "on_progress", label: "Progress" },
-                  { id: "completed", label: "Completed" },
-                  { id: "invoiced", label: "Invoiced" },
-                  { id: "cancelled", label: "Cancelled" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-active={statusFilter === opt.id}
-                  onClick={() => setStatusFilter(opt.id)}
-                  className="p-filter-pill cursor-pointer"
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="p-filter-group"
+                role="group"
+                aria-label="Filter quotation order status"
+              >
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "draft", label: "Draft" },
+                    { id: "waiting_procurement", label: "Procurement" },
+                    { id: "ready_to_install", label: "Ready" },
+                    { id: "on_progress", label: "Progress" },
+                    { id: "completed", label: "Completed" },
+                    { id: "invoiced", label: "Invoiced" },
+                    { id: "cancelled", label: "Cancelled" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-active={statusFilter === opt.id}
+                    onClick={() => setStatusFilter(opt.id)}
+                    className="p-filter-pill cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                aria-label="Filter by workflow type"
+                value={workflowFilter}
+                onChange={(e) =>
+                  setWorkflowFilter(e.target.value as "all" | WorkflowType)
+                }
+                className="p-field-pill"
+                style={{ width: "auto", height: "30px", fontSize: "11px" }}
+              >
+                <option value="all">All Types</option>
+                {WORKFLOW_TYPES.map((wf) => (
+                  <option key={wf} value={wf}>
+                    {WORKFLOW_TYPE_LABELS[wf]}
+                  </option>
+                ))}
+              </select>
             </div>
             <span className="p-t11 p-muted tabular-nums">
               Showing {filteredMissions.length} of {scopedMissions.length} orders
@@ -1444,6 +1671,16 @@ export function OrderRequestsView({
                   0
                 );
                 const simMeta = orderMetaMap[mission.id];
+                const effectiveWorkflow: WorkflowType =
+                  simMeta?.workflowType ?? "project_survey";
+                const marginStatus: MarginApprovalStatus =
+                  simMeta?.marginApprovalStatus ?? "not_required";
+                const isMarginLocked =
+                  mission.status === "draft" &&
+                  (marginStatus === "pending_approval" ||
+                    marginStatus === "rejected");
+                const hasMarginPct =
+                  typeof simMeta?.estimatedMarginPct === "number";
                 const effectiveSphStatus =
                   mission.status !== "draft"
                     ? "po_received"
@@ -1454,6 +1691,65 @@ export function OrderRequestsView({
                   (l) => l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
                 );
 
+                // Single calm primary status per card (Dashboard-calm rule)
+                const primaryStatus = (() => {
+                  if (mission.status === "draft") {
+                    if (marginStatus === "pending_approval") {
+                      return {
+                        label: "Pending Margin Approval",
+                        toneClass: "p-tone-warn",
+                      };
+                    }
+                    if (marginStatus === "rejected") {
+                      return {
+                        label: "Margin Rejected",
+                        toneClass: "p-tone-danger",
+                      };
+                    }
+                    if (effectiveSphStatus === "sent") {
+                      return {
+                        label:
+                          (simMeta?.revisedCount ?? 0) > 0
+                            ? "Quotation Sent · Revised"
+                            : "Quotation Sent",
+                        toneClass: "p-tone-info",
+                      };
+                    }
+                    return {
+                      label:
+                        (simMeta?.revisedCount ?? 0) > 0
+                          ? "Draft · Revised"
+                          : "Draft",
+                      toneClass: "p-tone-muted",
+                    };
+                  }
+                  if (mission.status === "waiting_procurement") {
+                    return {
+                      label: "Waiting Procurement",
+                      toneClass: "p-tone-warn",
+                    };
+                  }
+                  if (mission.status === "ready_to_install") {
+                    return {
+                      label: "Ready to Install",
+                      toneClass: "p-tone-teal",
+                    };
+                  }
+                  if (mission.status === "on_progress") {
+                    return { label: "In Delivery", toneClass: "p-tone-info" };
+                  }
+                  if (mission.status === "completed") {
+                    return {
+                      label: "Completed · Ready to Invoice",
+                      toneClass: "p-tone-ok",
+                    };
+                  }
+                  if (mission.status === "invoiced") {
+                    return { label: "Invoiced", toneClass: "p-tone-violet" };
+                  }
+                  return { label: statusMeta.label, toneClass: "p-tone-muted" };
+                })();
+
                 return (
                   <article
                     key={mission.id}
@@ -1462,31 +1758,16 @@ export function OrderRequestsView({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                           <span className="p-t14 p-ink font-semibold tabular-nums">
                             {mission.missionNo}
                           </span>
-                          <span className={statusMeta.badgeClass}>
-                            {statusMeta.label}
+                          <span
+                            className={`p-status-text ${primaryStatus.toneClass}`}
+                          >
+                            <span className="p-status-dot" aria-hidden="true" />
+                            <span>{primaryStatus.label}</span>
                           </span>
-                          {(simMeta?.revisedCount ?? 0) > 0 &&
-                            mission.status === "draft" && (
-                              <span className="p-badge-warn">Revised</span>
-                            )}
-                          {mission.status !== "draft" &&
-                            mission.status !== "cancelled" && (
-                              <span
-                                className={
-                                  hasShortfall || mission.status === "waiting_procurement"
-                                    ? "p-badge-warn"
-                                    : "p-badge-ok"
-                                }
-                              >
-                                {hasShortfall || mission.status === "waiting_procurement"
-                                  ? "Shortage"
-                                  : "In Stock"}
-                              </span>
-                            )}
                           {mission.clientPoAttachmentName && (
                             <button
                               type="button"
@@ -1509,6 +1790,10 @@ export function OrderRequestsView({
                           ) : null}
                         </p>
                         <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                          <span className="p-charcoal font-medium">
+                            {WORKFLOW_TYPE_LABELS[effectiveWorkflow]}
+                          </span>
+                          <span>·</span>
                           <span className="inline-flex items-center gap-1">
                             <Tag size={11} aria-hidden="true" />
                             <span>{mission.clientPoNo}</span>
@@ -1518,15 +1803,7 @@ export function OrderRequestsView({
                           {simMeta?.sphNo && (
                             <>
                               <span>·</span>
-                              <span>
-                                {simMeta.sphNo} (
-                                {effectiveSphStatus === "draft"
-                                  ? "Draft"
-                                  : effectiveSphStatus === "sent"
-                                    ? "Sent"
-                                    : "PO Received"}
-                                )
-                              </span>
+                              <span>{simMeta.sphNo}</span>
                             </>
                           )}
                           {simMeta?.sjNo && (
@@ -1547,12 +1824,67 @@ export function OrderRequestsView({
                           {estTotal > 0 && (
                             <>
                               <span>·</span>
-                              <span className="p-ink font-medium">
+                              <span className="p-ink font-semibold">
                                 {formatIdr(estTotal)}
                               </span>
                             </>
                           )}
+                          {hasMarginPct && (
+                            <>
+                              <span>·</span>
+                              <span
+                                className="font-medium"
+                                style={{
+                                  color:
+                                    (simMeta?.estimatedMarginPct ?? 0) <
+                                    MIN_MARGIN_THRESHOLD_PCT
+                                      ? "var(--p-danger-text)"
+                                      : "var(--p-success-text)",
+                                }}
+                              >
+                                Margin{" "}
+                                {(simMeta?.estimatedMarginPct ?? 0).toFixed(1)}%
+                                {marginStatus === "approved"
+                                  ? " (Approved)"
+                                  : ""}
+                              </span>
+                            </>
+                          )}
+                          {mission.status !== "draft" &&
+                            mission.status !== "cancelled" && (
+                              <>
+                                <span>·</span>
+                                <span
+                                  className="font-medium"
+                                  style={{
+                                    color:
+                                      hasShortfall ||
+                                      mission.status === "waiting_procurement"
+                                        ? "var(--p-warning-text)"
+                                        : "var(--p-success-text)",
+                                  }}
+                                >
+                                  {hasShortfall ||
+                                  mission.status === "waiting_procurement"
+                                    ? "Shortage"
+                                    : "In Stock"}
+                                </span>
+                              </>
+                            )}
                         </p>
+                        {marginStatus === "rejected" &&
+                          simMeta?.marginRejectionNote && (
+                            <p
+                              className="p-t11 rounded-lg border px-2.5 py-1"
+                              style={{
+                                borderColor: "var(--p-danger-border)",
+                                backgroundColor: "var(--p-danger-soft)",
+                                color: "var(--p-danger-text)",
+                              }}
+                            >
+                              Margin rejected: {simMeta.marginRejectionNote}
+                            </p>
+                          )}
                       </div>
 
                       {/* Contextual Stage Action */}
@@ -1634,13 +1966,99 @@ export function OrderRequestsView({
                             <span>Preview BASP</span>
                           </button>
                         )}
+                        {isMarginLocked &&
+                          onApproveMargin &&
+                          (rejectingMissionId === mission.id ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={rejectReasonInput}
+                                onChange={(e) =>
+                                  setRejectReasonInput(e.target.value)
+                                }
+                                placeholder="Optional rejection note..."
+                                aria-label="Margin rejection reason"
+                                className="p-cell-pill"
+                                style={{ width: "170px", height: "28px" }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRejectMargin?.(
+                                    mission.id,
+                                    rejectReasonInput
+                                  );
+                                  setRejectingMissionId(null);
+                                  setRejectReasonInput("");
+                                }}
+                                className="p-btn-sm cursor-pointer font-semibold"
+                                style={{
+                                  borderColor: "var(--p-danger-border)",
+                                  backgroundColor: "var(--p-danger-soft)",
+                                  color: "var(--p-danger-text)",
+                                }}
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingMissionId(null);
+                                  setRejectReasonInput("");
+                                }}
+                                className="p-btn-sm cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onApproveMargin(mission.id)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--p-success-strong)",
+                                  color: "var(--p-surface)",
+                                }}
+                              >
+                                <Check size={12} weight="bold" aria-hidden="true" />
+                                <span>Approve Margin</span>
+                              </button>
+                              {marginStatus === "pending_approval" &&
+                                onRejectMargin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectingMissionId(mission.id);
+                                      setRejectReasonInput("");
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold"
+                                    style={{
+                                      borderColor: "var(--p-danger-border)",
+                                      backgroundColor: "var(--p-danger-soft)",
+                                      color: "var(--p-danger-text)",
+                                    }}
+                                  >
+                                    <X size={12} weight="bold" aria-hidden="true" />
+                                    <span>Reject</span>
+                                  </button>
+                                )}
+                            </>
+                          ))}
                         {mission.status === "draft" &&
                           effectiveSphStatus === "draft" &&
                           onSendSph && (
                             <button
                               type="button"
+                              disabled={isMarginLocked}
+                              title={
+                                isMarginLocked
+                                  ? "Requires manager margin approval (<20%)"
+                                  : undefined
+                              }
                               onClick={() => handleSendSphClick(mission)}
-                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5 disabled:cursor-not-allowed"
                             >
                               <ArrowRight size={12} weight="bold" aria-hidden="true" />
                               <span>Send Quotation</span>
@@ -1649,12 +2067,18 @@ export function OrderRequestsView({
                         {mission.status === "draft" && (
                           <button
                             type="button"
+                            disabled={isMarginLocked}
+                            title={
+                              isMarginLocked
+                                ? "Requires manager margin approval (<20%)"
+                                : undefined
+                            }
                             onClick={() =>
                               onReceiveClientPo
                                 ? handleConfirmReceiveClientPo(mission)
                                 : handleTakeExisting(mission)
                             }
-                            className="p-btn-save cursor-pointer"
+                            className="p-btn-save cursor-pointer disabled:cursor-not-allowed"
                           >
                             <Check size={14} weight="bold" aria-hidden="true" />
                             <span>Receive Client PO</span>

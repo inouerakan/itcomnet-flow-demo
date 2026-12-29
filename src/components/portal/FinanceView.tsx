@@ -20,6 +20,7 @@ import {
   buildBaspPreviewDoc,
   buildBastPreviewDoc,
   buildPoSupplierPreviewDoc,
+  buildReceiptPreviewDoc,
   buildSjPreviewDoc,
   type PreviewDocPayload,
 } from "./DocumentPreviewModal";
@@ -32,9 +33,14 @@ import {
   type SimulationOrderMetaMap,
 } from "@/lib/portal/b2b-simulation";
 import {
+  COST_CENTER_LABELS,
+  COST_CENTER_TYPES,
   MANUAL_CASH_IN_CATEGORIES,
   MANUAL_CASH_OUT_CATEGORIES,
+  getDefaultCostCenterForCategory,
   manualCashflowDraftSchema,
+  resolveManualCostCenter,
+  type CostCenterType,
   type ManualCashflowDraft,
   type ManualCashflowEntry,
   type ManualCashflowType,
@@ -44,6 +50,8 @@ import {
   buildCashInReceiptsLedger,
   buildUnifiedCashOutLedger,
   computeFinanceOverview,
+  getDueStatus,
+  resolveInvoiceDueDate,
   type CashInSettlementKind,
   type CashOutLedgerKind,
 } from "@/lib/portal/finance";
@@ -71,6 +79,7 @@ interface FinanceViewProps {
   clientOverrides?: ClientOverrideMap;
   manualEntries?: ManualCashflowEntry[];
   viewMode?: "operations" | "overview";
+  initialPanel?: "cash-in" | "cash-out" | "order-queue";
   hideCharts?: boolean;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
@@ -95,6 +104,7 @@ export function FinanceView({
   clientOverrides = {},
   manualEntries = [],
   viewMode = "operations",
+  initialPanel,
   hideCharts = false,
   periodScope: controlledPeriodScope,
   onSelectInvoice,
@@ -117,7 +127,10 @@ export function FinanceView({
 
   const [activePanel, setActivePanel] = useState<
     "cash-in" | "cash-out" | "order-queue"
-  >(financeQueueMissions.length > 0 ? "order-queue" : "cash-in");
+  >(
+    initialPanel ??
+      (financeQueueMissions.length > 0 ? "order-queue" : "cash-in")
+  );
   const [previewDoc, setPreviewDoc] = useState<PreviewDocPayload | null>(null);
 
   // Cash In filters (defaults to received funds only)
@@ -128,6 +141,9 @@ export function FinanceView({
   // Cash Out filters
   const [cashOutQuery, setCashOutQuery] = useState("");
   const [cashOutFilter, setCashOutFilter] = useState<CashOutSourceFilter>("all");
+  const [cashOutCostCenter, setCashOutCostCenter] = useState<
+    "all" | CostCenterType
+  >("all");
 
   // Manual Cashflow Modal State
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -135,20 +151,23 @@ export function FinanceView({
   const [mcfType, setMcfType] = useState<ManualCashflowType>("in");
   const [mcfDate, setMcfDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [mcfCategory, setMcfCategory] = useState<string>(MANUAL_CASH_IN_CATEGORIES[0]);
+  const [mcfCostCenter, setMcfCostCenter] =
+    useState<CostCenterType>("office_opex");
   const [mcfDescription, setMcfDescription] = useState("");
   const [mcfAmount, setMcfAmount] = useState<number>(0);
   const [mcfReferenceNo, setMcfReferenceNo] = useState("");
   const [mcfError, setMcfError] = useState<string | null>(null);
 
   function openAddManualModal(type: ManualCashflowType) {
+    const defaultCat =
+      type === "in"
+        ? MANUAL_CASH_IN_CATEGORIES[0]
+        : MANUAL_CASH_OUT_CATEGORIES[0];
     setEditingManualId(null);
     setMcfType(type);
     setMcfDate(new Date().toISOString().slice(0, 10));
-    setMcfCategory(
-      type === "in"
-        ? MANUAL_CASH_IN_CATEGORIES[0]
-        : MANUAL_CASH_OUT_CATEGORIES[0]
-    );
+    setMcfCategory(defaultCat);
+    setMcfCostCenter(getDefaultCostCenterForCategory(defaultCat));
     setMcfDescription("");
     setMcfAmount(0);
     setMcfReferenceNo("");
@@ -163,6 +182,7 @@ export function FinanceView({
     setMcfType(target.type);
     setMcfDate(target.date);
     setMcfCategory(target.category);
+    setMcfCostCenter(resolveManualCostCenter(target));
     setMcfDescription(target.description);
     setMcfAmount(target.amount);
     setMcfReferenceNo(target.referenceNo ?? "");
@@ -179,6 +199,7 @@ export function FinanceView({
       description: mcfDescription,
       amount: mcfAmount,
       referenceNo: mcfReferenceNo,
+      costCenter: mcfType === "out" ? mcfCostCenter : undefined,
     });
     if (!parsed.success) {
       setMcfError(
@@ -196,8 +217,15 @@ export function FinanceView({
   }
 
   const overview = useMemo(
-    () => computeFinanceOverview(data, purchaseOrders, periodScope, manualEntries),
-    [data, purchaseOrders, periodScope, manualEntries]
+    () =>
+      computeFinanceOverview(
+        data,
+        purchaseOrders,
+        periodScope,
+        manualEntries,
+        missions
+      ),
+    [data, purchaseOrders, periodScope, manualEntries, missions]
   );
 
   const cashInLedger = useMemo(
@@ -265,6 +293,12 @@ export function FinanceView({
       } else if (cashOutFilter !== "all" && entry.kind !== cashOutFilter) {
         return false;
       }
+      if (
+        cashOutCostCenter !== "all" &&
+        entry.costCenter !== cashOutCostCenter
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         entry.reference.toLowerCase().includes(q) ||
@@ -274,7 +308,7 @@ export function FinanceView({
         entry.pic.toLowerCase().includes(q)
       );
     });
-  }, [cashOutLedger, periodScope, cashOutFilter, cashOutQuery]);
+  }, [cashOutLedger, periodScope, cashOutFilter, cashOutCostCenter, cashOutQuery]);
 
   // Streamlined 6-column layout for Cash In (with Source & Actions)
   const {
@@ -445,6 +479,30 @@ export function FinanceView({
             <div
               className="p-filter-group"
               role="group"
+              aria-label="Filter Cash Out cost center"
+            >
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "project_cogs", label: "Project COGS" },
+                  { id: "office_opex", label: "Office Opex" },
+                ] as const
+              ).map((cc) => (
+                <button
+                  key={cc.id}
+                  type="button"
+                  data-active={cashOutCostCenter === cc.id}
+                  onClick={() => setCashOutCostCenter(cc.id)}
+                  className="p-filter-pill cursor-pointer"
+                >
+                  {cc.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="p-filter-group"
+              role="group"
               aria-label="Filter Cash Out source"
             >
               {(
@@ -514,25 +572,21 @@ export function FinanceView({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <span className="p-t14 p-ink font-semibold tabular-nums">
                           {mission.missionNo}
                         </span>
-                        {flow.isFinished ? (
-                          <span className="p-badge-ok">COMPLETED</span>
-                        ) : (
-                          <span className="p-badge-muted">
-                            {flow.currentStepLabel}
-                          </span>
-                        )}
                         <span
-                          className={
-                            flow.step13Required ? "p-badge-warn" : "p-badge-ok"
-                          }
+                          className={`p-status-text ${
+                            flow.isFinished ? "p-tone-ok" : "p-tone-info"
+                          }`}
                         >
-                          {flow.step13Required
-                            ? "Supplier PO Attached"
-                            : "In Stock"}
+                          <span className="p-status-dot" aria-hidden="true" />
+                          <span>
+                            {flow.isFinished
+                              ? "Completed"
+                              : flow.currentStepLabel}
+                          </span>
                         </span>
                       </div>
 
@@ -546,6 +600,19 @@ export function FinanceView({
                         ) : null}
                       </p>
                       <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                        <span
+                          className="font-medium"
+                          style={{
+                            color: flow.step13Required
+                              ? "var(--p-warning-text)"
+                              : "var(--p-success-text)",
+                          }}
+                        >
+                          {flow.step13Required
+                            ? "Supplier PO Attached"
+                            : "In Stock"}
+                        </span>
+                        <span>·</span>
                         <span>Client PO: {mission.clientPoNo}</span>
                         {simMeta?.sjNo && (
                           <>
@@ -685,16 +752,36 @@ export function FinanceView({
                         )}
 
                       {/* Step 12: Record Client Payment */}
-                      {flow.linkedInvoice && !flow.clientInvoicePaid && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectInvoice(flow.linkedInvoice!)}
-                          className="p-btn-save cursor-pointer"
-                        >
-                          <span>Step 12: Record Client Payment</span>
-                          <ArrowUpRight size={13} aria-hidden="true" />
-                        </button>
-                      )}
+                      {flow.linkedInvoice && !flow.clientInvoicePaid && (() => {
+                        const invDue = getDueStatus(
+                          resolveInvoiceDueDate(flow.linkedInvoice!),
+                          false
+                        );
+                        return (
+                          <div className="inline-flex flex-wrap items-center gap-2">
+                            {invDue === "overdue" && (
+                              <span className="p-status-text p-tone-danger">
+                                <span className="p-status-dot" aria-hidden="true" />
+                                <span>Overdue</span>
+                              </span>
+                            )}
+                            {invDue === "due_soon" && (
+                              <span className="p-status-text p-tone-warn">
+                                <span className="p-status-dot" aria-hidden="true" />
+                                <span>Due Soon</span>
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectInvoice(flow.linkedInvoice!)}
+                              className="p-btn-save cursor-pointer"
+                            >
+                              <span>Step 12: Record Client Payment</span>
+                              <ArrowUpRight size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                       {flow.linkedInvoice && flow.clientInvoicePaid && (
                         <button
@@ -706,6 +793,38 @@ export function FinanceView({
                           <span>Invoice Paid ({flow.linkedInvoice.invNo})</span>
                         </button>
                       )}
+                      {flow.linkedInvoice &&
+                        flow.linkedInvoice.totalDiterima > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc(
+                                buildReceiptPreviewDoc({
+                                  invoiceNo: flow.linkedInvoice!.invNo,
+                                  paymentDate:
+                                    flow.linkedInvoice!.invDate ||
+                                    new Date().toISOString().slice(0, 10),
+                                  clientName: flow.linkedInvoice!.clientName,
+                                  clientAddress: resolvedClient.address,
+                                  projectName:
+                                    flow.linkedInvoice!.projectName ||
+                                    mission.projectName,
+                                  clientPoNo: mission.clientPoNo,
+                                  amountReceived:
+                                    flow.linkedInvoice!.totalDiterima,
+                                  totalBilled:
+                                    flow.linkedInvoice!.totalPiutang > 0
+                                      ? flow.linkedInvoice!.totalPiutang
+                                      : flow.linkedInvoice!.nettSales,
+                                })
+                              )
+                            }
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                          >
+                            <Receipt size={13} aria-hidden="true" />
+                            <span>Preview Receipt</span>
+                          </button>
+                        )}
                     </div>
                   </div>
 
@@ -722,38 +841,71 @@ export function FinanceView({
                         Step 13 — Supplier Bill:
                       </span>
                       {!flow.step13Required ? (
-                        <span className="p-badge-muted">
-                          Not Required (In Stock)
+                        <span className="p-status-text p-tone-muted">
+                          <span className="p-status-dot" aria-hidden="true" />
+                          <span>Not Required (In Stock)</span>
                         </span>
                       ) : flow.allSupplierPosPaid ? (
-                        <span className="p-badge-ok">
-                          Paid ({flow.linkedSupplierPos.length} Supplier PO)
+                        <span className="p-status-text p-tone-ok">
+                          <span className="p-status-dot" aria-hidden="true" />
+                          <span>
+                            Paid ({flow.linkedSupplierPos.length} Supplier PO)
+                          </span>
                         </span>
                       ) : (
-                        <span className="p-badge-warn">
-                          Active — Unpaid
+                        <span className="p-status-text p-tone-warn">
+                          <span className="p-status-dot" aria-hidden="true" />
+                          <span>Active — Unpaid</span>
                         </span>
                       )}
                     </div>
 
                     {flow.step13Required && (
                       <div className="flex flex-wrap items-center gap-2">
-                        {flow.linkedSupplierPos.map((po) => (
-                          <button
-                            key={po.id}
-                            type="button"
-                            onClick={() => onTogglePurchasePaid(po.id)}
-                            className={
-                              po.paymentStatus === "paid"
-                                ? "p-btn-sm cursor-pointer"
-                                : "p-btn-save cursor-pointer"
-                            }
-                          >
-                            {po.paymentStatus === "paid"
-                              ? `${po.poNo} (Paid)`
-                              : `Pay ${po.poNo} (${formatIdr(po.grandTotal)})`}
-                          </button>
-                        ))}
+                        {flow.linkedSupplierPos.map((po) => {
+                          const apDue = getDueStatus(
+                            po.dueDate,
+                            po.paymentStatus === "paid"
+                          );
+                          return (
+                            <div
+                              key={po.id}
+                              className="inline-flex items-center gap-2"
+                            >
+                              {apDue === "overdue" && (
+                                <span className="p-status-text p-tone-danger text-[11px]">
+                                  <span
+                                    className="p-status-dot"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Overdue</span>
+                                </span>
+                              )}
+                              {apDue === "due_soon" && (
+                                <span className="p-status-text p-tone-warn text-[11px]">
+                                  <span
+                                    className="p-status-dot"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Due Soon</span>
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onTogglePurchasePaid(po.id)}
+                                className={
+                                  po.paymentStatus === "paid"
+                                    ? "p-btn-sm cursor-pointer"
+                                    : "p-btn-save cursor-pointer"
+                                }
+                              >
+                                {po.paymentStatus === "paid"
+                                  ? `${po.poNo} (Paid)`
+                                  : `Pay ${po.poNo} (${formatIdr(po.grandTotal)})`}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -895,24 +1047,25 @@ export function FinanceView({
                             {entry.projectContext}
                           </p>
                         </td>
-                        <td className="px-3.5 py-2.5 text-center">
-                          <span
-                            className={
-                              isManual ? "p-chip" : "p-badge-muted"
-                            }
-                          >
-                            {isManual ? "Manual" : "Project / PO"}
-                          </span>
+                        <td className="p-t11 p-muted px-3.5 py-2.5 text-center font-medium">
+                          {isManual ? "Manual" : "Project / PO"}
                         </td>
                         <td className="px-3.5 py-2.5 text-center">
                           {entry.settlementKind === "settled" ? (
-                            <span className="p-badge-ok">Settled</span>
+                            <span className="p-status-text p-tone-ok">
+                              <span className="p-status-dot" aria-hidden="true" />
+                              <span>Settled</span>
+                            </span>
                           ) : entry.settlementKind === "partial" ? (
-                            <span className="p-chip tabular-nums">
-                              Partial · {entry.collectionPercent}%
+                            <span className="p-status-text p-tone-info tabular-nums">
+                              <span className="p-status-dot" aria-hidden="true" />
+                              <span>Partial · {entry.collectionPercent}%</span>
                             </span>
                           ) : (
-                            <span className="p-badge-warn">Unpaid (Rp 0)</span>
+                            <span className="p-status-text p-tone-warn">
+                              <span className="p-status-dot" aria-hidden="true" />
+                              <span>Unpaid</span>
+                            </span>
                           )}
                         </td>
                         <td
@@ -1104,16 +1257,24 @@ export function FinanceView({
                         </p>
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="p-chip">{entry.category}</span>
-                          <span
-                            className={
-                              entry.source === "manual"
-                                ? "p-pill-tag"
-                                : "p-badge-muted"
-                            }
-                          >
-                            {entry.source === "manual" ? "Manual" : "Project / PO"}
+                        <div className="flex flex-col items-start gap-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`p-status-text text-[11px] ${
+                                entry.costCenter === "project_cogs"
+                                  ? "p-tone-info"
+                                  : "p-tone-warn"
+                              }`}
+                            >
+                              <span className="p-status-dot" aria-hidden="true" />
+                              <span>{COST_CENTER_LABELS[entry.costCenter]}</span>
+                            </span>
+                            {entry.source === "manual" && (
+                              <span className="p-t10 p-muted">· Manual</span>
+                            )}
+                          </div>
+                          <span className="p-t10 p-muted truncate">
+                            {entry.category}
                           </span>
                         </div>
                       </td>
@@ -1222,7 +1383,7 @@ export function FinanceView({
                 : "Add Manual Cash Out"
           }
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: "rgba(29, 28, 26, 0.45)" }}
+          style={{ backgroundColor: "var(--p-backdrop)" }}
           onClick={() => setManualModalOpen(false)}
         >
           <form
@@ -1296,7 +1457,15 @@ export function FinanceView({
                 <select
                   id="mcf-category"
                   value={mcfCategory}
-                  onChange={(e) => setMcfCategory(e.target.value)}
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setMcfCategory(nextCat);
+                    if (mcfType === "out") {
+                      setMcfCostCenter(
+                        getDefaultCostCenterForCategory(nextCat)
+                      );
+                    }
+                  }}
                   className="p-field-pill"
                 >
                   {(mcfType === "in"
@@ -1310,6 +1479,33 @@ export function FinanceView({
                 </select>
               </div>
             </div>
+
+            {mcfType === "out" && (
+              <div>
+                <label
+                  htmlFor="mcf-cost-center"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Cost Center
+                </label>
+                <select
+                  id="mcf-cost-center"
+                  value={mcfCostCenter}
+                  onChange={(e) =>
+                    setMcfCostCenter(e.target.value as CostCenterType)
+                  }
+                  className="p-field-pill"
+                >
+                  {COST_CENTER_TYPES.map((cc) => (
+                    <option key={cc} value={cc}>
+                      {cc === "project_cogs"
+                        ? "Direct Project COGS"
+                        : "Office Overhead (Opex)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label

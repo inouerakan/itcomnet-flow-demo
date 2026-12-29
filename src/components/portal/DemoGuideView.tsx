@@ -30,9 +30,9 @@ const ROLE_CARDS = [
     buttonLabel: "Open Sales",
     Icon: ChartBar,
     steps: [
-      "Step 1 — Add or select Prospects & Clients (including Address and Regular vs Contract type).",
-      "Step 2 — Draft Quotation: picking an inventory item auto-fills Default Sell Price & shows COGS.",
-      "Step 3 — Edit Draft or Sent quotations freely (Revised badge added), preview PDF, and click Send Quotation.",
+      "Step 1 — Add or select Prospects & Clients (Address & Regular vs Contract type).",
+      "Step 2 — Draft Quotation: tag Workflow Type (Project w/ Survey, Direct Retail, Blanket Contract) & review Live Margin Calculator (auto-fills COGS & Default Sell Price).",
+      "Step 3 — Margin <20% locks Send Quotation until approved via Approve Margin / Reject. Revised quotes gain a Revised badge.",
       "Step 4 — Click Receive Client PO to hand the order off to Procurement & Warehouse.",
     ],
   },
@@ -45,9 +45,9 @@ const ROLE_CARDS = [
     Icon: ShoppingCartSimple,
     steps: [
       "Step 5 — Review incoming Client POs in Order Fulfillment and check warehouse stock.",
-      "Step 6 — If Shortage: issue Supplier PO from Draft Requests (auto-fills last Buy Unit Price).",
-      "Step 7 — Confirm goods arrival (partial or full) in PO Supplier Tracking & check QC OK.",
-      "Step 8 — Assign courier/PIC and click Prepare & Issue DO (SJ).",
+      "Step 6 — Shortage or Low Stock Restock PRs enter Draft Requests for quick Approve / Reject before issuing a Supplier PO.",
+      "Step 7 — Confirm partial/full arrival (with optional SN/MAC entry) & QC OK; Overview tracks Vendor SLA On-Time Delivery Rate.",
+      "Step 8 — Assign courier/PIC & click Prepare & Issue DO (SJ) with prefilled SN/MAC.",
       "Step 9 — Choose BAST, BASP, or Both (auto-detected), then click Deliver & Mark Completed.",
     ],
   },
@@ -61,9 +61,9 @@ const ROLE_CARDS = [
     steps: [
       "Step 10 — Open Order Queue, inspect DO/BAST/BASP/PO, and click Confirm Completion.",
       "Step 11 — Click Issue Invoice (client, address, reserved stock & prices pre-filled).",
-      "Step 12 — Open Invoices and record client payment (or issue direct invoices for Contract clients).",
-      "Step 13 — Pay Supplier Bill (active ONLY when a Supplier PO exists; skipped if In Stock).",
-      "COMPLETED — Order settles & flows into Cash In / Cash Out alongside manual cashflow entries.",
+      "Step 12 — Open Invoices to record payments, view Overdue / Due Soon alerts, and preview A4 Payment Receipt (Kwitansi).",
+      "Step 13 — Pay Supplier Bill (AP due alerts visible; skipped automatically if In Stock).",
+      "COMPLETED — Track Project COGS vs. Office Opex and non-ledger Tax Summary (PPN / PPh 23) in Finance → Overview.",
     ],
   },
 ] as const;
@@ -145,7 +145,7 @@ export function DemoGuideView({
                       <span
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
                         style={{
-                          borderColor: "var(--p-accent-soft)",
+                          borderColor: "var(--p-accent-border)",
                           backgroundColor: "var(--p-accent-wash)",
                         }}
                       >
@@ -180,7 +180,7 @@ export function DemoGuideView({
                         <span
                           className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
                           style={{
-                            backgroundColor: "var(--p-accent-soft)",
+                            backgroundColor: "var(--p-accent-soft-strong)",
                             color: "var(--p-accent-hover)",
                           }}
                         >
@@ -271,7 +271,7 @@ export function DemoGuideView({
       </div>
 
       {/* New Capabilities Highlights */}
-      <section className="p-card grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+      <section className="p-card grid grid-cols-1 gap-4 p-4 md:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-1">
           <div className="flex items-center gap-1.5">
             <Package
@@ -280,14 +280,14 @@ export function DemoGuideView({
               aria-hidden="true"
             />
             <p className="p-t13 p-ink font-semibold">
-              Default Sell Price &amp; Currency Formatting
+              4 Warehouses, Low Stock &amp; SN/MAC
             </p>
           </div>
           <p className="p-t12 p-charcoal leading-relaxed">
-            Edit Default Sell Price inline in{" "}
-            <strong>Inventory / Warehouse</strong> or on a Supplier PO. Picking
-            an item auto-fills prices across Quotation &amp; Invoice forms with
-            live dot-thousand formatting (<code>1.500.000</code>).
+            Transfer stock across <strong>Main</strong>, <strong>Retail</strong>,{" "}
+            <strong>Project</strong>, and <strong>Mobile Tech</strong>, trigger{" "}
+            <strong>Request Restock</strong> on Low Stock items, and attach
+            optional SN/MAC tags printed on DO (SJ) &amp; BAST.
           </p>
         </div>
 
@@ -299,15 +299,31 @@ export function DemoGuideView({
               aria-hidden="true"
             />
             <p className="p-t13 p-ink font-semibold">
-              Contract Clients &amp; Handover Docs
+              Margin Gate &amp; Payment Receipt
             </p>
           </div>
           <p className="p-t12 p-charcoal leading-relaxed">
-            <strong>Contract</strong> clients (such as{" "}
-            <em>INDONESIA COMNET PLUS, PT</em> and{" "}
-            <em>PT Nusantara Fiber Mandiri</em>) support{" "}
-            <strong>+ Create Invoice</strong> directly without Quotation. BAST
-            &amp; BASP certificates auto-generate at Step 9.
+            Live Margin Calculator flags quotations under <strong>20%</strong>{" "}
+            for manager approval. Paid or partial invoices include a printable
+            A4 <strong>Payment Receipt (Kwitansi)</strong>.
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <GitBranch
+              size={15}
+              style={{ color: "var(--p-accent)" }}
+              aria-hidden="true"
+            />
+            <p className="p-t13 p-ink font-semibold">
+              Global Search (⌘K) &amp; Activity Feed
+            </p>
+          </div>
+          <p className="p-t12 p-charcoal leading-relaxed">
+            Press <strong>Cmd/Ctrl + K</strong> anywhere to search Quotations,
+            POs, Invoices, Clients, or SN/MAC. Review cross-module activity in{" "}
+            <strong>Dashboard → Recent Operations</strong>.
           </p>
         </div>
 
@@ -319,15 +335,13 @@ export function DemoGuideView({
               aria-hidden="true"
             />
             <p className="p-t13 p-ink font-semibold">
-              Manual Cash In &amp; Cash Out
+              Project COGS vs. Opex &amp; Tax Summary
             </p>
           </div>
           <p className="p-t12 p-charcoal leading-relaxed">
-            Finance includes <strong>+ Add Cash In</strong> and{" "}
-            <strong>+ Add Cash Out</strong> forms (preset operational
-            categories) merged directly into totals with{" "}
-            <strong>Manual</strong> vs <strong>Project / PO</strong> source
-            badges.
+            Supplier POs auto-tag <strong>Project COGS</strong> while manual
+            expenses separate <strong>Office Opex</strong>, paired with AR/AP{" "}
+            <strong>Overdue</strong> alerts and estimated PPN / PPh 23 tracking.
           </p>
         </div>
       </section>

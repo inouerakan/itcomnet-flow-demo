@@ -102,6 +102,7 @@ import {
   generateSphNo,
   getB2bRoleServerSnapshot,
   getB2bRoleSnapshot,
+  approveOrderMargin,
   getClientOverridesServerSnapshot,
   getClientOverridesSnapshot,
   getOrderMetaServerSnapshot,
@@ -112,6 +113,7 @@ import {
   inferHandoverDocType,
   persistB2bRole,
   promoteProspectToClient,
+  rejectOrderMargin,
   resetB2bSimulationDemoData,
   resolveClientMeta,
   seedB2bSimulationDemoData,
@@ -154,6 +156,11 @@ import {
 import { ChartFullscreenWorkspace } from "./ExpandableChartCard";
 import { DemoGuideView } from "./DemoGuideView";
 import { FinanceView } from "./FinanceView";
+import { GlobalSearchBar, type GlobalSearchResult } from "./GlobalSearchBar";
+import {
+  RecentOperationsCard,
+  type RecentOpTarget,
+} from "./RecentOperationsCard";
 import {
   EmployeesGridView,
   OvertimeRequestsTableView,
@@ -664,6 +671,13 @@ export function PortalDashboard() {
     address?: string;
   } | null>(null);
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState("");
+  const [deepLink, setDeepLink] = useState<{
+    seq: number;
+    tab: "order-requests" | "purchasing" | "inventory" | "finance";
+    query?: string;
+    purchasingSubTab?: "new" | "requests" | "fulfillment" | "history" | "overview";
+    financePanel?: "cash-in" | "cash-out" | "order-queue";
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(
     subscribeSidebarStorage,
@@ -982,11 +996,99 @@ export function PortalDashboard() {
     setPreselectedMissionOrder(null);
     setInitialInvoiceClientPreset(null);
     setInvoiceSearchQuery("");
+    setDeepLink(null);
     if (tab === "dashboard") {
       setCategory("ALL");
       setPeriodScope(DEFAULT_PERIOD_SCOPE);
     }
     setMobileMenuOpen(false);
+  }
+
+  function handleGlobalSearchSelect(result: GlobalSearchResult) {
+    setSelectedSalesDetail(null);
+    setSelectedEmployee(null);
+    setMobileMenuOpen(false);
+
+    if (result.kind === "invoice") {
+      setSelectedInvoice(result.invoice);
+      setActiveTab("invoices");
+      return;
+    }
+
+    setSelectedInvoice(null);
+    if (result.kind === "order") {
+      persistB2bRole("sales");
+      setDeepLink((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        tab: "order-requests",
+        query: result.query,
+      }));
+      setActiveTab("order-requests");
+      return;
+    }
+
+    if (result.kind === "po") {
+      persistB2bRole("procurement");
+      setDeepLink((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        tab: "purchasing",
+        query: result.order.isDraftRequest ? "" : result.query,
+        purchasingSubTab: result.order.isDraftRequest ? "requests" : "history",
+      }));
+      setActiveTab("purchasing");
+      return;
+    }
+
+    setDeepLink((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      tab: "inventory",
+      query: result.query,
+    }));
+    setActiveTab("inventory");
+  }
+
+  function handleOpenRecentOp(target: RecentOpTarget) {
+    setSelectedSalesDetail(null);
+    setSelectedEmployee(null);
+    setMobileMenuOpen(false);
+
+    if (target.kind === "invoice") {
+      setSelectedInvoice(target.invoice);
+      setActiveTab("invoices");
+      return;
+    }
+
+    setSelectedInvoice(null);
+    if (target.kind === "order") {
+      persistB2bRole("sales");
+      setDeepLink((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        tab: "order-requests",
+        query: target.mission.missionNo,
+      }));
+      setActiveTab("order-requests");
+      return;
+    }
+
+    if (target.kind === "po") {
+      persistB2bRole("procurement");
+      setDeepLink((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        tab: "purchasing",
+        query: target.order.isDraftRequest ? "" : target.order.poNo,
+        purchasingSubTab: target.order.isDraftRequest ? "requests" : "history",
+      }));
+      setActiveTab("purchasing");
+      return;
+    }
+
+    persistB2bRole("finance");
+    setDeepLink((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      tab: "finance",
+      financePanel: target.entry.type === "in" ? "cash-in" : "cash-out",
+    }));
+    setActiveTab("finance");
   }
 
   function handleOpenInvoicesForSales(salesName: string) {
@@ -1011,7 +1113,9 @@ export function PortalDashboard() {
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-            <BrandLogo eager showName={false} />
+            <span className="p-sidebar-brand-mark">
+              <BrandLogo eager showName={false} />
+            </span>
             <AnimatePresence initial={false}>
               {!isCollapsed && (
                 <m.span
@@ -1020,7 +1124,7 @@ export function PortalDashboard() {
                   animate={{ opacity: 1, width: "auto" }}
                   exit={{ opacity: 0, width: 0 }}
                   transition={LABEL_TRANSITION}
-                  className="p-t18 p-ink overflow-hidden whitespace-nowrap font-bold tracking-tight"
+                  className="p-t18 p-sidebar-brand-title overflow-hidden whitespace-nowrap font-bold tracking-tight"
                 >
                   IT-Com
                 </m.span>
@@ -1078,7 +1182,7 @@ export function PortalDashboard() {
                     animate={{ opacity: 1, height: "auto" }}
                     exit={{ opacity: 0, height: 0 }}
                     transition={LABEL_TRANSITION}
-                    className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                    className="p-t11 p-sidebar-group-label overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
                   >
                     Modules
                   </m.p>
@@ -1131,10 +1235,7 @@ export function PortalDashboard() {
                           <Icon
                             size={18}
                             weight={isActive ? "fill" : "regular"}
-                            className="shrink-0"
-                            style={{
-                              color: isActive ? "var(--p-accent)" : "var(--p-muted)",
-                            }}
+                            className="p-nav-icon shrink-0"
                             aria-hidden="true"
                           />
                           <AnimatePresence initial={false}>
@@ -1160,7 +1261,7 @@ export function PortalDashboard() {
                               animate={{ opacity: 1, scale: 1 }}
                               exit={{ opacity: 0, scale: 0.85 }}
                               transition={LABEL_TRANSITION}
-                              className="p-chip shrink-0 tabular-nums"
+                              className="p-nav-badge shrink-0 tabular-nums"
                             >
                               {badge}
                             </m.span>
@@ -1183,7 +1284,7 @@ export function PortalDashboard() {
                     animate={{ opacity: 1, height: "auto" }}
                     exit={{ opacity: 0, height: 0 }}
                     transition={LABEL_TRANSITION}
-                    className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                    className="p-t11 p-sidebar-group-label overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
                   >
                     Role Flow
                   </m.p>
@@ -1246,10 +1347,7 @@ export function PortalDashboard() {
                           <Icon
                             size={18}
                             weight={isActive ? "fill" : "regular"}
-                            className="shrink-0"
-                            style={{
-                              color: isActive ? "var(--p-accent)" : "var(--p-muted)",
-                            }}
+                            className="p-nav-icon shrink-0"
                             aria-hidden="true"
                           />
                           <AnimatePresence initial={false}>
@@ -1275,7 +1373,7 @@ export function PortalDashboard() {
                               animate={{ opacity: 1, scale: 1 }}
                               exit={{ opacity: 0, scale: 0.85 }}
                               transition={LABEL_TRANSITION}
-                              className="p-chip shrink-0 tabular-nums"
+                              className="p-nav-badge shrink-0 tabular-nums"
                             >
                               {badge}
                             </m.span>
@@ -1299,7 +1397,7 @@ export function PortalDashboard() {
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
                   transition={LABEL_TRANSITION}
-                  className="p-t11 p-muted overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
+                  className="p-t11 p-sidebar-group-label overflow-hidden px-3 pb-2 font-medium whitespace-nowrap"
                 >
                   Other
                 </m.p>
@@ -1337,13 +1435,7 @@ export function PortalDashboard() {
                     <BookOpen
                       size={18}
                       weight={activeTab === "guide" ? "fill" : "regular"}
-                      className="shrink-0"
-                      style={{
-                        color:
-                          activeTab === "guide"
-                            ? "var(--p-accent)"
-                            : "var(--p-muted)",
-                      }}
+                      className="p-nav-icon shrink-0"
                       aria-hidden="true"
                     />
                     <AnimatePresence initial={false}>
@@ -1392,13 +1484,7 @@ export function PortalDashboard() {
                     <User
                       size={18}
                       weight={activeTab === "account" ? "fill" : "regular"}
-                      className="shrink-0"
-                      style={{
-                        color:
-                          activeTab === "account"
-                            ? "var(--p-accent)"
-                            : "var(--p-muted)",
-                      }}
+                      className="p-nav-icon shrink-0"
                       aria-hidden="true"
                     />
                     <AnimatePresence initial={false}>
@@ -1449,13 +1535,7 @@ export function PortalDashboard() {
                     <SlidersHorizontal
                       size={18}
                       weight={activeTab === "master-admin" ? "fill" : "regular"}
-                      className="shrink-0"
-                      style={{
-                        color:
-                          activeTab === "master-admin"
-                            ? "var(--p-accent)"
-                            : "var(--p-muted)",
-                      }}
+                      className="p-nav-icon shrink-0"
                       aria-hidden="true"
                     />
                     <AnimatePresence initial={false}>
@@ -1494,8 +1574,7 @@ export function PortalDashboard() {
                   <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                     <ArrowSquareOut
                       size={18}
-                      className="shrink-0"
-                      style={{ color: "var(--p-muted)" }}
+                      className="p-nav-icon shrink-0"
                       aria-hidden="true"
                     />
                     <AnimatePresence initial={false}>
@@ -1532,8 +1611,7 @@ export function PortalDashboard() {
                   <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
                     <SignOut
                       size={18}
-                      className="shrink-0"
-                      style={{ color: "var(--p-muted)" }}
+                      className="p-nav-icon shrink-0"
                       aria-hidden="true"
                     />
                     <AnimatePresence initial={false}>
@@ -1658,7 +1736,7 @@ export function PortalDashboard() {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2 }}
                 className="fixed inset-0"
-                style={{ backgroundColor: "rgba(17, 24, 39, 0.35)" }}
+                style={{ backgroundColor: "var(--p-backdrop)" }}
                 onClick={() => setMobileMenuOpen(false)}
                 aria-hidden="true"
               />
@@ -1748,7 +1826,16 @@ export function PortalDashboard() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex w-full flex-wrap items-center justify-end gap-2.5 lg:w-auto">
+                <GlobalSearchBar
+                  missions={missionOrders}
+                  orderMetaMap={orderMetaMap}
+                  purchaseOrders={purchaseOrders}
+                  invoices={data.invoices}
+                  inventoryLots={inventoryLots}
+                  onSelectResult={handleGlobalSearchSelect}
+                />
+
                 <button
                   type="button"
                   onClick={handleLoadOrResetDemo}
@@ -2348,15 +2435,40 @@ export function PortalDashboard() {
                             </div>
                           </section>
                         </div>
+
+                        {/* Row 3: Cross-module Recent Operations & Activity */}
+                        <RecentOperationsCard
+                          missions={missionOrders}
+                          orderMetaMap={orderMetaMap}
+                          purchaseOrders={purchaseOrders}
+                          invoices={data.invoices}
+                          manualEntries={manualCashflowEntries}
+                          onOpenTarget={handleOpenRecentOp}
+                        />
                       </>
                     )}
 
                     {activeTab === "purchasing" && (
                       <PurchasingView
+                        key={
+                          deepLink?.tab === "purchasing"
+                            ? `purchasing-dl-${deepLink.seq}`
+                            : "purchasing"
+                        }
                         orders={purchaseOrders}
                         lots={inventoryLots}
                         missions={missionOrders}
                         orderMetaMap={orderMetaMap}
+                        initialSubTab={
+                          deepLink?.tab === "purchasing"
+                            ? deepLink.purchasingSubTab
+                            : undefined
+                        }
+                        initialHistoryQuery={
+                          deepLink?.tab === "purchasing"
+                            ? deepLink.query
+                            : undefined
+                        }
                         prospects={prospects}
                         clientOverrides={clientOverrides}
                         periodScope={periodScope}
@@ -2370,8 +2482,16 @@ export function PortalDashboard() {
                             submittedDraft
                           )
                         }
-                        onConfirmPurchaseArrival={(poId, deltaMap) =>
-                          confirmPurchaseArrivalInStore(poId, deltaMap)
+                        onConfirmPurchaseArrival={(
+                          poId,
+                          deltaMap,
+                          serialNumbersByLineId
+                        ) =>
+                          confirmPurchaseArrivalInStore(
+                            poId,
+                            deltaMap,
+                            serialNumbersByLineId
+                          )
                         }
                         onQcConfirmed={(missionId) => {
                           upsertOrderMeta(missionId, {
@@ -2383,12 +2503,53 @@ export function PortalDashboard() {
                           const sjCount = Object.values(orderMetaMap).filter((m) =>
                             Boolean(m.sjNo)
                           ).length;
-                          const existingSj = orderMetaMap[missionId]?.sjNo;
+                          const existingMeta = orderMetaMap[missionId];
+                          const existingSj = existingMeta?.sjNo;
                           const sjNo = existingSj || generateSjNo(sjCount);
+                          const targetMission = missionOrders.find(
+                            (m) => m.id === missionId
+                          );
+                          const prefilledSerials: Record<string, string[]> = {
+                            ...(existingMeta?.assignedSerialNumbers ?? {}),
+                          };
+                          if (targetMission) {
+                            const reservedForMission = inventoryLots.filter(
+                              (l) =>
+                                l.allocationStatus === "reserved" &&
+                                l.reservedMissionId === missionId &&
+                                (l.serialNumbers?.length ?? 0) > 0
+                            );
+                            for (const line of targetMission.lines) {
+                              if (
+                                line.kind !== "goods" ||
+                                (prefilledSerials[line.id]?.length ?? 0) > 0
+                              ) {
+                                continue;
+                              }
+                              const matched = reservedForMission.filter(
+                                (l) =>
+                                  (line.reservedLotIds ?? []).includes(l.id) ||
+                                  l.itemName.trim().toUpperCase() ===
+                                    line.itemName.trim().toUpperCase()
+                              );
+                              const sns = Array.from(
+                                new Set(
+                                  matched.flatMap((l) => l.serialNumbers ?? [])
+                                )
+                              );
+                              if (sns.length > 0) {
+                                prefilledSerials[line.id] = sns;
+                              }
+                            }
+                          }
                           upsertOrderMeta(missionId, {
                             sjNo,
                             sjIssuedAt: new Date().toISOString(),
                             deliveryPic: deliveryPic?.trim() || "",
+                            assignedSerialNumbers:
+                              Object.keys(prefilledSerials).length > 0
+                                ? prefilledSerials
+                                : undefined,
                           });
                           advanceMissionStatusInStore(missionId, "on_progress");
                           return sjNo;
@@ -2438,7 +2599,17 @@ export function PortalDashboard() {
 
                     {activeTab === "inventory" && (
                       <InventoryView
+                        key={
+                          deepLink?.tab === "inventory"
+                            ? `inventory-dl-${deepLink.seq}`
+                            : "inventory"
+                        }
                         lots={inventoryLots}
+                        initialQuery={
+                          deepLink?.tab === "inventory"
+                            ? deepLink.query
+                            : undefined
+                        }
                         onOpenPurchasing={() => handleSelectTab("purchasing")}
                         onUseLotInInvoice={(lot) => {
                           setPreselectedInventoryLot(lot);
@@ -2501,7 +2672,13 @@ export function PortalDashboard() {
 
                     {activeTab === "order-requests" && (
                       <OrderRequestsView
-                        key={initialClientPreset ? `preset-${initialClientPreset.name}` : "order-requests"}
+                        key={
+                          initialClientPreset
+                            ? `preset-${initialClientPreset.name}`
+                            : deepLink?.tab === "order-requests"
+                              ? `order-requests-dl-${deepLink.seq}`
+                              : "order-requests"
+                        }
                         data={data}
                         missions={missionOrders}
                         inventoryLots={inventoryLots}
@@ -2509,10 +2686,15 @@ export function PortalDashboard() {
                         clientOverrides={clientOverrides}
                         orderMetaMap={orderMetaMap}
                         initialClientPreset={initialClientPreset}
+                        initialQuery={
+                          deepLink?.tab === "order-requests"
+                            ? deepLink.query
+                            : undefined
+                        }
                         onClearInitialClientPreset={() => setInitialClientPreset(null)}
                         periodScope={periodScope}
                         onPeriodScopeChange={setPeriodScope}
-                        onSaveMission={(draft, takeImmediately) => {
+                        onSaveMission={(draft, takeImmediately, metaPatch) => {
                           const mission = saveMissionOrderToStore(draft);
                           const sphCount = Object.values(orderMetaMap).filter((m) =>
                             Boolean(m.sphNo)
@@ -2524,6 +2706,18 @@ export function PortalDashboard() {
                             poReceivedAt: takeImmediately
                               ? new Date().toISOString()
                               : "",
+                            ...(metaPatch
+                              ? {
+                                  workflowType: metaPatch.workflowType,
+                                  estimatedCogs: metaPatch.estimatedCogs,
+                                  estimatedMarginPct:
+                                    metaPatch.estimatedMarginPct,
+                                  marginApprovalStatus:
+                                    metaPatch.marginApprovalStatus,
+                                  marginApprovedAt: "",
+                                  marginRejectionNote: "",
+                                }
+                              : {}),
                           });
                           if (!takeImmediately) {
                             return {
@@ -2543,20 +2737,40 @@ export function PortalDashboard() {
                             shortfallLineCount: res.shortfallLineCount,
                           };
                         }}
-                        onUpdateMission={(missionId, draft) => {
+                        onUpdateMission={(missionId, draft, metaPatch) => {
                           const existingMeta = orderMetaMap[missionId];
                           const existingMission = missionOrders.find(
                             (m) => m.id === missionId
                           );
                           const res = updateMissionOrderInStore(missionId, draft);
+                          const metaUpdate: Partial<
+                            Omit<
+                              ReturnType<typeof getOrderMetaSnapshot>[string],
+                              "missionId"
+                            >
+                          > = {};
                           if (
                             existingMission?.status === "draft" &&
                             existingMeta?.sphStatus === "sent"
                           ) {
-                            upsertOrderMeta(missionId, {
-                              revisedCount: (existingMeta.revisedCount ?? 0) + 1,
-                              revisedAt: new Date().toISOString(),
-                            });
+                            metaUpdate.revisedCount =
+                              (existingMeta.revisedCount ?? 0) + 1;
+                            metaUpdate.revisedAt = new Date().toISOString();
+                          }
+                          if (metaPatch) {
+                            metaUpdate.workflowType = metaPatch.workflowType;
+                            metaUpdate.estimatedCogs = metaPatch.estimatedCogs;
+                            metaUpdate.estimatedMarginPct =
+                              metaPatch.estimatedMarginPct;
+                            metaUpdate.marginApprovalStatus =
+                              metaPatch.marginApprovalStatus;
+                            if (metaPatch.marginApprovalStatus === "not_required") {
+                              metaUpdate.marginApprovedAt = "";
+                              metaUpdate.marginRejectionNote = "";
+                            }
+                          }
+                          if (Object.keys(metaUpdate).length > 0) {
+                            upsertOrderMeta(missionId, metaUpdate);
                           }
                           return {
                             mission: res.updatedMission,
@@ -2564,6 +2778,18 @@ export function PortalDashboard() {
                             reservedLineCount: res.reservedLineCount,
                             shortfallLineCount: res.shortfallLineCount,
                           };
+                        }}
+                        onApproveMargin={(missionId) => {
+                          approveOrderMargin(missionId);
+                          setSavedBanner(
+                            "Quotation margin approved. Sending Quotation & Receive Client PO are now unlocked."
+                          );
+                        }}
+                        onRejectMargin={(missionId, reason) => {
+                          rejectOrderMargin(missionId, reason);
+                          setSavedBanner(
+                            "Quotation margin rejected. Revise pricing or COGS to proceed."
+                          );
                         }}
                         onCancelMission={(missionId) => {
                           cancelMissionOrderInStore(missionId);
@@ -2844,6 +3070,11 @@ export function PortalDashboard() {
 
                     {(activeTab === "finance" || activeTab === "finance-overview") && (
                       <FinanceView
+                        key={
+                          activeTab === "finance" && deepLink?.tab === "finance"
+                            ? `finance-dl-${deepLink.seq}`
+                            : activeTab
+                        }
                         data={data}
                         purchaseOrders={purchaseOrders}
                         missions={missionOrders}
@@ -2855,6 +3086,11 @@ export function PortalDashboard() {
                           activeTab === "finance-overview"
                             ? "overview"
                             : "operations"
+                        }
+                        initialPanel={
+                          activeTab === "finance" && deepLink?.tab === "finance"
+                            ? deepLink.financePanel
+                            : undefined
                         }
                         hideCharts={DEMO_HIDE_CHARTS}
                         periodScope={periodScope}

@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   applyInvoiceToInventoryLots,
+  applyPurchaseArrivalToOrdersAndLots,
+  approveDraftPurchaseRequest,
   buildPurchaseOrderAndLots,
+  calculateVendorOnTimeDeliveryRate,
   computePurchaseCashOutSummary,
   computePurchaseTotals,
+  createRestockDraftPurchaseRequest,
   formatInventoryLotPickerLabel,
+  getInventoryLotsSnapshot,
+  getLowStockItems,
+  getPurchaseOrdersSnapshot,
+  getWarehouseDistribution,
+  parseSerialNumbersInput,
+  persistInventoryLots,
+  persistPurchaseOrders,
   purchaseOrderDraftSchema,
+  rejectDraftPurchaseRequest,
+  reopenDraftPurchaseRequest,
+  resolvePrApprovalStatus,
+  transferInventoryLotLocation,
 } from "@/lib/portal/purchasing-inventory";
 import type { InvoiceLineDraft } from "@/lib/portal/data";
 
@@ -265,5 +280,268 @@ describe("PO/Purchasing & Inventory Integration", () => {
 
     expect(withDue.dueDate).toBe("2026-12-20");
     expect(withoutDue.dueDate).toBe("");
+  });
+
+  it("handles Draft PR approval, rejection, reopen, and legacy undefined fallback", () => {
+    const legacyDraft = {
+      ...buildPurchaseOrderAndLots(
+        purchaseOrderDraftSchema.parse({
+          purchaseDate: "2026-12-05",
+          supplier: "Pending Supplier Selection",
+          paymentStatus: "unpaid",
+          category: "ICT",
+          markReceivedNow: false,
+          lines: [
+            {
+              id: "pr1",
+              itemName: "Switch 24P",
+              category: "ICT",
+              quantity: 3,
+              uom: "Unit(s)",
+              buyUnitPrice: 1_000_000,
+              taxes: [],
+            },
+          ],
+        }),
+        0
+      ).order,
+      id: "pr-test-001",
+      isDraftRequest: true,
+      prApprovalStatus: undefined,
+    };
+
+    expect(resolvePrApprovalStatus(legacyDraft)).toBe("pending_approval");
+    persistPurchaseOrders([legacyDraft]);
+
+    const approved = approveDraftPurchaseRequest("pr-test-001");
+    expect(approved?.prApprovalStatus).toBe("approved");
+    expect(approved?.prApprovedAt).toBeTruthy();
+    expect(getPurchaseOrdersSnapshot()[0]?.prApprovalStatus).toBe("approved");
+
+    const rejected = rejectDraftPurchaseRequest("pr-test-001", "Check vendor quote");
+    expect(rejected?.prApprovalStatus).toBe("rejected");
+    expect(rejected?.prRejectionReason).toBe("Check vendor quote");
+
+    const reopened = reopenDraftPurchaseRequest("pr-test-001");
+    expect(reopened?.prApprovalStatus).toBe("pending_approval");
+    expect(reopened?.prRejectionReason).toBe("");
+    persistPurchaseOrders([]);
+  });
+
+  it("records receivedAt on full arrival and calculates Vendor On-Time Delivery Rate (OTDR)", () => {
+    const onTimePo = {
+      ...buildPurchaseOrderAndLots(
+        purchaseOrderDraftSchema.parse({
+          purchaseDate: "2026-12-01",
+          dueDate: "2026-12-10",
+          supplier: "Vendor A",
+          paymentStatus: "paid",
+          category: "ICT",
+          markReceivedNow: true,
+          lines: [
+            {
+              id: "ot1",
+              itemName: "Router A",
+              category: "ICT",
+              quantity: 2,
+              uom: "Unit(s)",
+              buyUnitPrice: 500_000,
+              taxes: [],
+            },
+          ],
+        }),
+        0
+      ).order,
+      receivedAt: "2026-12-09",
+    };
+
+    const latePendingPo = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        purchaseDate: "2026-12-01",
+        dueDate: "2026-12-05",
+        supplier: "Vendor B",
+        paymentStatus: "unpaid",
+        category: "ICT",
+        markReceivedNow: false,
+        lines: [
+          {
+            id: "lt1",
+            itemName: "Router B",
+            category: "ICT",
+            quantity: 1,
+            uom: "Unit(s)",
+            buyUnitPrice: 500_000,
+            taxes: [],
+          },
+        ],
+      }),
+      1
+    ).order;
+
+    const arrived = applyPurchaseArrivalToOrdersAndLots(
+      [latePendingPo],
+      [],
+      latePendingPo.id,
+      { lt1: 1 }
+    );
+    expect(arrived.updatedOrder?.deliveryStatus).toBe("received");
+    expect(arrived.updatedOrder?.receivedAt).toBeTruthy();
+
+    const lateReceivedPo = {
+      ...arrived.updatedOrder!,
+      receivedAt: "2026-12-12",
+    };
+
+    const noDuePo = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        purchaseDate: "2026-12-02",
+        supplier: "Vendor C",
+        paymentStatus: "paid",
+        category: "FOA",
+        markReceivedNow: true,
+        lines: [
+          {
+            id: "nd1",
+            itemName: "Patchcord",
+            category: "FOA",
+            quantity: 5,
+            uom: "Pcs",
+            buyUnitPrice: 50_000,
+            taxes: [],
+          },
+        ],
+      }),
+      2
+    ).order;
+    expect(noDuePo.receivedAt).toBeTruthy();
+
+    const otdr = calculateVendorOnTimeDeliveryRate([
+      onTimePo,
+      lateReceivedPo,
+      noDuePo,
+    ]);
+    expect(otdr.evaluatedCount).toBe(2);
+    expect(otdr.onTimeCount).toBe(1);
+    expect(otdr.ratePct).toBe(50);
+
+    const emptyOtdr = calculateVendorOnTimeDeliveryRate([noDuePo]);
+    expect(emptyOtdr.ratePct).toBeNull();
+    expect(emptyOtdr.evaluatedCount).toBe(0);
+  });
+
+  it("parses serial numbers cleanly and deduplicates case-insensitively", () => {
+    expect(
+      parseSerialNumbersInput(" SN-001, sn-002\nSN-001; AA:BB:CC:DD  , ")
+    ).toEqual(["SN-001", "sn-002", "AA:BB:CC:DD"]);
+    expect(parseSerialNumbersInput("   ")).toEqual([]);
+  });
+
+  it("transfers inventory lots (partial split & full move) while preserving price and serial subsets", () => {
+    const baseLot = {
+      ...buildPurchaseOrderAndLots(
+        purchaseOrderDraftSchema.parse({
+          purchaseDate: "2026-12-06",
+          supplier: "PT Distribusi",
+          paymentStatus: "paid",
+          category: "ICT",
+          markReceivedNow: true,
+          lines: [
+            {
+              id: "tr1",
+              itemName: "MikroTik RB4011",
+              sku: "MTK-4011",
+              category: "ICT",
+              quantity: 5,
+              uom: "Unit(s)",
+              buyUnitPrice: 3_200_000,
+              defaultSellPrice: 4_500_000,
+              taxes: [],
+            },
+          ],
+        }),
+        0
+      ).lots[0]!,
+      id: "lot-tr-test",
+      warehouseLocation: "main" as const,
+      serialNumbers: ["MTK-1", "MTK-2", "MTK-3", "MTK-4", "MTK-5"],
+    };
+
+    persistInventoryLots([baseLot]);
+
+    const partial = transferInventoryLotLocation(
+      "lot-tr-test",
+      "retail",
+      2,
+      ["MTK-2", "MTK-4"],
+      "Showroom stock"
+    );
+    expect(partial.movedLot?.warehouseLocation).toBe("retail");
+    expect(partial.movedLot?.remainingQty).toBe(2);
+    expect(partial.movedLot?.defaultSellPrice).toBe(4_500_000);
+    expect(partial.movedLot?.serialNumbers).toEqual(["MTK-2", "MTK-4"]);
+    expect(partial.sourceLot?.remainingQty).toBe(3);
+    expect(partial.sourceLot?.serialNumbers).toEqual(["MTK-1", "MTK-3", "MTK-5"]);
+
+    const fullMove = transferInventoryLotLocation(
+      partial.movedLot!.id,
+      "project",
+      2
+    );
+    expect(fullMove.sourceLot).toBeNull();
+    expect(fullMove.movedLot?.warehouseLocation).toBe("project");
+
+    const dist = getWarehouseDistribution(getInventoryLotsSnapshot());
+    expect(dist.find((d) => d.location === "main")?.availableUnits).toBe(3);
+    expect(dist.find((d) => d.location === "project")?.availableUnits).toBe(2);
+    expect(dist.find((d) => d.location === "retail")?.availableUnits).toBe(0);
+    persistInventoryLots([]);
+  });
+
+  it("detects low stock items and creates restock Draft PR pending approval", () => {
+    const lowLot = {
+      ...buildPurchaseOrderAndLots(
+        purchaseOrderDraftSchema.parse({
+          purchaseDate: "2026-12-07",
+          supplier: "PT Kabel",
+          paymentStatus: "paid",
+          category: "FOA",
+          markReceivedNow: true,
+          lines: [
+            {
+              id: "lw1",
+              itemName: "SFP+ 10G Module",
+              sku: "SFP-10G",
+              category: "FOA",
+              quantity: 2,
+              uom: "Pcs",
+              buyUnitPrice: 450_000,
+              taxes: [],
+            },
+          ],
+        }),
+        0
+      ).lots[0]!,
+      minStockThreshold: 3,
+    };
+
+    const lowItems = getLowStockItems([lowLot]);
+    expect(lowItems).toHaveLength(1);
+    expect(lowItems[0]?.status).toBe("low_stock");
+    expect(lowItems[0]?.availableQty).toBe(2);
+
+    persistPurchaseOrders([]);
+    const restockPr = createRestockDraftPurchaseRequest(
+      "SFP+ 10G Module",
+      "SFP-10G",
+      4,
+      "FOA",
+      450_000,
+      "Pcs"
+    );
+    expect(restockPr.isDraftRequest).toBe(true);
+    expect(restockPr.poOrigin).toBe("restock-alert");
+    expect(restockPr.prApprovalStatus).toBe("pending_approval");
+    expect(getPurchaseOrdersSnapshot()[0]?.id).toBe(restockPr.id);
+    persistPurchaseOrders([]);
   });
 });

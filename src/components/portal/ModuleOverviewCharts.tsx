@@ -24,6 +24,9 @@ import type { FinanceOverview } from "@/lib/portal/finance";
 import type { MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
   PO_CATEGORY_OPTIONS,
+  calculateVendorOnTimeDeliveryRate,
+  getLowStockItems,
+  getWarehouseDistribution,
   type InventoryLot,
   type PoCategory,
   type PurchaseOrderRecord,
@@ -230,7 +233,7 @@ export function SalesOverviewCharts({
             </div>
             <MiniSparklineBars
               values={stats.stages.map((s) => s.goodsVal + s.serviceVal)}
-              highlightColor="var(--p-accent)"
+              highlightColor="var(--p-chart-1)"
             />
           </div>
           <p className="p-t11 p-muted mt-2.5 border-t pt-2 tabular-nums" style={{ borderColor: "var(--p-border)" }}>
@@ -251,7 +254,7 @@ export function SalesOverviewCharts({
             </div>
             <MiniSparklineBars
               values={stats.stages.map((s) => s.count)}
-              highlightColor="var(--p-ink)"
+              highlightColor="var(--p-chart-2)"
             />
           </div>
           <p className="p-t11 p-muted mt-2.5 border-t pt-2 tabular-nums" style={{ borderColor: "var(--p-border)" }}>
@@ -270,7 +273,7 @@ export function SalesOverviewCharts({
                 style={{
                   color:
                     stats.completedCount > 0
-                      ? "var(--p-status-ok-text)"
+                      ? "var(--p-success-text)"
                       : "var(--p-ink)",
                 }}
               >
@@ -280,7 +283,7 @@ export function SalesOverviewCharts({
             </div>
             <MiniSparklineBars
               values={[1, 2, 1, stats.completedCount + 1, 2, stats.invoicedCount + 1]}
-              highlightColor="var(--p-status-ok-text)"
+              highlightColor="var(--p-chart-5)"
             />
           </div>
           <p className="p-t11 p-muted mt-2.5 border-t pt-2 tabular-nums" style={{ borderColor: "var(--p-border)" }}>
@@ -300,7 +303,7 @@ export function SalesOverviewCharts({
             </div>
             <MiniSparklineBars
               values={[2, 3, 2, 4, Math.max(1, stats.invoicedCount * 2), 3]}
-              highlightColor="var(--p-accent)"
+              highlightColor="var(--p-chart-1)"
             />
           </div>
           <p className="p-t11 p-muted mt-2.5 border-t pt-2 tabular-nums" style={{ borderColor: "var(--p-border)" }}>
@@ -332,7 +335,7 @@ export function SalesOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2.5 w-2.5 rounded-[3px]"
-                        style={{ backgroundColor: "var(--p-ink)" }}
+                        style={{ backgroundColor: "var(--p-chart-1)" }}
                         aria-hidden="true"
                       />
                       Goods
@@ -340,7 +343,7 @@ export function SalesOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2.5 w-2.5 rounded-[3px]"
-                        style={{ backgroundColor: "var(--p-accent)" }}
+                        style={{ backgroundColor: "var(--p-chart-2)" }}
                         aria-hidden="true"
                       />
                       Service
@@ -360,8 +363,8 @@ export function SalesOverviewCharts({
                   <span
                     className="p-t11 inline-flex flex-wrap items-center gap-2 rounded-full border px-3 py-0.5 tabular-nums"
                     style={{
-                      borderColor: "var(--p-border)",
-                      backgroundColor: "var(--p-accent-wash)",
+                      borderColor: "var(--p-accent-border)",
+                      backgroundColor: "var(--p-accent-soft)",
                     }}
                   >
                     <span className="p-ink font-semibold">{activeStage.label}</span>
@@ -369,11 +372,11 @@ export function SalesOverviewCharts({
                       {activeStage.count} order{activeStage.count === 1 ? "" : "s"}
                     </span>
                     <span className="p-muted">·</span>
-                    <span className="p-ink font-medium">
+                    <span style={{ color: "var(--p-chart-1)" }} className="font-medium">
                       Goods {formatShortAxisIdr(activeStage.goodsVal)}
                     </span>
                     <span className="p-muted">·</span>
-                    <span style={{ color: "var(--p-accent-hover)" }} className="font-medium">
+                    <span style={{ color: "var(--p-chart-2)" }} className="font-medium">
                       Service {formatShortAxisIdr(activeStage.serviceVal)}
                     </span>
                   </span>
@@ -427,11 +430,13 @@ export function SalesOverviewCharts({
                                   className="h-full flex-1 rounded-[3px] transition-all duration-150"
                                   style={{
                                     backgroundColor: isService
-                                      ? "var(--p-accent)"
+                                      ? isFocus
+                                        ? "var(--p-teal-text)"
+                                        : "var(--p-chart-2)"
                                       : isGoods
                                         ? isFocus
                                           ? "var(--p-accent-hover)"
-                                          : "var(--p-ink)"
+                                          : "var(--p-chart-1)"
                                         : "var(--p-bar-bg)",
                                     opacity: isService || isGoods ? 1 : 0.6,
                                   }}
@@ -508,6 +513,14 @@ export function SalesOverviewCharts({
                     const isActive =
                       hoveredDivKey === div.name ||
                       (!hoveredDivKey && idx === 0);
+                    const divColorMap: Record<string, string> = {
+                      ICT: "var(--p-chart-1)",
+                      MS: "var(--p-chart-4)",
+                      FOA: "var(--p-chart-2)",
+                      Lainnya: "var(--p-chart-3)",
+                    };
+                    const stemColor =
+                      divColorMap[div.name] ?? "var(--p-chart-1)";
                     return (
                       <button
                         key={div.name}
@@ -527,9 +540,8 @@ export function SalesOverviewCharts({
                             className="w-full rounded-full transition-all duration-200"
                             style={{
                               height: `${pct}%`,
-                              backgroundColor: isActive
-                                ? "var(--p-accent)"
-                                : "var(--p-ink)",
+                              backgroundColor: stemColor,
+                              opacity: isActive ? 1 : 0.58,
                             }}
                           />
                         </div>
@@ -631,11 +643,14 @@ export function ProcurementOverviewCharts({
       .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate))
       .slice(0, 5);
 
+    const otdr = calculateVendorOnTimeDeliveryRate(activeOrders);
+
     return {
       monthly,
       maxMonth,
       topSuppliers,
       recentOrders,
+      otdr,
       totalSpend,
       paidTotal,
       paidCount,
@@ -662,12 +677,12 @@ export function ProcurementOverviewCharts({
         );
 
   const hairlineColors = [
-    "var(--p-accent)",
-    "var(--p-donut-2)",
-    "var(--p-ink)",
-    "var(--p-status-ok-text)",
-    "var(--p-donut-4)",
-    "var(--p-bar-stripe)",
+    "var(--p-chart-1)",
+    "var(--p-chart-2)",
+    "var(--p-chart-4)",
+    "var(--p-chart-5)",
+    "var(--p-chart-3)",
+    "var(--p-border-strong)",
   ] as const;
 
   return (
@@ -696,7 +711,7 @@ export function ProcurementOverviewCharts({
             <p className="p-t11 p-muted font-medium">Paid Cash Out</p>
             <p
               className="p-t22 mt-2 font-bold tabular-nums"
-              style={{ color: "var(--p-status-ok-text)" }}
+              style={{ color: "var(--p-success-text)" }}
             >
               {paidCompact.prefix}
               {paidCompact.main}
@@ -713,7 +728,7 @@ export function ProcurementOverviewCharts({
               className="p-t22 mt-2 font-bold tabular-nums"
               style={{
                 color:
-                  stats.unpaidCount > 0 ? "var(--p-accent)" : "var(--p-ink)",
+                  stats.unpaidCount > 0 ? "var(--p-warning-text)" : "var(--p-ink)",
               }}
             >
               {unpaidCompact.prefix}
@@ -758,7 +773,7 @@ export function ProcurementOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: "var(--p-ink)" }}
+                        style={{ backgroundColor: "var(--p-chart-1)" }}
                         aria-hidden="true"
                       />
                       Paid
@@ -766,7 +781,7 @@ export function ProcurementOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: "var(--p-accent)" }}
+                        style={{ backgroundColor: "var(--p-chart-3)" }}
                         aria-hidden="true"
                       />
                       Unpaid
@@ -817,7 +832,9 @@ export function ProcurementOverviewCharts({
                               <span
                                 style={{
                                   height: `${unpaidPct}%`,
-                                  backgroundColor: "var(--p-accent)",
+                                  backgroundColor: isFocus
+                                    ? "var(--p-warning-strong)"
+                                    : "var(--p-chart-3)",
                                 }}
                               />
                             )}
@@ -826,7 +843,7 @@ export function ProcurementOverviewCharts({
                               style={{
                                 backgroundColor: isFocus
                                   ? "var(--p-accent-hover)"
-                                  : "var(--p-ink)",
+                                  : "var(--p-chart-1)",
                               }}
                             />
                           </div>
@@ -912,10 +929,30 @@ export function ProcurementOverviewCharts({
                 Delivery Health &amp; Recent POs
               </h3>
             </div>
-            <span className="p-t11 p-muted tabular-nums">
-              {stats.receivedCount} received · {stats.partialCount} partial ·{" "}
-              {stats.pendingCount} pending
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`p-status-text tabular-nums ${
+                  stats.otdr.ratePct === null
+                    ? "p-tone-muted"
+                    : stats.otdr.ratePct >= 90
+                      ? "p-tone-ok"
+                      : "p-tone-warn"
+                }`}
+                title="Vendor SLA On-Time Delivery Rate (target ≥ 90%)"
+              >
+                <span className="p-status-dot" aria-hidden="true" />
+                <span>
+                  On-Time SLA:{" "}
+                  {stats.otdr.ratePct === null
+                    ? "N/A"
+                    : `${stats.otdr.ratePct.toFixed(1)}% (${stats.otdr.onTimeCount}/${stats.otdr.evaluatedCount})`}
+                </span>
+              </span>
+              <span className="p-t11 p-muted tabular-nums">
+                {stats.receivedCount} received · {stats.partialCount} partial ·{" "}
+                {stats.pendingCount} pending
+              </span>
+            </div>
           </div>
 
           {/* Stacked Segmented Delivery Progress Bar */}
@@ -928,7 +965,7 @@ export function ProcurementOverviewCharts({
                 <span
                   style={{
                     width: `${(stats.receivedCount / totalPos) * 100}%`,
-                    backgroundColor: "var(--p-status-ok-text)",
+                    backgroundColor: "var(--p-chart-5)",
                   }}
                 />
               )}
@@ -936,7 +973,7 @@ export function ProcurementOverviewCharts({
                 <span
                   style={{
                     width: `${(stats.partialCount / totalPos) * 100}%`,
-                    backgroundColor: "var(--p-donut-2)",
+                    backgroundColor: "var(--p-chart-3)",
                   }}
                 />
               )}
@@ -944,7 +981,7 @@ export function ProcurementOverviewCharts({
                 <span
                   style={{
                     width: `${(stats.pendingCount / totalPos) * 100}%`,
-                    backgroundColor: "var(--p-bar-stripe)",
+                    backgroundColor: "var(--p-border-strong)",
                   }}
                 />
               )}
@@ -1059,32 +1096,40 @@ export function FinanceOverviewCharts({
 
   const donutSlices = useMemo(() => {
     if (allocationMode === "cash-in") {
-      const colors = [
-        "var(--p-ink)",
-        "var(--p-status-ok-text)",
-        "var(--p-donut-2)",
+      const palette = [
+        { bg: "var(--p-chart-1)", text: "var(--p-surface)" },
+        { bg: "var(--p-chart-5)", text: "var(--p-surface)" },
+        { bg: "var(--p-chart-2)", text: "var(--p-surface)" },
       ] as const;
-      return overview.cashInByDivision.map((row, idx) => ({
-        key: row.division,
-        label: `${row.division} Division`,
-        amount: row.cashIn,
-        ratio: row.ratio,
-        color: colors[idx % colors.length] ?? "var(--p-ink)",
-      }));
+      return overview.cashInByDivision.map((row, idx) => {
+        const swatch = palette[idx % palette.length] ?? palette[0];
+        return {
+          key: row.division,
+          label: `${row.division} Division`,
+          amount: row.cashIn,
+          ratio: row.ratio,
+          color: swatch.bg,
+          pillText: swatch.text,
+        };
+      });
     }
-    const colors = [
-      "var(--p-accent)",
-      "var(--p-ink)",
-      "var(--p-donut-2)",
-      "var(--p-donut-4)",
+    const palette = [
+      { bg: "var(--p-chart-1)", text: "var(--p-surface)" },
+      { bg: "var(--p-chart-3)", text: "var(--p-ink)" },
+      { bg: "var(--p-chart-4)", text: "var(--p-surface)" },
+      { bg: "var(--p-chart-2)", text: "var(--p-surface)" },
     ] as const;
-    return overview.cashOutBySource.map((src, idx) => ({
-      key: src.kind,
-      label: src.label,
-      amount: src.amount,
-      ratio: src.ratio,
-      color: colors[idx % colors.length] ?? "var(--p-accent)",
-    }));
+    return overview.cashOutBySource.map((src, idx) => {
+      const swatch = palette[idx % palette.length] ?? palette[0];
+      return {
+        key: src.kind,
+        label: src.label,
+        amount: src.amount,
+        ratio: src.ratio,
+        color: swatch.bg,
+        pillText: swatch.text,
+      };
+    });
   }, [allocationMode, overview.cashInByDivision, overview.cashOutBySource]);
 
   const radius = 58;
@@ -1133,16 +1178,21 @@ export function FinanceOverviewCharts({
       >
         <m.article
           variants={PORTAL_STAGGER_ITEM}
-          className="flex flex-col justify-between rounded-[20px] p-5 lg:col-span-4"
+          className="flex flex-col justify-between rounded-[20px] border p-5 lg:col-span-4"
           style={{
-            backgroundColor: "var(--p-ink)",
-            color: "var(--p-surface)",
-            boxShadow: "0 10px 28px rgba(29, 28, 26, 0.16)",
+            background:
+              "linear-gradient(135deg, var(--p-hero-bg) 0%, var(--p-hero-bg-end) 100%)",
+            borderColor: "var(--p-hero-border)",
+            color: "var(--p-hero-text)",
+            boxShadow: "var(--p-hero-shadow)",
           }}
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="p-t11 uppercase tracking-wider opacity-70">
+              <p
+                className="p-t11 uppercase tracking-wider"
+                style={{ color: "var(--p-hero-muted)" }}
+              >
                 Net Cash Position
               </p>
               <p className="p-t28 mt-1.5 inline-flex items-center gap-1.5 font-bold tabular-nums">
@@ -1150,14 +1200,14 @@ export function FinanceOverviewCharts({
                   <ArrowUpRight
                     size={22}
                     weight="bold"
-                    style={{ color: "var(--p-donut-2)" }}
+                    style={{ color: "var(--p-chart-5)" }}
                     aria-hidden="true"
                   />
                 ) : (
                   <ArrowDownRight
                     size={22}
                     weight="bold"
-                    style={{ color: "var(--p-accent)" }}
+                    style={{ color: "var(--p-chart-6)" }}
                     aria-hidden="true"
                   />
                 )}
@@ -1165,7 +1215,9 @@ export function FinanceOverviewCharts({
                   {overview.netCash < 0 ? "-" : "+"}
                   {netCompact.prefix}
                   {netCompact.main}
-                  <span className="opacity-75">{netCompact.suffix}</span>
+                  <span style={{ color: "var(--p-hero-muted)" }}>
+                    {netCompact.suffix}
+                  </span>
                 </span>
               </p>
             </div>
@@ -1173,7 +1225,7 @@ export function FinanceOverviewCharts({
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
               style={{
                 backgroundColor: "var(--p-accent)",
-                color: "var(--p-surface)",
+                color: "var(--p-hero-text)",
               }}
               aria-hidden="true"
             >
@@ -1181,10 +1233,19 @@ export function FinanceOverviewCharts({
             </span>
           </div>
 
-          <div className="mt-4 space-y-1.5 border-t border-white/15 pt-3">
-            <div className="p-t11 flex items-center justify-between opacity-80 tabular-nums">
+          <div
+            className="mt-4 space-y-1.5 border-t pt-3"
+            style={{ borderColor: "var(--p-hero-border)" }}
+          >
+            <div
+              className="p-t11 flex items-center justify-between tabular-nums"
+              style={{ color: "var(--p-hero-muted)" }}
+            >
               <span>Collection Rate</span>
-              <span className="font-semibold opacity-100">
+              <span
+                className="font-semibold"
+                style={{ color: "var(--p-hero-text)" }}
+              >
                 {formatPercent(overview.collectionRate)}
               </span>
             </div>
@@ -1193,7 +1254,7 @@ export function FinanceOverviewCharts({
                 className="h-full rounded-full"
                 style={{
                   width: `${Math.min(100, Math.round(overview.collectionRate * 100))}%`,
-                  backgroundColor: "var(--p-accent)",
+                  backgroundColor: "var(--p-chart-1)",
                 }}
               />
             </div>
@@ -1205,8 +1266,8 @@ export function FinanceOverviewCharts({
             <span
               className="flex h-8 w-8 items-center justify-center rounded-lg"
               style={{
-                backgroundColor: "var(--p-status-ok-bg)",
-                color: "var(--p-status-ok-text)",
+                backgroundColor: "var(--p-success-soft)",
+                color: "var(--p-success-text)",
               }}
               aria-hidden="true"
             >
@@ -1230,8 +1291,8 @@ export function FinanceOverviewCharts({
             <span
               className="flex h-8 w-8 items-center justify-center rounded-lg"
               style={{
-                backgroundColor: "var(--p-accent-wash)",
-                color: "var(--p-accent)",
+                backgroundColor: "var(--p-warning-soft)",
+                color: "var(--p-warning-text)",
               }}
               aria-hidden="true"
             >
@@ -1254,8 +1315,8 @@ export function FinanceOverviewCharts({
             <span
               className="flex h-8 w-8 items-center justify-center rounded-lg"
               style={{
-                backgroundColor: "var(--p-bg)",
-                color: "var(--p-ink)",
+                backgroundColor: "var(--p-info-soft)",
+                color: "var(--p-info-text)",
               }}
               aria-hidden="true"
             >
@@ -1269,7 +1330,28 @@ export function FinanceOverviewCharts({
                 <span className="p-muted font-semibold">{arCompact.suffix}</span>
               </p>
               <p className="p-t11 p-muted mt-1 tabular-nums">
-                {overview.unpaidInvoiceCount} inv · {overview.unpaidPoCount} unpaid PO
+                <span
+                  style={
+                    overview.overdueArCount > 0
+                      ? { color: "var(--p-danger-text)", fontWeight: 600 }
+                      : undefined
+                  }
+                >
+                  Overdue AR: {overview.overdueArCount}
+                </span>
+                {" · "}
+                <span
+                  style={
+                    overview.overdueApCount > 0
+                      ? { color: "var(--p-danger-text)", fontWeight: 600 }
+                      : undefined
+                  }
+                >
+                  AP: {overview.unpaidPoCount} pending
+                  {overview.overdueApCount > 0
+                    ? ` (${overview.overdueApCount} overdue)`
+                    : ""}
+                </span>
               </p>
             </div>
           </m.article>
@@ -1301,7 +1383,7 @@ export function FinanceOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2.5 w-2.5 rounded-xs"
-                        style={{ backgroundColor: "var(--p-ink)" }}
+                        style={{ backgroundColor: "var(--p-chart-5)" }}
                         aria-hidden="true"
                       />
                       Cash In
@@ -1309,7 +1391,7 @@ export function FinanceOverviewCharts({
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="inline-block h-2.5 w-2.5 rounded-xs"
-                        style={{ backgroundColor: "var(--p-donut-2)" }}
+                        style={{ backgroundColor: "var(--p-chart-3)" }}
                         aria-hidden="true"
                       />
                       Cash Out
@@ -1393,8 +1475,8 @@ export function FinanceOverviewCharts({
                               style={{
                                 height: `${inPct}%`,
                                 backgroundColor: isFocus
-                                  ? "var(--p-status-ok-text)"
-                                  : "var(--p-ink)",
+                                  ? "var(--p-success-strong)"
+                                  : "var(--p-chart-5)",
                               }}
                             />
                           )}
@@ -1407,8 +1489,8 @@ export function FinanceOverviewCharts({
                               style={{
                                 height: `${outPct}%`,
                                 backgroundColor: isFocus
-                                  ? "var(--p-accent)"
-                                  : "var(--p-donut-2)",
+                                  ? "var(--p-warning-strong)"
+                                  : "var(--p-chart-3)",
                               }}
                             />
                           )}
@@ -1537,7 +1619,7 @@ export function FinanceOverviewCharts({
                         className="p-t10 shrink-0 rounded-md px-1.5 py-0.5 font-bold tabular-nums"
                         style={{
                           backgroundColor: item.color,
-                          color: "var(--p-surface)",
+                          color: item.pillText,
                         }}
                       >
                         {Math.round(item.ratio * 100)}%
@@ -1572,19 +1654,19 @@ export function FinanceOverviewCharts({
             <span
               style={{
                 width: `${(overview.lunasCount / invoiceCountTotal) * 100}%`,
-                backgroundColor: "var(--p-status-ok-text)",
+                backgroundColor: "var(--p-chart-5)",
               }}
             />
             <span
               style={{
                 width: `${(overview.partialCount / invoiceCountTotal) * 100}%`,
-                backgroundColor: "var(--p-donut-2)",
+                backgroundColor: "var(--p-chart-3)",
               }}
             />
             <span
               style={{
                 width: `${(overview.unpaidInvoiceCount / invoiceCountTotal) * 100}%`,
-                backgroundColor: "var(--p-bar-stripe)",
+                backgroundColor: "var(--p-border-strong)",
               }}
             />
           </div>
@@ -1604,13 +1686,13 @@ export function FinanceOverviewCharts({
             <span
               style={{
                 width: `${(overview.cashOutPoPaidCount / poCountTotal) * 100}%`,
-                backgroundColor: "var(--p-ink)",
+                backgroundColor: "var(--p-chart-1)",
               }}
             />
             <span
               style={{
                 width: `${(overview.unpaidPoCount / poCountTotal) * 100}%`,
-                backgroundColor: "var(--p-accent)",
+                backgroundColor: "var(--p-chart-3)",
               }}
             />
           </div>
@@ -1628,6 +1710,189 @@ export function FinanceOverviewCharts({
             · Out <strong className="p-ink">{formatIdr(overview.cashOutManual)}</strong>
           </p>
         </div>
+      </div>
+
+      {/* Row 4: Direct Project COGS vs. Office Opex + Tax Compliance Summary */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section className="p-card flex flex-col justify-between gap-4 p-5 lg:col-span-6">
+          <div>
+            <h3 className="p-t14 p-ink font-semibold">
+              Direct Project COGS vs. Office Overhead (Opex)
+            </h3>
+            <p className="p-t11 p-muted mt-0.5">
+              Strict separation of Supplier PO &amp; project costs vs. office operations
+            </p>
+          </div>
+
+          {(() => {
+            const totalSplit = Math.max(
+              1,
+              overview.projectCogsTotal + overview.officeOpexTotal
+            );
+            const hasOut =
+              overview.projectCogsTotal + overview.officeOpexTotal > 0;
+            const cogsPct = hasOut
+              ? Math.round((overview.projectCogsTotal / totalSplit) * 100)
+              : 0;
+            const opexPct = hasOut ? 100 - cogsPct : 0;
+
+            return (
+              <div className="space-y-3">
+                <div
+                  className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full"
+                  style={{ backgroundColor: "var(--p-bar-bg)" }}
+                >
+                  {cogsPct > 0 && (
+                    <span
+                      style={{
+                        width: `${cogsPct}%`,
+                        backgroundColor: "var(--p-chart-1)",
+                      }}
+                    />
+                  )}
+                  {opexPct > 0 && (
+                    <span
+                      style={{
+                        width: `${opexPct}%`,
+                        backgroundColor: "var(--p-chart-3)",
+                      }}
+                    />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div
+                    className="rounded-xl border p-3.5"
+                    style={{
+                      borderColor: "var(--p-info-border)",
+                      backgroundColor: "var(--p-info-soft)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="p-t11 font-semibold"
+                        style={{ color: "var(--p-info-text)" }}
+                      >
+                        Direct Project COGS
+                      </span>
+                      <span
+                        className="p-t11 font-bold tabular-nums"
+                        style={{ color: "var(--p-info-text)" }}
+                      >
+                        {cogsPct}%
+                      </span>
+                    </div>
+                    <p className="p-t18 p-ink mt-1 font-bold tabular-nums">
+                      {formatIdr(overview.projectCogsTotal)}
+                    </p>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-3.5"
+                    style={{
+                      borderColor: "var(--p-warning-border)",
+                      backgroundColor: "var(--p-warning-soft)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="p-t11 font-semibold"
+                        style={{ color: "var(--p-warning-text)" }}
+                      >
+                        Office Overhead (Opex)
+                      </span>
+                      <span
+                        className="p-t11 font-bold tabular-nums"
+                        style={{ color: "var(--p-warning-text)" }}
+                      >
+                        {opexPct}%
+                      </span>
+                    </div>
+                    <p className="p-t18 p-ink mt-1 font-bold tabular-nums">
+                      {formatIdr(overview.officeOpexTotal)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+
+        <section className="p-card flex flex-col justify-between gap-3 p-5 lg:col-span-6">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="p-t14 p-ink font-semibold">
+                Tax Compliance Summary
+              </h3>
+              <p className="p-t11 p-muted mt-0.5">
+                {overview.activeMonthLabel ?? "All recorded periods"}
+              </p>
+            </div>
+            <span className="p-badge-muted">Non-Ledger Est.</span>
+          </div>
+
+          <div className="space-y-2">
+            <div
+              className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+              style={{
+                borderColor: "var(--p-border)",
+                backgroundColor: "var(--p-surface-subtle)",
+              }}
+            >
+              <div>
+                <p className="p-t12 p-ink font-medium">Output VAT / PPN (11%)</p>
+                <p className="p-t10 p-muted">From issued client invoices</p>
+              </div>
+              <span className="p-t13 p-ink font-bold tabular-nums">
+                {formatIdr(overview.taxSummary.outputVatPpn)}
+              </span>
+            </div>
+
+            <div
+              className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+              style={{
+                borderColor: "var(--p-border)",
+                backgroundColor: "var(--p-surface-subtle)",
+              }}
+            >
+              <div>
+                <p className="p-t12 p-ink font-medium">Input VAT / PPN (Est.)</p>
+                <p className="p-t10 p-muted">From confirmed Supplier POs</p>
+              </div>
+              <span className="p-t13 p-ink font-bold tabular-nums">
+                {formatIdr(overview.taxSummary.inputVatPpn)}
+              </span>
+            </div>
+
+            <div
+              className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+              style={{
+                borderColor: "var(--p-info-border)",
+                backgroundColor: "var(--p-info-soft)",
+              }}
+            >
+              <div>
+                <p
+                  className="p-t12 font-medium"
+                  style={{ color: "var(--p-info-text)" }}
+                >
+                  Withholding Tax — PPh 23 (Est. 2% Service)
+                </p>
+                <p className="p-t10 p-muted">Estimated on service lines</p>
+              </div>
+              <span
+                className="p-t13 font-bold tabular-nums"
+                style={{ color: "var(--p-info-text)" }}
+              >
+                {formatIdr(overview.taxSummary.withholdingPph23)}
+              </span>
+            </div>
+          </div>
+
+          <p className="p-t10 p-muted italic">
+            Estimated operational tax summary for POS tracking (non-ledger).
+          </p>
+        </section>
       </div>
     </div>
   );
@@ -1700,12 +1965,17 @@ export function InventoryOverviewCharts({
       .sort((a, b) => b.value - a.value)
       .slice(0, 5);
 
+    const lowStockCount = getLowStockItems(lots).length;
+    const warehouseDist = getWarehouseDistribution(lots);
+
     return {
       poLotsCount,
       manualHistoryCount,
       totalFree,
       totalReserved,
       depletedLots,
+      lowStockCount,
+      warehouseDist,
       totalValue,
       avgMargin: marginCount > 0 ? marginSum / marginCount : null,
       categories,
@@ -1777,6 +2047,15 @@ export function InventoryOverviewCharts({
                     const isFocus =
                       hoveredCat === cat.category ||
                       (!hoveredCat && idx === 0);
+                    const catColorMap: Record<PoCategory, string> = {
+                      ICT: "var(--p-chart-1)",
+                      MS: "var(--p-chart-4)",
+                      FOA: "var(--p-chart-2)",
+                      General: "var(--p-chart-3)",
+                      Lainnya: "var(--p-chart-5)",
+                    };
+                    const barColor =
+                      catColorMap[cat.category] ?? "var(--p-chart-1)";
                     return (
                       <button
                         key={cat.category}
@@ -1796,9 +2075,8 @@ export function InventoryOverviewCharts({
                             className="w-full rounded-full transition-all duration-200"
                             style={{
                               height: `${pct}%`,
-                              backgroundColor: isFocus
-                                ? "var(--p-accent)"
-                                : "var(--p-ink)",
+                              backgroundColor: barColor,
+                              opacity: isFocus ? 1 : 0.72,
                             }}
                           />
                         </div>
@@ -1836,19 +2114,23 @@ export function InventoryOverviewCharts({
                   cy="56"
                   r={ringRadius}
                   fill="none"
-                  stroke="var(--p-accent-soft)"
+                  stroke={
+                    totalUnits > 0 ? "var(--p-chart-1)" : "var(--p-border)"
+                  }
                   strokeWidth="12"
                 />
-                <circle
-                  cx="56"
-                  cy="56"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="var(--p-status-ok-text)"
-                  strokeWidth="12"
-                  strokeDasharray={`${freeRatio * ringCirc} ${ringCirc}`}
-                  strokeLinecap="round"
-                />
+                {freeRatio > 0 && (
+                  <circle
+                    cx="56"
+                    cy="56"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--p-chart-5)"
+                    strokeWidth="12"
+                    strokeDasharray={`${freeRatio * ringCirc} ${ringCirc}`}
+                    strokeLinecap="round"
+                  />
+                )}
               </svg>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                 <span className="p-t20 p-ink font-bold tabular-nums">
@@ -1861,14 +2143,28 @@ export function InventoryOverviewCharts({
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="p-t12 p-charcoal">Available Units</span>
-                <span className="p-t13 font-bold tabular-nums" style={{ color: "var(--p-status-ok-text)" }}>
+                <span className="p-t13 font-bold tabular-nums" style={{ color: "var(--p-success-text)" }}>
                   {stats.totalFree.toLocaleString("id-ID")}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="p-t12 p-charcoal">Reserved (PO)</span>
-                <span className="p-t13 font-bold tabular-nums" style={{ color: "var(--p-accent)" }}>
+                <span className="p-t13 font-bold tabular-nums" style={{ color: "var(--p-chart-1)" }}>
                   {stats.totalReserved.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="p-t12 p-charcoal">Low Stock Alerts</span>
+                <span
+                  className="p-t13 font-bold tabular-nums"
+                  style={{
+                    color:
+                      stats.lowStockCount > 0
+                        ? "var(--p-warning-text)"
+                        : "var(--p-ink)",
+                  }}
+                >
+                  {stats.lowStockCount} SKU{stats.lowStockCount === 1 ? "" : "s"}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
@@ -1955,7 +2251,7 @@ export function InventoryOverviewCharts({
                     <td className="p-t11 p-ink px-2.5 py-2 text-right font-semibold tabular-nums">
                       {formatIdr(value)}
                     </td>
-                    <td className="p-t11 px-2.5 py-2 text-right font-medium tabular-nums" style={{ color: (lot.defaultSellPrice ?? 0) > 0 ? "var(--p-accent-hover)" : "var(--p-muted)" }}>
+                    <td className="p-t11 px-2.5 py-2 text-right font-medium tabular-nums" style={{ color: (lot.defaultSellPrice ?? 0) > 0 ? "var(--p-accent-text)" : "var(--p-muted)" }}>
                       {(lot.defaultSellPrice ?? 0) > 0
                         ? formatIdr(lot.defaultSellPrice ?? 0)
                         : "—"}
@@ -2010,7 +2306,7 @@ export function InventoryOverviewCharts({
                         <span
                           style={{
                             width: `${freePct}%`,
-                            backgroundColor: "var(--p-status-ok-text)",
+                            backgroundColor: "var(--p-chart-5)",
                           }}
                         />
                       )}
@@ -2018,7 +2314,7 @@ export function InventoryOverviewCharts({
                         <span
                           style={{
                             width: `${resvPct}%`,
-                            backgroundColor: "var(--p-accent)",
+                            backgroundColor: "var(--p-chart-1)",
                           }}
                         />
                       )}
@@ -2030,6 +2326,78 @@ export function InventoryOverviewCharts({
           )}
         </section>
       </div>
+
+      {/* Row 3: 4-Warehouse Location Distribution Strip */}
+      <section className="p-card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="p-t14 p-ink font-semibold">
+              4-Warehouse Location Distribution
+            </h3>
+            <p className="p-t11 p-muted">
+              Active unit and cost valuation split across storage locations
+            </p>
+          </div>
+          <span className="p-badge-muted tabular-nums">
+            {totalUnits.toLocaleString("id-ID")} total units
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {stats.warehouseDist.map((wh) => {
+            const sharePct =
+              totalUnits > 0 ? Math.round((wh.totalUnits / totalUnits) * 100) : 0;
+            const colorMap = {
+              main: "var(--p-chart-1)",
+              retail: "var(--p-chart-2)",
+              project: "var(--p-chart-3)",
+              mobile_tech: "var(--p-chart-4)",
+            } as const;
+            const barColor = colorMap[wh.location];
+            const whCompact = formatCompactIdr(wh.valuation);
+            return (
+              <div
+                key={wh.location}
+                className="rounded-xl border p-3.5"
+                style={{
+                  borderColor: "var(--p-border)",
+                  backgroundColor: "var(--p-surface-subtle)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="p-t12 p-ink font-semibold">{wh.label}</span>
+                  <span className="p-t10 p-muted font-semibold tabular-nums">
+                    {sharePct}%
+                  </span>
+                </div>
+                <p className="p-t18 p-ink mt-1.5 font-bold tabular-nums">
+                  {whCompact.prefix}
+                  {whCompact.main}
+                  <span className="p-muted font-semibold">
+                    {whCompact.suffix}
+                  </span>
+                </p>
+                <div
+                  className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
+                  style={{ backgroundColor: "var(--p-bar-bg)" }}
+                >
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${sharePct}%`,
+                      backgroundColor: barColor,
+                    }}
+                  />
+                </div>
+                <p className="p-t10 p-muted mt-1.5 tabular-nums">
+                  {wh.availableUnits} free · {wh.reservedUnits} reserved ·{" "}
+                  {wh.lotCount} lot{wh.lotCount === 1 ? "" : "s"}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

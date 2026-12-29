@@ -19,6 +19,28 @@ export const MANUAL_CASH_OUT_CATEGORIES = [
   "Other",
 ] as const;
 
+export const COST_CENTER_TYPES = ["project_cogs", "office_opex"] as const;
+export type CostCenterType = (typeof COST_CENTER_TYPES)[number];
+
+export const COST_CENTER_LABELS: Record<CostCenterType, string> = {
+  project_cogs: "Project COGS",
+  office_opex: "Office Opex",
+};
+
+export function getDefaultCostCenterForCategory(
+  category: string
+): CostCenterType {
+  return category.trim() === "Incidental Procurement"
+    ? "project_cogs"
+    : "office_opex";
+}
+
+export function resolveManualCostCenter(
+  entry: Pick<ManualCashflowEntry, "category" | "costCenter">
+): CostCenterType {
+  return entry.costCenter ?? getDefaultCostCenterForCategory(entry.category);
+}
+
 export const manualCashflowDraftSchema = z.object({
   type: z.enum(MANUAL_CASHFLOW_TYPES),
   date: z.string().trim().min(1, "Transaction date is required"),
@@ -26,6 +48,7 @@ export const manualCashflowDraftSchema = z.object({
   description: z.string().trim().min(1, "Description is required"),
   amount: z.number().positive("Amount must be greater than Rp 0"),
   referenceNo: z.string().trim().optional().default(""),
+  costCenter: z.enum(COST_CENTER_TYPES).optional(),
 });
 
 export const manualCashflowEntrySchema = manualCashflowDraftSchema.extend({
@@ -81,7 +104,9 @@ export function persistManualCashflow(entries: ManualCashflowEntry[]) {
   } catch {
     // Fallback relies on memoryFallback
   }
-  window.dispatchEvent(new Event(MANUAL_CASHFLOW_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(MANUAL_CASHFLOW_EVENT));
+  }
 }
 
 export function addManualCashflowEntry(
