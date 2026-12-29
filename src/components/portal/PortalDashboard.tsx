@@ -1761,8 +1761,8 @@ export function PortalDashboard() {
           <div className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
           {/* Top Header */}
           <header className="p-topbar px-4 pt-5 pb-3 sm:px-6 lg:px-8">
-            <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+            <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
@@ -1802,8 +1802,8 @@ export function PortalDashboard() {
                     </button>
                   )
                 )}
-                <div>
-                  <h1 className="p-t22 p-ink font-semibold">
+                <div className="min-w-0">
+                  <h1 className="p-t22 p-ink truncate font-semibold">
                     {activeSelectedInvoice
                       ? "Invoice Detail"
                       : activeSelectedEmployee
@@ -1813,7 +1813,7 @@ export function PortalDashboard() {
                           ? "Sales Detail"
                           : TAB_TITLES[activeTab].title}
                   </h1>
-                  <p className="p-t12 p-muted mt-0.5">
+                  <p className="p-t12 p-muted mt-0.5 truncate">
                     {activeSelectedInvoice
                       ? `Invoice ${activeSelectedInvoice.invNo} · ${activeSelectedInvoice.clientName}`
                       : activeSelectedEmployee
@@ -1826,7 +1826,7 @@ export function PortalDashboard() {
                 </div>
               </div>
 
-              <div className="flex w-full flex-wrap items-center justify-end gap-2.5 lg:w-auto">
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
                 <GlobalSearchBar
                   missions={missionOrders}
                   orderMetaMap={orderMetaMap}
@@ -1839,7 +1839,7 @@ export function PortalDashboard() {
                 <button
                   type="button"
                   onClick={handleLoadOrResetDemo}
-                  className="p-btn-sm cursor-pointer"
+                  className="p-btn-sm shrink-0 cursor-pointer whitespace-nowrap"
                 >
                   {demoLoaded ? "Reset Demo" : "Load Demo Data"}
                 </button>
