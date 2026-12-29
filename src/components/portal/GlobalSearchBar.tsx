@@ -326,7 +326,7 @@ export function GlobalSearchBar({
   return (
     <div
       ref={containerRef}
-      className="relative w-full min-w-0 sm:w-[320px] xl:w-[400px]"
+      className="relative w-full min-w-0 sm:w-[240px] lg:w-[250px] xl:w-[290px]"
     >
       <div className="relative flex items-center">
         <MagnifyingGlass
@@ -343,11 +343,12 @@ export function GlobalSearchBar({
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          placeholder="Search Quotation, Client PO, Vendor PO, Invoice, Client, or SN/MAC..."
-          aria-label="Global portal search"
-          className="p-input pr-16"
+          placeholder="Search order, PO, invoice, SN/MAC..."
+          aria-label="Search Quotation, Client PO, Vendor PO, Invoice, Client, or SN/MAC"
+          className="p-input"
           style={{
             backgroundColor: "var(--p-surface)",
+            paddingRight: "56px",
           }}
         />
         <div className="absolute right-2.5 flex items-center gap-1">
