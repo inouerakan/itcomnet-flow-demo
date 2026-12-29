@@ -4,7 +4,13 @@ import {
   buildCashInReceiptsLedger,
   buildUnifiedCashOutLedger,
   computeFinanceOverview,
+  computeTaxComplianceSummary,
+  getDueStatus,
 } from "@/lib/portal/finance";
+import {
+  getDefaultCostCenterForCategory,
+  resolveManualCostCenter,
+} from "@/lib/portal/manual-cashflow";
 import {
   buildPurchaseOrderAndLots,
   purchaseOrderDraftSchema,
@@ -187,5 +193,209 @@ describe("Finance Cash In & Cash Out Overview", () => {
     });
     expect(shortCustom.scopedGranularity).toBe("day");
     expect(shortCustom.scopedCashFlow).toHaveLength(10);
+  });
+
+  it("maps Cost Centers automatically and separates Project COGS vs Office Opex", () => {
+    expect(getDefaultCostCenterForCategory("Incidental Procurement")).toBe(
+      "project_cogs"
+    );
+    expect(getDefaultCostCenterForCategory("Office Operations")).toBe(
+      "office_opex"
+    );
+    expect(getDefaultCostCenterForCategory("Utilities")).toBe("office_opex");
+
+    expect(
+      resolveManualCostCenter({
+        category: "Office Operations",
+        costCenter: "project_cogs",
+      })
+    ).toBe("project_cogs");
+    expect(
+      resolveManualCostCenter({
+        category: "Incidental Procurement",
+        costCenter: undefined,
+      })
+    ).toBe("project_cogs");
+
+    const paidPo = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        purchaseDate: "2026-12-01",
+        supplier: "PT Vendor",
+        paymentStatus: "paid",
+        category: "ICT",
+        lines: [
+          {
+            id: "c1",
+            itemName: "Switch",
+            category: "ICT",
+            quantity: 1,
+            uom: "Unit(s)",
+            buyUnitPrice: 2_000_000,
+            taxes: [],
+          },
+        ],
+      }),
+      0
+    ).order;
+
+    const ledger = buildUnifiedCashOutLedger([], [paidPo], [
+      {
+        id: "m1",
+        type: "out",
+        date: "2026-12-02",
+        category: "Office Operations",
+        description: "Office Rent",
+        amount: 3_000_000,
+        referenceNo: "OPEX-1",
+        createdAt: "2026-12-02T00:00:00Z",
+      },
+      {
+        id: "m2",
+        type: "out",
+        date: "2026-12-03",
+        category: "Incidental Procurement",
+        description: "Site cables",
+        amount: 500_000,
+        referenceNo: "COGS-1",
+        createdAt: "2026-12-03T00:00:00Z",
+      },
+    ]);
+
+    expect(ledger.find((e) => e.poId === paidPo.id)?.costCenter).toBe(
+      "project_cogs"
+    );
+    expect(ledger.find((e) => e.manualEntryId === "m1")?.costCenter).toBe(
+      "office_opex"
+    );
+    expect(ledger.find((e) => e.manualEntryId === "m2")?.costCenter).toBe(
+      "project_cogs"
+    );
+
+    const ov = computeFinanceOverview(
+      { ...data, invoices: [], fleetRecords: [] },
+      [paidPo],
+      null,
+      [
+        {
+          id: "m1",
+          type: "out",
+          date: "2026-12-02",
+          category: "Office Operations",
+          description: "Office Rent",
+          amount: 3_000_000,
+          referenceNo: "OPEX-1",
+          createdAt: "2026-12-02T00:00:00Z",
+        },
+        {
+          id: "m2",
+          type: "out",
+          date: "2026-12-03",
+          category: "Incidental Procurement",
+          description: "Site cables",
+          amount: 500_000,
+          referenceNo: "COGS-1",
+          createdAt: "2026-12-03T00:00:00Z",
+        },
+      ]
+    );
+    expect(ov.projectCogsTotal).toBe(2_500_000);
+    expect(ov.officeOpexTotal).toBe(3_000_000);
+  });
+
+  it("evaluates AR/AP due statuses accurately (settled, overdue, due_soon, upcoming)", () => {
+    expect(getDueStatus("2026-12-01", true, "2026-12-20")).toBe("settled");
+    expect(getDueStatus("2026-12-10", false, "2026-12-20")).toBe("overdue");
+    expect(getDueStatus("2026-12-27", false, "2026-12-20")).toBe("due_soon");
+    expect(getDueStatus("2026-12-20", false, "2026-12-20")).toBe("due_soon");
+    expect(getDueStatus("2026-12-28", false, "2026-12-20")).toBe("upcoming");
+    expect(getDueStatus("", false, "2026-12-20")).toBe("upcoming");
+  });
+
+  it("computes non-ledger Tax Compliance Summary (PPN Output, Input, and PPh 23 service)", () => {
+    const samplePo = buildPurchaseOrderAndLots(
+      purchaseOrderDraftSchema.parse({
+        purchaseDate: "2026-12-05",
+        supplier: "PT Kabel",
+        paymentStatus: "paid",
+        category: "ICT",
+        lines: [
+          {
+            id: "tx1",
+            itemName: "Switch",
+            category: "ICT",
+            quantity: 1,
+            uom: "Unit(s)",
+            buyUnitPrice: 10_000_000,
+            taxes: ["PPN 11%"],
+          },
+        ],
+      }),
+      0
+    ).order;
+
+    const summary = computeTaxComplianceSummary(
+      [
+        {
+          invNo: "INV/2026/12/001",
+          invDate: "2026-12-10",
+          clientName: "PT Test",
+          projectSite: "Bandung",
+          projectName: "Rollout",
+          product: "ICT",
+          salesPerson: "Ardian",
+          nettSales: 20_000_000,
+          dpp: 20_000_000,
+          ppn: 2_200_000,
+          pph: 0,
+          totalPiutang: 22_200_000,
+          totalDiterima: 0,
+        },
+      ],
+      [samplePo],
+      [
+        {
+          id: "ms-1",
+          missionNo: "SM/2026/12/001",
+          clientPoNo: "PO-1",
+          clientPoAttachmentName: "",
+          clientPoAttachmentDataUrl: "",
+          clientName: "PT Test",
+          projectName: "Rollout",
+          projectSite: "Bandung",
+          division: "ICT",
+          salesPerson: "Ardian",
+          requestDate: "2026-12-01",
+          targetDeadline: "",
+          notes: "",
+          status: "completed",
+          progressNotes: "",
+          takenAt: "",
+          completedAt: "",
+          convertedInvoiceNo: "",
+          createdAt: "2026-12-01T00:00:00Z",
+          updatedAt: "2026-12-01T00:00:00Z",
+          lines: [
+            {
+              id: "ml-1",
+              kind: "service",
+              itemName: "Install",
+              sku: "SVC",
+              uom: "Lot",
+              qtyRequested: 1,
+              unitSellPrice: 5_000_000,
+              qtyReserved: 0,
+              qtyShortfall: 0,
+              reservedLotIds: [],
+              linkedPoId: "",
+            },
+          ],
+        },
+      ]
+    );
+
+    expect(summary.outputVatPpn).toBe(2_200_000);
+    expect(summary.inputVatPpn).toBe(1_100_000);
+    expect(summary.netVatPosition).toBe(1_100_000);
+    expect(summary.withholdingPph23).toBe(100_000);
   });
 });

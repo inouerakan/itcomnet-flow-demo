@@ -27,12 +27,21 @@ import {
   type InvoiceLineDraft,
   type PortalData,
 } from "@/lib/portal/data";
-import { type MissionOrderRecord } from "@/lib/portal/mission-orders";
+import {
+  buildWarehouseCatalogWithHpp,
+  normalizeClientKey,
+  resolveClientMeta,
+  type ClientOverrideMap,
+  type ProspectRecord,
+} from "@/lib/portal/b2b-simulation";
+import { type MissionDivision, type MissionOrderRecord } from "@/lib/portal/mission-orders";
 import {
   doesLotMatchItem,
   formatInventoryLotPickerLabel,
   type InventoryLot,
 } from "@/lib/portal/purchasing-inventory";
+import { CurrencyInput } from "./CurrencyInput";
+import { SearchableCombobox } from "./SearchableCombobox";
 import { PORTAL_EASE, PORTAL_TRANSITION, m } from "./PortalMotion";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 import { useFormAutoAdvance } from "./useFormAutoAdvance";
@@ -43,6 +52,14 @@ interface InvoiceFormViewProps {
   preselectedLot?: InventoryLot | null;
   completedMissions?: MissionOrderRecord[];
   preselectedMission?: MissionOrderRecord | null;
+  prospects?: ProspectRecord[];
+  clientOverrides?: ClientOverrideMap;
+  initialClientPreset?: {
+    name: string;
+    division: MissionDivision;
+    address?: string;
+  } | null;
+  onClearInitialClientPreset?: () => void;
   onSaveDraft: (draft: InvoiceDraft) => void;
   onDiscard: () => void;
 }
@@ -193,7 +210,12 @@ function createInitialDraft(
   defaultSalesperson: string,
   preselectedLot?: InventoryLot | null,
   preselectedMission?: MissionOrderRecord | null,
-  inventoryLots: readonly InventoryLot[] = []
+  inventoryLots: readonly InventoryLot[] = [],
+  initialClientPreset?: {
+    name: string;
+    division: MissionDivision;
+    address?: string;
+  } | null
 ): InvoiceDraft {
   if (preselectedMission) {
     return createDraftFromMission(
@@ -208,15 +230,21 @@ function createInitialDraft(
     initialLine.inventoryLotId = preselectedLot.id;
     initialLine.product = preselectedLot.itemName;
     initialLine.uom = preselectedLot.uom;
-    initialLine.unitPrice = preselectedLot.buyUnitPrice;
+    initialLine.unitPrice =
+      (preselectedLot.defaultSellPrice ?? 0) > 0
+        ? (preselectedLot.defaultSellPrice ?? 0)
+        : preselectedLot.buyUnitPrice;
     initialLine.supplierName = preselectedLot.supplier;
     initialLine.buyUnitPrice = preselectedLot.buyUnitPrice;
     if (preselectedLot.category !== "General") {
       initialLine.analyticAccount = preselectedLot.category;
     }
   }
+  if (initialClientPreset?.address) {
+    initialLine.analyticTags = [initialClientPreset.address];
+  }
   return {
-    customer: "",
+    customer: initialClientPreset?.name ?? "",
     paymentTerms: "30 Days",
     noFakturPajak: "",
     tglFakturPajak: "",
@@ -224,17 +252,21 @@ function createInitialDraft(
     dueDate: addDaysToIso(today, 30),
     salesperson: defaultSalesperson,
     salesChannel:
-      preselectedLot &&
-      preselectedLot.allocationStatus !== "reserved" &&
-      preselectedLot.category !== "General"
-        ? preselectedLot.category
-        : SALES_CHANNEL_OPTIONS[0],
+      initialClientPreset?.division
+        ? initialClientPreset.division
+        : preselectedLot &&
+            preselectedLot.allocationStatus !== "reserved" &&
+            preselectedLot.category !== "General"
+          ? preselectedLot.category
+          : SALES_CHANNEL_OPTIONS[0],
     ttd: TTD_OPTIONS[0],
     lines: [initialLine],
     reference: "",
     journal: "Customer Invoices (IDR)",
     paymentReference: "",
-    internalNote: "",
+    internalNote: initialClientPreset?.address
+      ? `Client Address: ${initialClientPreset.address}`
+      : "",
     missionOrderId: "",
     clientPoNo: "",
   };
@@ -276,6 +308,10 @@ export function InvoiceFormView({
   preselectedLot = null,
   completedMissions = [],
   preselectedMission = null,
+  prospects = [],
+  clientOverrides = {},
+  initialClientPreset = null,
+  onClearInitialClientPreset,
   onSaveDraft,
   onDiscard,
 }: InvoiceFormViewProps) {
@@ -289,13 +325,80 @@ export function InvoiceFormView({
     return Array.from(list).sort((a, b) => a.localeCompare(b));
   }, [options.salespersons]);
 
+  const warehouseCatalogByKey = useMemo(() => {
+    const catalog = buildWarehouseCatalogWithHpp(inventoryLots);
+    return new Map(
+      catalog.map((c) => [c.itemName.replace(/\s+/g, " ").trim().toUpperCase(), c])
+    );
+  }, [inventoryLots]);
+
+  const clientChoices = useMemo(() => {
+    const seen = new Map<
+      string,
+      { name: string; isContract: boolean; address: string; division?: MissionDivision }
+    >();
+    for (const p of prospects) {
+      const key = normalizeClientKey(p.name);
+      const resolved = resolveClientMeta(p.name, prospects, clientOverrides);
+      seen.set(key, {
+        name: p.name,
+        isContract: resolved.clientType === "contract",
+        address: resolved.address,
+        division: resolved.division,
+      });
+    }
+    for (const inv of data.invoices) {
+      const key = normalizeClientKey(inv.clientName);
+      if (!key || seen.has(key)) continue;
+      const resolved = resolveClientMeta(inv.clientName, prospects, clientOverrides);
+      seen.set(key, {
+        name: inv.clientName,
+        isContract: resolved.clientType === "contract",
+        address: resolved.address,
+        division: resolved.division,
+      });
+    }
+    for (const overrideName of Object.keys(clientOverrides)) {
+      const key = normalizeClientKey(overrideName);
+      if (!key || seen.has(key)) continue;
+      const resolved = resolveClientMeta(overrideName, prospects, clientOverrides);
+      seen.set(key, {
+        name: overrideName,
+        isContract: resolved.clientType === "contract",
+        address: resolved.address,
+        division: resolved.division,
+      });
+    }
+    return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [prospects, clientOverrides, data.invoices]);
+
   const [draft, setDraft] = useState<InvoiceDraft>(() =>
     createInitialDraft(
       salespersonChoices[0] ?? "Bono",
       preselectedLot,
       preselectedMission,
-      inventoryLots
+      inventoryLots,
+      initialClientPreset
     )
+  );
+
+  const matchedClientMeta = useMemo(
+    () =>
+      draft.customer.trim()
+        ? resolveClientMeta(draft.customer, prospects, clientOverrides)
+        : null,
+    [draft.customer, prospects, clientOverrides]
+  );
+
+  const clientComboboxOptions = useMemo(
+    () =>
+      clientChoices.map((c) => ({
+        value: c.name,
+        subtitle: c.address || undefined,
+        badge: c.isContract ? "Contract" : undefined,
+        badgeTone: c.isContract ? ("contract" as const) : undefined,
+      })),
+    [clientChoices]
   );
 
   // Reserved stock is strictly locked to its matching Client PO / Surat Misi
@@ -494,6 +597,7 @@ export function InvoiceFormView({
   }
 
   function handleDiscard() {
+    onClearInitialClientPreset?.();
     setDraft(createInitialDraft(salespersonChoices[0] ?? "Bono"));
     setErrorMessage(null);
     onDiscard();
@@ -506,18 +610,20 @@ export function InvoiceFormView({
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       onChange={handleChange}
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-3"
     >
       {/* Top Action Bar */}
-      <div className="p-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="p-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="p-t14 p-ink font-semibold">
             Customer Invoices / New
           </span>
           {draft.missionOrderId ? (
             <span className="p-badge-ok tabular-nums">
-              From Surat Misi · PO Client {draft.clientPoNo}
+              From Order · Client PO {draft.clientPoNo}
             </span>
+          ) : matchedClientMeta?.clientType === "contract" ? (
+            <span className="p-badge-contract">Contract — Direct Invoice</span>
           ) : (
             <span className="p-badge-muted">Direct / Draft Invoice</span>
           )}
@@ -561,14 +667,14 @@ export function InvoiceFormView({
 
       {(completedMissions.length > 0 || Boolean(draft.missionOrderId)) && (
         <section
-          aria-label="Surat Misi invoice conversion source"
-          className="p-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+          aria-label="Completed order invoice conversion source"
+          className="p-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
         >
           <div className="flex items-center gap-2.5">
-            <ClipboardText size={17} className="p-ink shrink-0" aria-hidden="true" />
+            <ClipboardText size={16} className="p-ink shrink-0" aria-hidden="true" />
             <div>
               <p className="p-t12 p-ink font-semibold">
-                Convert from Completed Surat Misi (Order Request)
+                Convert from Completed Order
               </p>
               <p className="p-t11 p-muted">
                 Unlocks &amp; pre-fills Reserved Stock tagged to the selected Client PO.
@@ -578,7 +684,7 @@ export function InvoiceFormView({
 
           <div className="flex flex-wrap items-center gap-2">
             <label className="sr-only" htmlFor="inv-mission-source">
-              Select Completed Surat Misi
+              Select Completed Order
             </label>
             <select
               id="inv-mission-source"
@@ -625,62 +731,95 @@ export function InvoiceFormView({
         </section>
       )}
 
-      {/* Row-aligned 2-Column Header Form Card so every left/right dropdown & input aligns horizontally */}
-      <section aria-label="Invoice header details" className="p-card p-5 sm:p-6">
-        <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 md:grid-cols-2">
-          {/* Row 1 Left: Customer (plain text input — history saved automatically to cache database) */}
-          <div>
+      {/* Compact 4-column Header Form Card */}
+      <section aria-label="Invoice header details" className="p-card p-4">
+        <div className="grid grid-cols-1 items-start gap-x-4 gap-y-2.5 md:grid-cols-2 lg:grid-cols-4">
+          {/* Customer with Contract marker & Address auto-fill */}
+          <div className="lg:col-span-2">
             <FieldLabel
               htmlFor="inv-customer"
               label="Customer"
-              hint="Enter customer name; saved automatically to customer history cache"
+              hint="Select registered client (Contract marked) or type a new customer name"
               required
             />
-            <input
+            <SearchableCombobox
               id="inv-customer"
-              type="text"
-              autoComplete="off"
-              data-required-field="true"
+              dataRequiredField
               value={draft.customer}
-              onChange={(e) => updateHeader("customer", e.target.value)}
-              placeholder="Enter customer name..."
-              className="p-field-pill"
+              onChange={(nextCustomer) => {
+                setErrorMessage(null);
+                setDraft((prev) => ({
+                  ...prev,
+                  customer: nextCustomer,
+                }));
+              }}
+              onSelectOption={(opt) => {
+                setErrorMessage(null);
+                const resolved = resolveClientMeta(
+                  opt.value,
+                  prospects,
+                  clientOverrides
+                );
+                setDraft((prev) => ({
+                  ...prev,
+                  customer: opt.value,
+                  salesChannel: resolved.division ?? prev.salesChannel,
+                  internalNote:
+                    !prev.internalNote.trim() && resolved.address
+                      ? `Client Address: ${resolved.address}`
+                      : prev.internalNote,
+                  lines:
+                    resolved.address &&
+                    prev.lines[0] &&
+                    prev.lines[0].analyticTags.length === 0
+                      ? prev.lines.map((l, idx) =>
+                          idx === 0
+                            ? { ...l, analyticTags: [resolved.address] }
+                            : l
+                        )
+                      : prev.lines,
+                }));
+              }}
+              options={clientComboboxOptions}
+              placeholder="Select or enter customer name..."
+              searchPlaceholder="Search customers..."
+              emptyText="No matching client — keep typing for a new customer."
             />
-            <p className="p-t11 p-muted mt-1.5">
-              Plain text entry — customer history is saved to cache on submit.
-            </p>
+            {matchedClientMeta && (matchedClientMeta.address || matchedClientMeta.clientType === "contract") && (
+              <p className="p-t11 p-muted mt-1 flex flex-wrap items-center gap-1.5">
+                {matchedClientMeta.clientType === "contract" && (
+                  <span className="p-badge-contract">Contract</span>
+                )}
+                {matchedClientMeta.address && (
+                  <span className="truncate">{matchedClientMeta.address}</span>
+                )}
+              </p>
+            )}
           </div>
 
-          {/* Row 1 Right: Invoice Date & Due Date */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <FieldLabel
-                htmlFor="inv-date"
-                label="Invoice Date"
-                required
-              />
-              <input
-                id="inv-date"
-                type="date"
-                data-required-field="true"
-                value={draft.invoiceDate}
-                onChange={(e) => updateHeader("invoiceDate", e.target.value)}
-                className="p-field-pill tabular-nums"
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="inv-due-date" label="Due Date" />
-              <input
-                id="inv-due-date"
-                type="date"
-                value={draft.dueDate}
-                onChange={(e) => updateHeader("dueDate", e.target.value)}
-                className="p-field-pill tabular-nums"
-              />
-            </div>
+          <div>
+            <FieldLabel htmlFor="inv-date" label="Invoice Date" required />
+            <input
+              id="inv-date"
+              type="date"
+              data-required-field="true"
+              value={draft.invoiceDate}
+              onChange={(e) => updateHeader("invoiceDate", e.target.value)}
+              className="p-field-pill tabular-nums"
+            />
           </div>
 
-          {/* Row 2 Left: Payment Terms | Row 2 Right: Salesperson */}
+          <div>
+            <FieldLabel htmlFor="inv-due-date" label="Due Date" />
+            <input
+              id="inv-due-date"
+              type="date"
+              value={draft.dueDate}
+              onChange={(e) => updateHeader("dueDate", e.target.value)}
+              className="p-field-pill tabular-nums"
+            />
+          </div>
+
           <div>
             <FieldLabel
               htmlFor="inv-payment-terms"
@@ -699,16 +838,12 @@ export function InvoiceFormView({
                 </option>
               ))}
             </select>
-            <p className="p-t11 p-muted mt-1.5">
-              Payment term used to compute automatic due date.
-            </p>
           </div>
 
           <div>
             <FieldLabel
               htmlFor="inv-salesperson"
               label="Salesperson"
-              hint="Assigned sales representative for this invoice"
               required
             />
             <select
@@ -726,27 +861,10 @@ export function InvoiceFormView({
             </select>
           </div>
 
-          {/* Row 3 Left: Tax Invoice No. | Row 3 Right: Sales Channel */}
-          <div>
-            <FieldLabel
-              htmlFor="inv-faktur-no"
-              label="Tax Invoice No."
-            />
-            <input
-              id="inv-faktur-no"
-              type="text"
-              value={draft.noFakturPajak}
-              onChange={(e) => updateHeader("noFakturPajak", e.target.value)}
-              placeholder="Example: 010.000-26.00000000"
-              className="p-field-pill tabular-nums"
-            />
-          </div>
-
           <div>
             <FieldLabel
               htmlFor="inv-sales-channel"
               label="Sales Channel"
-              hint="Division or sales channel for this transaction"
               required
             />
             <select
@@ -764,26 +882,10 @@ export function InvoiceFormView({
             </select>
           </div>
 
-          {/* Row 4 Left: Tax Invoice Date | Row 4 Right: Authorized Signatory */}
-          <div>
-            <FieldLabel
-              htmlFor="inv-faktur-date"
-              label="Tax Invoice Date"
-            />
-            <input
-              id="inv-faktur-date"
-              type="date"
-              value={draft.tglFakturPajak}
-              onChange={(e) => updateHeader("tglFakturPajak", e.target.value)}
-              className="p-field-pill tabular-nums"
-            />
-          </div>
-
           <div>
             <FieldLabel
               htmlFor="inv-ttd"
-              label="Authorized Signatory (TTD)"
-              hint="Official signatory printed on the invoice document"
+              label="Authorized Signatory"
               required
             />
             <select
@@ -799,6 +901,29 @@ export function InvoiceFormView({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <FieldLabel htmlFor="inv-faktur-no" label="Tax Invoice No. (Optional)" />
+            <input
+              id="inv-faktur-no"
+              type="text"
+              value={draft.noFakturPajak}
+              onChange={(e) => updateHeader("noFakturPajak", e.target.value)}
+              placeholder="e.g. 010.000-26.00000000"
+              className="p-field-pill tabular-nums"
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <FieldLabel htmlFor="inv-faktur-date" label="Tax Invoice Date (Optional)" />
+            <input
+              id="inv-faktur-date"
+              type="date"
+              value={draft.tglFakturPajak}
+              onChange={(e) => updateHeader("tglFakturPajak", e.target.value)}
+              className="p-field-pill tabular-nums"
+            />
           </div>
         </div>
       </section>
@@ -1019,6 +1144,18 @@ export function InvoiceFormView({
                                       }
                                       const lot = lotById.get(val);
                                       if (!lot) return;
+                                      const catalogKey = lot.itemName
+                                        .replace(/\s+/g, " ")
+                                        .trim()
+                                        .toUpperCase();
+                                      const catalogMatch =
+                                        warehouseCatalogByKey.get(catalogKey);
+                                      const preferredSellPrice =
+                                        (lot.defaultSellPrice ?? 0) > 0
+                                          ? (lot.defaultSellPrice ?? 0)
+                                          : (catalogMatch?.defaultSellPrice ?? 0) > 0
+                                            ? catalogMatch!.defaultSellPrice
+                                            : lot.buyUnitPrice;
                                       setManualModeByRow((prev) => ({
                                         ...prev,
                                         [line.id]: false,
@@ -1027,7 +1164,7 @@ export function InvoiceFormView({
                                         inventoryLotId: lot.id,
                                         product: lot.itemName,
                                         uom: lot.uom,
-                                        unitPrice: lot.buyUnitPrice,
+                                        unitPrice: preferredSellPrice,
                                         supplierName: lot.supplier,
                                         buyUnitPrice: lot.buyUnitPrice,
                                         analyticAccount:
@@ -1074,9 +1211,11 @@ export function InvoiceFormView({
                                 {selectedLot ? (
                                   <p className="p-t10 p-muted px-1 leading-snug">
                                     <span>
-                                      {selectedLot.supplier} · Buy{" "}
-                                      {formatIdr(selectedLot.buyUnitPrice)} ·{" "}
-                                      Stock {selectedLot.remainingQty}{" "}
+                                      COGS {formatIdr(selectedLot.buyUnitPrice)}
+                                      {(selectedLot.defaultSellPrice ?? 0) > 0
+                                        ? ` · Default Sell ${formatIdr(selectedLot.defaultSellPrice ?? 0)}`
+                                        : ""}{" "}
+                                      · Stock {selectedLot.remainingQty}{" "}
                                       {selectedLot.uom}
                                     </span>
                                     {line.quantity > selectedLot.remainingQty && (
@@ -1248,17 +1387,12 @@ export function InvoiceFormView({
                           </select>
                         </td>
                         <td className="px-2 py-2.5 align-top">
-                          <input
-                            type="number"
-                            min={0}
-                            step="1000"
+                          <CurrencyInput
                             aria-label="Unit Price"
                             data-required-field="true"
-                            value={line.unitPrice || ""}
-                            onChange={(e) =>
-                              updateLine(line.id, {
-                                unitPrice: Math.max(0, Number(e.target.value) || 0),
-                              })
+                            value={line.unitPrice}
+                            onValueChange={(nextVal) =>
+                              updateLine(line.id, { unitPrice: nextVal })
                             }
                             placeholder=""
                             className="p-cell-pill text-right tabular-nums"

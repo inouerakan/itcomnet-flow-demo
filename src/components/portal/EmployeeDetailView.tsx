@@ -615,7 +615,7 @@ export function EmployeeDetailView({
                   Internal / Standby Duty
                 </p>
                 <p className="p-t11 p-muted mt-1">
-                  No active client Surat Misi assigned to {employee.name} for
+                  No active client orders assigned to {employee.name} for
                   this period.
                 </p>
               </div>

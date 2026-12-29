@@ -536,11 +536,11 @@ export function TargetGauge({
                   strokeLinecap="butt"
                 />
 
-                {/* Soft peach buffer band */}
+                {/* Soft blue buffer band */}
                 <m.path
                   d="M 34 115 A 86 86 0 0 1 206 115"
                   fill="none"
-                  stroke="var(--p-accent-soft)"
+                  stroke="var(--p-accent-border)"
                   strokeWidth="30"
                   strokeDasharray={arcLength}
                   initial={{ strokeDashoffset: arcLength }}
@@ -548,7 +548,7 @@ export function TargetGauge({
                   transition={{ duration: 0.45, ease: PORTAL_EASE }}
                 />
 
-                {/* Main vibrant orange progress arc */}
+                {/* Main royal blue progress arc */}
                 <m.path
                   d="M 34 115 A 86 86 0 0 1 206 115"
                   fill="none"
@@ -605,7 +605,7 @@ export function TargetGauge({
                     width: "14px",
                     height: "4px",
                     borderRadius: "9999px",
-                    backgroundColor: "var(--p-accent-soft)",
+                    backgroundColor: "var(--p-accent-border)",
                   }}
                   aria-hidden="true"
                 />

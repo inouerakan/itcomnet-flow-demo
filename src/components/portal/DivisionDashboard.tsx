@@ -383,7 +383,7 @@ export function DivisionDashboard({
 
             {overview.salesTeam.length === 0 && (
               <p className="p-t12 p-muted py-10 text-center">
-                Belum ada transaksi sales pada kuartal ini.
+                No sales transactions in this quarter yet.
               </p>
             )}
           </div>
@@ -859,7 +859,7 @@ export function DivisionDashboard({
 
             {overview.topClients.length === 0 && (
               <p className="p-t12 p-muted py-12 text-center">
-                Belum ada transaksi klien pada kuartal {selectedQuarter}.
+                No client transactions in quarter {selectedQuarter} yet.
               </p>
             )}
           </div>

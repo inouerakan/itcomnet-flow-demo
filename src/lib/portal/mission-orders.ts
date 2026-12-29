@@ -240,6 +240,7 @@ export function takeMissionOrderWithStockAndProcurement(params: {
       notes: `Auto-generated Draft PO Request from ${mission.missionNo} (PO Client ${mission.clientPoNo} · ${mission.clientName})`,
       isDraftRequest: true,
       poOrigin: "mission-request",
+      prApprovalStatus: "pending_approval",
       deliveryStatus: "pending",
       missionOrderId: mission.id,
       clientPoNo: mission.clientPoNo,
@@ -347,6 +348,7 @@ export function confirmPurchaseArrivalAndSyncMission(params: {
   missions: readonly MissionOrderRecord[];
   poId: string;
   arrivedDeltaByLineId: Record<string, number>;
+  serialNumbersByLineId?: Record<string, string[]>;
 }): {
   nextOrders: PurchaseOrderRecord[];
   nextLots: InventoryLot[];
@@ -355,7 +357,14 @@ export function confirmPurchaseArrivalAndSyncMission(params: {
   updatedMission: MissionOrderRecord | null;
   promotedToReady: boolean;
 } {
-  const { orders, lots, missions, poId, arrivedDeltaByLineId } = params;
+  const {
+    orders,
+    lots,
+    missions,
+    poId,
+    arrivedDeltaByLineId,
+    serialNumbersByLineId,
+  } = params;
   const targetOrder = orders.find((o) => o.id === poId);
   if (!targetOrder) {
     return {
@@ -398,7 +407,8 @@ export function confirmPurchaseArrivalAndSyncMission(params: {
           clientName: linkedMission.clientName,
           neededByItemKey,
         }
-      : undefined
+      : undefined,
+    serialNumbersByLineId
   );
 
   if (!linkedMission) {
@@ -536,7 +546,8 @@ export function approveAndTakeMissionOrderInStore(missionId: string): {
 
 export function confirmPurchaseArrivalInStore(
   poId: string,
-  arrivedDeltaByLineId: Record<string, number>
+  arrivedDeltaByLineId: Record<string, number>,
+  serialNumbersByLineId?: Record<string, string[]>
 ): {
   updatedOrder: PurchaseOrderRecord | null;
   updatedMission: MissionOrderRecord | null;
@@ -552,6 +563,7 @@ export function confirmPurchaseArrivalInStore(
     missions,
     poId,
     arrivedDeltaByLineId,
+    serialNumbersByLineId,
   });
 
   persistPurchaseOrders(res.nextOrders);

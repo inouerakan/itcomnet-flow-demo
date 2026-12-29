@@ -1748,6 +1748,7 @@ export const UOM_OPTIONS = [
   "Unit(s)",
   "Pcs",
   "Set",
+  "Service",
   "Lot",
   "Paket",
   "Bulan",

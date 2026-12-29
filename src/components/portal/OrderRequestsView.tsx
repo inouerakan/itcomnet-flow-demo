@@ -30,10 +30,14 @@ import {
 } from "@/lib/portal/data";
 import {
   DocumentPreviewModal,
+  buildBaspPreviewDoc,
+  buildBastPreviewDoc,
   buildSjPreviewDoc,
   buildSphPreviewDoc,
   type PreviewDocPayload,
 } from "./DocumentPreviewModal";
+import { CurrencyInput } from "./CurrencyInput";
+import { SearchableCombobox } from "./SearchableCombobox";
 import {
   MISSION_LINE_KIND,
   getMissionStatusMeta,
@@ -50,11 +54,24 @@ import {
   type InventoryLot,
 } from "@/lib/portal/purchasing-inventory";
 import {
+  MIN_MARGIN_THRESHOLD_PCT,
+  WORKFLOW_TYPES,
+  WORKFLOW_TYPE_LABELS,
   buildWarehouseCatalogWithHpp,
+  calculateQuotationMargin,
+  evaluateMarginGate,
+  resolveClientMeta,
+  type ClientOverrideMap,
+  type MarginApprovalStatus,
   type ProspectRecord,
   type SimulationOrderMetaMap,
+  type WorkflowType,
 } from "@/lib/portal/b2b-simulation";
-import { m } from "./PortalMotion";
+import {
+  PORTAL_STAGGER_CONTAINER,
+  PORTAL_STAGGER_ITEM,
+  m,
+} from "./PortalMotion";
 import { useFormAutoAdvance } from "./useFormAutoAdvance";
 
 interface OrderRequestsViewProps {
@@ -62,14 +79,26 @@ interface OrderRequestsViewProps {
   missions: MissionOrderRecord[];
   inventoryLots: InventoryLot[];
   prospects?: ProspectRecord[];
+  clientOverrides?: ClientOverrideMap;
   orderMetaMap?: SimulationOrderMetaMap;
-  initialClientPreset?: { name: string; division: MissionDivision } | null;
+  initialClientPreset?: {
+    name: string;
+    division: MissionDivision;
+    address?: string;
+  } | null;
   onClearInitialClientPreset?: () => void;
+  initialQuery?: string;
   periodScope?: PeriodScope;
   onPeriodScopeChange?: (next: PeriodScope) => void;
   onSaveMission: (
     draft: MissionOrderDraft,
-    takeImmediately: boolean
+    takeImmediately: boolean,
+    metaPatch?: {
+      workflowType: WorkflowType;
+      estimatedCogs: number;
+      estimatedMarginPct?: number;
+      marginApprovalStatus: MarginApprovalStatus;
+    }
   ) => {
     mission: MissionOrderRecord;
     createdDraftPoNo?: string;
@@ -78,13 +107,21 @@ interface OrderRequestsViewProps {
   };
   onUpdateMission: (
     missionId: string,
-    draft: MissionOrderDraft
+    draft: MissionOrderDraft,
+    metaPatch?: {
+      workflowType: WorkflowType;
+      estimatedCogs: number;
+      estimatedMarginPct?: number;
+      marginApprovalStatus: MarginApprovalStatus;
+    }
   ) => {
     mission: MissionOrderRecord | null;
     createdDraftPoNo?: string;
     reservedLineCount: number;
     shortfallLineCount: number;
   };
+  onApproveMargin?: (missionId: string) => void;
+  onRejectMargin?: (missionId: string, reason?: string) => void;
   onCancelMission: (missionId: string) => void;
   onTakeMission: (missionId: string) => {
     createdDraftPoNo?: string;
@@ -113,7 +150,7 @@ function createEmptyMissionLine(
     kind,
     itemName: "",
     sku: "",
-    uom: UOM_OPTIONS[0],
+    uom: kind === "service" ? "Service" : UOM_OPTIONS[0],
     qtyRequested: 1,
     unitSellPrice: 0,
     qtyReserved: 0,
@@ -154,14 +191,113 @@ const PROGRESS_STEPS: ReadonlyArray<{
   { key: "invoiced", short: "Invoiced" },
 ];
 
+export function QuotationKpiStrip({
+  missions,
+  periodScope = DEFAULT_PERIOD_SCOPE,
+}: {
+  missions: readonly MissionOrderRecord[];
+  periodScope?: PeriodScope;
+}) {
+  const kpiCounts = useMemo(() => {
+    const scoped =
+      periodScope.preset === "all"
+        ? missions
+        : missions.filter((mItem) =>
+            matchesPeriodScope(mItem.requestDate, periodScope)
+          );
+    let draftCount = 0;
+    let waitingCount = 0;
+    let readyOrProgress = 0;
+    let completedCount = 0;
+    for (const mItem of scoped) {
+      if (mItem.status === "draft") draftCount += 1;
+      else if (mItem.status === "waiting_procurement") waitingCount += 1;
+      else if (
+        mItem.status === "ready_to_install" ||
+        mItem.status === "on_progress"
+      ) {
+        readyOrProgress += 1;
+      } else if (mItem.status === "completed") {
+        completedCount += 1;
+      }
+    }
+    return {
+      total: scoped.length,
+      draftCount,
+      waitingCount,
+      readyOrProgress,
+      completedCount,
+    };
+  }, [missions, periodScope]);
+
+  return (
+    <m.div
+      variants={PORTAL_STAGGER_CONTAINER}
+      initial="hidden"
+      animate="visible"
+      className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4"
+    >
+      <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+        <p className="p-t12 p-muted">Total Quotations</p>
+        <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+          {kpiCounts.total} Orders
+        </p>
+        <p className="p-t11 p-muted mt-1">
+          {kpiCounts.draftCount} draft awaiting Client PO
+        </p>
+      </m.article>
+
+      <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+        <p className="p-t12 p-muted">Waiting Procurement</p>
+        <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+          {kpiCounts.waitingCount} Orders
+        </p>
+        <p className="p-t11 p-muted mt-1">
+          Stock shortfall routed to Procurement
+        </p>
+      </m.article>
+
+      <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+        <p className="p-t12 p-muted">Ready / In Progress</p>
+        <p className="p-t22 p-ink mt-1 font-bold tabular-nums">
+          {kpiCounts.readyOrProgress} Active
+        </p>
+        <p className="p-t11 p-muted mt-1">
+          Reserved stock tagged · Fulfillment stage
+        </p>
+      </m.article>
+
+      <m.article variants={PORTAL_STAGGER_ITEM} className="p-card p-4">
+        <p className="p-t12 p-muted">Ready to Invoice</p>
+        <p
+          className="p-t22 mt-1 font-bold tabular-nums"
+          style={{
+            color:
+              kpiCounts.completedCount > 0
+                ? "var(--p-status-ok-text)"
+                : "var(--p-ink)",
+          }}
+        >
+          {kpiCounts.completedCount} Completed
+        </p>
+        <p className="p-t11 p-muted mt-1">
+          Ready for Finance verification &amp; invoicing
+        </p>
+      </m.article>
+    </m.div>
+  );
+}
+
 export function OrderRequestsView({
   data,
   missions,
   inventoryLots,
   prospects = [],
+  clientOverrides = {},
   orderMetaMap = {},
   initialClientPreset = null,
   onClearInitialClientPreset,
+  initialQuery = "",
   periodScope = DEFAULT_PERIOD_SCOPE,
   onPeriodScopeChange,
   onSaveMission,
@@ -170,6 +306,8 @@ export function OrderRequestsView({
   onTakeMission,
   onSendSph,
   onReceiveClientPo,
+  onApproveMargin,
+  onRejectMargin,
   onOpenPurchasing,
 }: OrderRequestsViewProps) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -192,6 +330,7 @@ export function OrderRequestsView({
         ...base,
         clientName: initialClientPreset.name,
         division: initialClientPreset.division,
+        projectSite: initialClientPreset.address ?? "",
       };
     }
     return base;
@@ -201,8 +340,29 @@ export function OrderRequestsView({
     text: string;
     showPurchasingShortcut?: boolean;
   } | null>(null);
-  const [query, setQuery] = useState("");
-  const [statusFilter] = useState<"all" | MissionOrderStatus>("all");
+  const [query, setQuery] = useState(initialQuery);
+  const [statusFilter, setStatusFilter] = useState<"all" | MissionOrderStatus>(
+    "all"
+  );
+  const [workflowFilter, setWorkflowFilter] = useState<"all" | WorkflowType>(
+    "all"
+  );
+  const [workflowType, setWorkflowType] = useState<WorkflowType>(() => {
+    if (initialClientPreset) {
+      const meta = resolveClientMeta(
+        initialClientPreset.name,
+        prospects,
+        clientOverrides
+      );
+      if (meta.clientType === "contract") return "blanket_contract";
+    }
+    return "project_survey";
+  });
+  const [estCostMap, setEstCostMap] = useState<Record<string, number>>({});
+  const [rejectingMissionId, setRejectingMissionId] = useState<string | null>(
+    null
+  );
+  const [rejectReasonInput, setRejectReasonInput] = useState("");
   const [editingMission, setEditingMission] =
     useState<MissionOrderRecord | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -222,12 +382,19 @@ export function OrderRequestsView({
       simMeta?.sphNo ||
       `SPH/DRAFT/${mission.missionNo.split("/").pop() ?? "001"}`;
 
+    const resolvedClient = resolveClientMeta(
+      mission.clientName,
+      prospects,
+      clientOverrides
+    );
     setPreviewDoc(
       buildSphPreviewDoc({
         sphNo,
         sphStatus: effectiveSphStatus,
+        revisedCount: simMeta?.revisedCount,
         requestDate: mission.requestDate,
         clientName: mission.clientName,
+        clientAddress: resolvedClient.address || mission.projectSite,
         clientPoNo: mission.clientPoNo,
         projectName: mission.projectName,
         projectSite: mission.projectSite,
@@ -236,9 +403,12 @@ export function OrderRequestsView({
         notes: mission.notes,
         lines: mission.lines,
         primaryAction:
-          effectiveSphStatus === "draft" && onSendSph
+          effectiveSphStatus === "draft" &&
+          onSendSph &&
+          simMeta?.marginApprovalStatus !== "pending_approval" &&
+          simMeta?.marginApprovalStatus !== "rejected"
             ? {
-                label: "Kirim SPH",
+                label: "Send Quotation",
                 onClick: () => {
                   handleSendSphClick(mission);
                   setPreviewDoc(null);
@@ -250,12 +420,18 @@ export function OrderRequestsView({
   }
 
   function openSphPreviewFromDraft() {
+    const resolvedClient = resolveClientMeta(
+      draft.clientName,
+      prospects,
+      clientOverrides
+    );
     setPreviewDoc(
       buildSphPreviewDoc({
         sphNo: "SPH/DRAFT/PREVIEW",
         sphStatus: "draft",
         requestDate: draft.requestDate,
-        clientName: draft.clientName.trim() || "(Belum diisi)",
+        clientName: draft.clientName.trim() || "(Not specified)",
+        clientAddress: resolvedClient.address || draft.projectSite.trim(),
         clientPoNo: draft.clientPoNo.trim(),
         projectName: draft.projectName.trim(),
         projectSite: draft.projectSite.trim(),
@@ -271,19 +447,53 @@ export function OrderRequestsView({
   const clientSuggestions = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of prospects) {
-      const label = p.status === "prospek" ? "Prospek" : "Client";
-      map.set(p.name, `${label} · ${p.division}`);
+      const label = p.status === "prospek" ? "Prospect" : "Client";
+      const contractTag = p.clientType === "contract" ? " · Contract" : "";
+      map.set(p.name, `${label}${contractTag} · ${p.division}`);
     }
     for (const c of formOptions.customers) {
-      if (!map.has(c)) map.set(c, "Client existing");
+      if (!map.has(c)) {
+        const meta = resolveClientMeta(c, prospects, clientOverrides);
+        map.set(
+          c,
+          meta.clientType === "contract"
+            ? "Active Client · Contract"
+            : "Active Client"
+        );
+      }
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [prospects, formOptions.customers]);
+  }, [prospects, clientOverrides, formOptions.customers]);
 
   // Catalog suggestions aggregated from available warehouse PO lots + HPP (Step 2)
   const catalogItems = useMemo(
     () => buildWarehouseCatalogWithHpp(inventoryLots),
     [inventoryLots]
+  );
+
+  const clientComboboxOptions = useMemo(
+    () =>
+      clientSuggestions.map(([name, subtitle]) => {
+        const meta = resolveClientMeta(name, prospects, clientOverrides);
+        return {
+          value: name,
+          subtitle: meta.address ? `${subtitle} · ${meta.address}` : subtitle,
+          badge: meta.clientType === "contract" ? "Contract" : undefined,
+          badgeTone: meta.clientType === "contract" ? ("contract" as const) : undefined,
+        };
+      }),
+    [clientSuggestions, prospects, clientOverrides]
+  );
+
+  const catalogComboboxOptions = useMemo(
+    () =>
+      catalogItems.map((c) => ({
+        value: c.itemName,
+        subtitle: `${c.availableQty} ${c.uom} · COGS ${formatIdr(c.avgHpp)}${c.defaultSellPrice > 0 ? ` · Sell ${formatIdr(c.defaultSellPrice)}` : ""}`,
+        badge: c.sku || undefined,
+        badgeTone: "muted" as const,
+      })),
+    [catalogItems]
   );
 
   const scopedMissions = useMemo(() => {
@@ -293,11 +503,32 @@ export function OrderRequestsView({
     );
   }, [missions, periodScope]);
 
+  const liveMargin = useMemo(
+    () =>
+      calculateQuotationMargin(
+        draft.lines.map((line) => ({
+          qtyRequested: line.qtyRequested,
+          unitSellPrice: line.unitSellPrice,
+          estimatedCost: estCostMap[line.id] ?? 0,
+        }))
+      ),
+    [draft.lines, estCostMap]
+  );
+
+  const liveMarginGate = useMemo(
+    () => evaluateMarginGate(liveMargin.marginPct, liveMargin.hasCogs),
+    [liveMargin.marginPct, liveMargin.hasCogs]
+  );
+
   const filteredMissions = useMemo(() => {
     const q = query.trim().toLowerCase();
     return scopedMissions.filter((mItem) => {
       if (statusFilter !== "all" && mItem.status !== statusFilter) {
         return false;
+      }
+      if (workflowFilter !== "all") {
+        const wf = orderMetaMap[mItem.id]?.workflowType ?? "project_survey";
+        if (wf !== workflowFilter) return false;
       }
       if (!q) return true;
       const linesHay = mItem.lines
@@ -312,7 +543,7 @@ export function OrderRequestsView({
         linesHay.includes(q)
       );
     });
-  }, [scopedMissions, statusFilter, query]);
+  }, [scopedMissions, statusFilter, workflowFilter, orderMetaMap, query]);
 
   function getAvailableWarehouseQty(itemName: string, sku: string): number {
     if (!itemName.trim() && !sku.trim()) return 0;
@@ -389,6 +620,20 @@ export function OrderRequestsView({
   function handleStartEditMission(mission: MissionOrderRecord) {
     setErrorMessage(null);
     setEditingMission(mission);
+    setWorkflowType(orderMetaMap[mission.id]?.workflowType ?? "project_survey");
+    const seededCosts: Record<string, number> = {};
+    for (const line of mission.lines) {
+      if (line.kind === "goods") {
+        const match = catalogItems.find(
+          (c) =>
+            c.itemName.toUpperCase() === line.itemName.trim().toUpperCase()
+        );
+        seededCosts[line.id] = match?.avgHpp ?? 0;
+      } else {
+        seededCosts[line.id] = 0;
+      }
+    }
+    setEstCostMap(seededCosts);
     setDraft({
       clientPoNo: mission.clientPoNo,
       clientPoAttachmentName: mission.clientPoAttachmentName ?? "",
@@ -409,6 +654,8 @@ export function OrderRequestsView({
   function handleCancelEditForm() {
     setEditingMission(null);
     setErrorMessage(null);
+    setWorkflowType("project_survey");
+    setEstCostMap({});
     setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
     onClearInitialClientPreset?.();
     setSubMode("queue");
@@ -425,38 +672,58 @@ export function OrderRequestsView({
       return;
     }
 
+    const metaPatch = {
+      workflowType,
+      estimatedCogs: liveMargin.estimatedCogs,
+      estimatedMarginPct: liveMargin.marginPct ?? undefined,
+      marginApprovalStatus: liveMarginGate.status,
+    };
+
+    const effectiveTake = takeImmediately && !liveMarginGate.requiresApproval;
+
     if (editingMission) {
-      const updated = onUpdateMission(editingMission.id, parsed.data);
+      const wasSent = orderMetaMap[editingMission.id]?.sphStatus === "sent";
+      const updated = onUpdateMission(editingMission.id, parsed.data, metaPatch);
       if (updated.mission) {
         setStatusNotice({
           text: updated.createdDraftPoNo
             ? `${updated.mission.missionNo} updated & stock re-checked. Draft PO Request ${updated.createdDraftPoNo} generated for shortfall items.`
-            : `${updated.mission.missionNo} (PO Client ${updated.mission.clientPoNo}) updated successfully.`,
+            : liveMarginGate.requiresApproval
+              ? `${updated.mission.missionNo} saved — margin below ${MIN_MARGIN_THRESHOLD_PCT}% requires manager approval before sending.`
+              : wasSent
+                ? `${updated.mission.missionNo} revised & saved (marked as Revised). Ready to receive Client PO.`
+                : `${updated.mission.missionNo} (Client PO ${updated.mission.clientPoNo}) updated successfully.`,
           showPurchasingShortcut: Boolean(updated.createdDraftPoNo),
         });
       }
       setEditingMission(null);
       setErrorMessage(null);
+      setWorkflowType("project_survey");
+      setEstCostMap({});
       setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
       setSubMode("queue");
       return;
     }
 
-    const result = onSaveMission(parsed.data, takeImmediately);
-    if (takeImmediately) {
+    const result = onSaveMission(parsed.data, effectiveTake, metaPatch);
+    if (effectiveTake) {
       if (result.createdDraftPoNo) {
         setStatusNotice({
-          text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) approved & taken. Reserved ${result.reservedLineCount} in-stock line(s) and auto-created Draft PO Request ${result.createdDraftPoNo} for Purchasing.`,
+          text: `${result.mission.missionNo} (Client PO ${result.mission.clientPoNo}) approved & forwarded. Reserved ${result.reservedLineCount} in-stock line(s) and auto-created Draft PO Request ${result.createdDraftPoNo} for Procurement.`,
           showPurchasingShortcut: true,
         });
       } else {
         setStatusNotice({
-          text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) approved & taken. All items ready/reserved — status is Ready to Install.`,
+          text: `${result.mission.missionNo} (Client PO ${result.mission.clientPoNo}) approved & forwarded. All items reserved — ready for DO (SJ).`,
         });
       }
+    } else if (liveMarginGate.requiresApproval) {
+      setStatusNotice({
+        text: `${result.mission.missionNo} saved as Draft (Pending Margin Approval). Margin is below ${MIN_MARGIN_THRESHOLD_PCT}%.`,
+      });
     } else {
       setStatusNotice({
-        text: `${result.mission.missionNo} (PO Client ${result.mission.clientPoNo}) saved as Draft. Click "Approve / Taken" when ready to lock warehouse stock.`,
+        text: `${result.mission.missionNo} saved as Draft Quotation. Preview or click "Send Quotation" when ready.`,
       });
     }
 
@@ -464,6 +731,8 @@ export function OrderRequestsView({
       onPeriodScopeChange?.(DEFAULT_PERIOD_SCOPE);
     }
     setErrorMessage(null);
+    setWorkflowType("project_survey");
+    setEstCostMap({});
     setDraft(createInitialMissionDraft(salesChoices[0] ?? "Bono"));
     onClearInitialClientPreset?.();
     setSubMode("queue");
@@ -475,7 +744,7 @@ export function OrderRequestsView({
     }
     const existingSph = orderMetaMap[mission.id]?.sphNo;
     setStatusNotice({
-      text: `SPH ${existingSph || ""} untuk ${mission.clientName} ditandai Terkirim (Step 3 selesai). Lanjut klik "Terima PO Client" saat PO diterima.`,
+      text: `Quotation ${existingSph || ""} for ${mission.clientName} marked as Sent (Step 3 complete). Click "Receive Client PO" when confirmed.`,
     });
   }
 
@@ -502,36 +771,9 @@ export function OrderRequestsView({
 
   return (
     <div className="min-w-0 space-y-4">
-      {/* Single-row toolbar: SPH Queue / + Buat SPH Baru aligned with Search */}
+      {/* Single-row toolbar anchored above KPIs so tab position never shifts */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="p-seg-tabs"
-          role="tablist"
-          aria-label="Order Request panel mode"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subMode === "queue"}
-            data-active={subMode === "queue"}
-            onClick={() => setSubMode("queue")}
-            className="p-seg-tab cursor-pointer"
-          >
-            SPH Queue ({scopedMissions.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subMode === "new"}
-            data-active={subMode === "new"}
-            onClick={() => setSubMode("new")}
-            className="p-seg-tab cursor-pointer"
-          >
-            + Buat SPH Baru
-          </button>
-        </div>
-
-        <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5">
+        <div className="flex flex-1 flex-wrap items-center justify-start gap-2.5">
           {subMode === "queue" && (
             <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
               <MagnifyingGlass
@@ -543,12 +785,12 @@ export function OrderRequestsView({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search SPH, Client PO, customer, or item..."
-                aria-label="Search SPH orders"
-                className="p-t13 p-ink w-full border py-2 pr-3 pl-9 focus:outline-none"
+                placeholder="Search Quotation, Client PO, customer, or item..."
+                aria-label="Search quotation orders"
+                className="p-t13 p-ink w-full border py-1.5 pr-3 pl-9 focus:outline-none"
                 style={{
                   borderRadius: "9999px",
-                  borderColor: "var(--p-border)",
+                  borderColor: "var(--p-border-strong)",
                   backgroundColor: "var(--p-surface)",
                 }}
               />
@@ -560,8 +802,35 @@ export function OrderRequestsView({
             onClick={onOpenPurchasing}
             className="p-btn-sm inline-flex shrink-0 cursor-pointer items-center gap-1.5"
           >
-            <span>Buka Procurement</span>
+            <span>Open Procurement</span>
             <ArrowRight size={12} weight="bold" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div
+          className="p-seg-tabs shrink-0"
+          role="tablist"
+          aria-label="Order Request panel mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subMode === "queue"}
+            data-active={subMode === "queue"}
+            onClick={() => setSubMode("queue")}
+            className="p-seg-tab cursor-pointer"
+          >
+            Quotation Queue ({scopedMissions.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subMode === "new"}
+            data-active={subMode === "new"}
+            onClick={() => setSubMode("new")}
+            className="p-seg-tab cursor-pointer"
+          >
+            + New Quotation
           </button>
         </div>
       </div>
@@ -616,26 +885,38 @@ export function OrderRequestsView({
           className="min-w-0 space-y-4"
         >
           {/* Top Action Bar */}
-          <div className="p-card flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
-            <div className="flex flex-wrap items-center gap-2.5">
+          <div className="p-card p-card-accent flex min-w-0 flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
               <ClipboardText
-                size={18}
-                className="p-ink shrink-0"
+                size={17}
+                style={{ color: "var(--p-accent)" }}
                 aria-hidden="true"
               />
               <span className="p-t14 p-ink font-semibold">
                 {editingMission
-                  ? `Edit SPH · ${editingMission.missionNo}`
-                  : "Draft SPH (Surat Penawaran Harga)"}
+                  ? `Edit Quotation · ${editingMission.missionNo}`
+                  : "Draft Quotation"}
               </span>
               <span className="p-badge-muted">
-                {editingMission ? "Editing Mode" : "Step 2–3 · Sales"}
+                {editingMission
+                  ? orderMetaMap[editingMission.id]?.sphStatus === "sent"
+                    ? "Revision Mode"
+                    : "Editing Mode"
+                  : "Step 2–3 · Sales"}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {editingMission ? (
                 <>
+                  <button
+                    type="button"
+                    onClick={openSphPreviewFromDraft}
+                    className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                  >
+                    <Eye size={13} aria-hidden="true" />
+                    <span>Preview Quotation</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleCancelEditForm}
@@ -660,7 +941,7 @@ export function OrderRequestsView({
                     className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
                   >
                     <Eye size={13} aria-hidden="true" />
-                    <span>Preview SPH</span>
+                    <span>Preview Quotation</span>
                   </button>
                   <m.button
                     type="submit"
@@ -668,7 +949,7 @@ export function OrderRequestsView({
                     className="p-btn-save cursor-pointer"
                   >
                     <Check size={14} weight="bold" aria-hidden="true" />
-                    <span>Save as Draft SPH</span>
+                    <span>Save Draft Quotation</span>
                   </m.button>
                 </>
               )}
@@ -678,7 +959,7 @@ export function OrderRequestsView({
           {errorMessage && (
             <div
               role="alert"
-              className="p-t12 flex items-center gap-2.5 px-4 py-3"
+              className="p-t12 flex items-center gap-2.5 px-4 py-2.5"
               style={{
                 borderRadius: "12px",
                 backgroundColor: "var(--p-heat-1)",
@@ -691,21 +972,62 @@ export function OrderRequestsView({
             </div>
           )}
 
-          {/* Header Client PO Metadata */}
+          {/* Compact Header Metadata (3–4 cols on desktop) */}
           <section
-            aria-label="Surat Misi Client PO header"
-            className="p-card p-5 sm:p-6"
+            aria-label="Quotation header details"
+            className="p-card space-y-3 p-4"
           >
-            <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label
+                  htmlFor="sm-customer"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Client / Customer <span style={{ color: "var(--p-accent)" }}>*</span>
+                </label>
+                <SearchableCombobox
+                  id="sm-customer"
+                  dataRequiredField
+                  value={draft.clientName}
+                  onChange={(nextName) => {
+                    setErrorMessage(null);
+                    setDraft((prev) => ({
+                      ...prev,
+                      clientName: nextName,
+                    }));
+                  }}
+                  onSelectOption={(opt) => {
+                    const meta = resolveClientMeta(
+                      opt.value,
+                      prospects,
+                      clientOverrides
+                    );
+                    setErrorMessage(null);
+                    setDraft((prev) => ({
+                      ...prev,
+                      clientName: opt.value,
+                      projectSite: meta.address || prev.projectSite,
+                      division: meta.division || prev.division,
+                    }));
+                    if (meta.clientType === "contract") {
+                      setWorkflowType("blanket_contract");
+                    } else if (workflowType === "blanket_contract") {
+                      setWorkflowType("project_survey");
+                    }
+                  }}
+                  options={clientComboboxOptions}
+                  placeholder="Select prospect/client or type..."
+                  searchPlaceholder="Search client or prospect..."
+                  emptyText="No matching client — keep typing for a new client."
+                />
+              </div>
+
               <div>
                 <label
                   htmlFor="sm-client-po"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                  className="p-t11 p-ink mb-1 block font-semibold"
                 >
-                  Client PO Number
-                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
-                    *
-                  </span>
+                  Client PO Reference <span style={{ color: "var(--p-accent)" }}>*</span>
                 </label>
                 <input
                   id="sm-client-po"
@@ -716,76 +1038,14 @@ export function OrderRequestsView({
                   placeholder="e.g. PO-CLIENT-2026-089"
                   className="p-field-pill tabular-nums"
                 />
-                <p className="p-t11 p-muted mt-1.5">
-                  Used to tag &amp; lock Reserved Stock in warehouse exclusively for this Client PO.
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="sm-po-file"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
-                >
-                  Upload Client PO Document{" "}
-                  <span className="p-t10 p-muted font-normal">(Optional)</span>
-                </label>
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="sm-po-file"
-                    className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
-                  >
-                    <UploadSimple size={13} weight="bold" aria-hidden="true" />
-                    <span>Attach File</span>
-                  </label>
-                  <input
-                    id="sm-po-file"
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    onChange={handleAttachmentChange}
-                    className="sr-only"
-                  />
-                  <span className="p-t11 p-muted truncate">
-                    {draft.clientPoAttachmentName || "PDF / Image scan of Client PO"}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="sm-customer"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
-                >
-                  Client / Customer Name
-                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
-                    *
-                  </span>
-                </label>
-                <input
-                  id="sm-customer"
-                  type="text"
-                  list="sm-client-options"
-                  data-required-field="true"
-                  value={draft.clientName}
-                  onChange={(e) => updateHeader("clientName", e.target.value)}
-                  placeholder="Pilih prospek/client atau ketik baru..."
-                  className="p-field-pill"
-                />
-                <datalist id="sm-client-options">
-                  {clientSuggestions.map(([name, meta]) => (
-                    <option key={name} value={name} label={meta} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
                 <label
                   htmlFor="sm-salesperson"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                  className="p-t11 p-ink mb-1 block font-semibold"
                 >
-                  Assigned Salesperson
-                  <span className="ml-0.5" style={{ color: "var(--p-accent)" }}>
-                    *
-                  </span>
+                  Salesperson <span style={{ color: "var(--p-accent)" }}>*</span>
                 </label>
                 <select
                   id="sm-salesperson"
@@ -802,113 +1062,160 @@ export function OrderRequestsView({
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="sm-division"
-                    className="p-t12 p-ink mb-1.5 block font-semibold"
-                  >
-                    Division
-                  </label>
-                  <select
-                    id="sm-division"
-                    value={draft.division}
-                    onChange={(e) =>
-                      updateHeader("division", e.target.value as MissionDivision)
-                    }
-                    className="p-field-pill"
-                  >
-                    <option value="ICT">ICT</option>
-                    <option value="MS">MS (Managed Service)</option>
-                    <option value="FOA">FOA</option>
-                    <option value="Lainnya">Lainnya</option>
-                  </select>
-                </div>
-                <div>
-                  <label
-                    htmlFor="sm-date"
-                    className="p-t12 p-ink mb-1.5 block font-semibold"
-                  >
-                    Request Date
-                  </label>
-                  <input
-                    id="sm-date"
-                    type="date"
-                    value={draft.requestDate}
-                    onChange={(e) => updateHeader("requestDate", e.target.value)}
-                    className="p-field-pill tabular-nums"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="sm-project"
-                    className="p-t12 p-ink mb-1.5 block font-semibold"
-                  >
-                    Project Name
-                  </label>
-                  <input
-                    id="sm-project"
-                    type="text"
-                    value={draft.projectName}
-                    onChange={(e) => updateHeader("projectName", e.target.value)}
-                    placeholder="e.g. Pengadaan Switch & Instalasi"
-                    className="p-field-pill"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="sm-deadline"
-                    className="p-t12 p-ink mb-1.5 block font-semibold"
-                  >
-                    Target Deadline
-                  </label>
-                  <input
-                    id="sm-deadline"
-                    type="date"
-                    value={draft.targetDeadline}
-                    onChange={(e) =>
-                      updateHeader("targetDeadline", e.target.value)
-                    }
-                    className="p-field-pill tabular-nums"
-                  />
-                </div>
+              <div>
+                <label
+                  htmlFor="sm-division"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Division
+                </label>
+                <select
+                  id="sm-division"
+                  value={draft.division}
+                  onChange={(e) =>
+                    updateHeader("division", e.target.value as MissionDivision)
+                  }
+                  className="p-field-pill"
+                >
+                  <option value="ICT">ICT</option>
+                  <option value="MS">MS (Managed Service)</option>
+                  <option value="FOA">FOA</option>
+                  <option value="Lainnya">Lainnya</option>
+                </select>
               </div>
 
               <div>
                 <label
-                  htmlFor="sm-site"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                  htmlFor="sm-date"
+                  className="p-t11 p-ink mb-1 block font-semibold"
                 >
-                  Project Site / Location
+                  Quotation Date
+                </label>
+                <input
+                  id="sm-date"
+                  type="date"
+                  value={draft.requestDate}
+                  onChange={(e) => updateHeader("requestDate", e.target.value)}
+                  className="p-field-pill tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sm-deadline"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Target Deadline
+                </label>
+                <input
+                  id="sm-deadline"
+                  type="date"
+                  value={draft.targetDeadline}
+                  onChange={(e) => updateHeader("targetDeadline", e.target.value)}
+                  className="p-field-pill tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-1">
+                <label
+                  htmlFor="sm-workflow"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Workflow Type
+                </label>
+                <select
+                  id="sm-workflow"
+                  value={workflowType}
+                  onChange={(e) =>
+                    setWorkflowType(e.target.value as WorkflowType)
+                  }
+                  className="p-field-pill"
+                >
+                  <option value="project_survey">Project w/ Survey</option>
+                  <option value="direct_retail">Direct Retail (No Survey)</option>
+                  <option value="blanket_contract">Blanket Contract</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-1">
+                <label
+                  htmlFor="sm-project"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Project Name
+                </label>
+                <input
+                  id="sm-project"
+                  type="text"
+                  value={draft.projectName}
+                  onChange={(e) => updateHeader("projectName", e.target.value)}
+                  placeholder="e.g. Network Switch Upgrade"
+                  className="p-field-pill"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="lg:col-span-5">
+                <label
+                  htmlFor="sm-site"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Client Address / Project Site
                 </label>
                 <input
                   id="sm-site"
                   type="text"
                   value={draft.projectSite}
                   onChange={(e) => updateHeader("projectSite", e.target.value)}
-                  placeholder="Optional site address or branch..."
+                  placeholder="Auto-filled from client profile or enter site..."
                   className="p-field-pill"
                 />
               </div>
 
-              <div>
+              <div className="lg:col-span-4">
                 <label
                   htmlFor="sm-notes"
-                  className="p-t12 p-ink mb-1.5 block font-semibold"
+                  className="p-t11 p-ink mb-1 block font-semibold"
                 >
-                  Project Notes
+                  Notes / Terms
                 </label>
                 <input
                   id="sm-notes"
                   type="text"
                   value={draft.notes}
                   onChange={(e) => updateHeader("notes", e.target.value)}
-                  placeholder="Scope notes, delivery instructions..."
+                  placeholder="Scope notes, delivery terms..."
                   className="p-field-pill"
                 />
+              </div>
+
+              <div className="lg:col-span-3">
+                <label
+                  htmlFor="sm-po-file"
+                  className="p-t11 p-ink mb-1 block font-semibold"
+                >
+                  Client PO File <span className="p-t10 p-muted font-normal">(Optional)</span>
+                </label>
+                <div className="flex h-[36px] items-center gap-2">
+                  <label
+                    htmlFor="sm-po-file"
+                    className="p-btn-sm inline-flex shrink-0 cursor-pointer items-center gap-1.5"
+                  >
+                    <UploadSimple size={12} weight="bold" aria-hidden="true" />
+                    <span>Attach</span>
+                  </label>
+                  <input
+                    id="sm-po-file"
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={handleAttachmentChange}
+                    className="sr-only"
+                  />
+                  <span className="p-t10 p-muted truncate">
+                    {draft.clientPoAttachmentName || "PDF / Image"}
+                  </span>
+                </div>
               </div>
             </div>
           </section>
@@ -930,26 +1237,29 @@ export function OrderRequestsView({
             </div>
 
             <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
+              <table className="w-full min-w-[960px] table-fixed border-collapse text-left">
                 <thead>
                   <tr
                     className="p-table-head border-b"
                     style={{ borderColor: "var(--p-border)" }}
                   >
-                    <th className="w-[108px] px-2.5 py-2.5 font-medium">Type</th>
-                    <th className="w-[240px] px-2.5 py-2.5 font-medium">
+                    <th className="w-[100px] px-2.5 py-2.5 font-medium">Type</th>
+                    <th className="w-[225px] px-2.5 py-2.5 font-medium">
                       Item / Service Name
                     </th>
-                    <th className="w-[120px] px-2.5 py-2.5 font-medium">SKU</th>
-                    <th className="w-[90px] px-2.5 py-2.5 font-medium">Qty</th>
-                    <th className="w-[105px] px-2.5 py-2.5 font-medium">UoM</th>
-                    <th className="w-[145px] px-2.5 py-2.5 text-right font-medium">
+                    <th className="w-[110px] px-2.5 py-2.5 font-medium">SKU</th>
+                    <th className="w-[78px] px-2.5 py-2.5 font-medium">Qty</th>
+                    <th className="w-[95px] px-2.5 py-2.5 font-medium">UoM</th>
+                    <th className="w-[138px] px-2.5 py-2.5 text-right font-medium">
                       Sell Unit Price
                     </th>
-                    <th className="w-[155px] px-2.5 py-2.5 font-medium">
+                    <th className="w-[138px] px-2.5 py-2.5 text-right font-medium">
+                      Est. Cost / HPP
+                    </th>
+                    <th className="w-[148px] px-2.5 py-2.5 font-medium">
                       Warehouse Check
                     </th>
-                    <th className="w-[46px] px-1 py-2.5 text-center font-medium">
+                    <th className="w-[44px] px-1 py-2.5 text-center font-medium">
                       <span className="sr-only">Delete</span>
                     </th>
                   </tr>
@@ -976,11 +1286,20 @@ export function OrderRequestsView({
                           <select
                             aria-label="Line item type"
                             value={line.kind}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const nextKind = e.target.value as MissionLineKind;
                               updateLine(line.id, {
-                                kind: e.target.value as MissionLineKind,
-                              })
-                            }
+                                kind: nextKind,
+                                uom:
+                                  nextKind === "service" &&
+                                  line.uom === UOM_OPTIONS[0]
+                                    ? "Service"
+                                    : nextKind === "goods" &&
+                                        line.uom === "Service"
+                                      ? UOM_OPTIONS[0]
+                                      : line.uom,
+                              });
+                            }}
                             className="p-cell-pill"
                           >
                             {MISSION_LINE_KIND.map((k) => (
@@ -992,39 +1311,61 @@ export function OrderRequestsView({
                         </td>
 
                         <td className="px-2 py-2.5 align-top">
-                          <input
-                            type="text"
-                            list={
-                              line.kind === "goods"
-                                ? "sm-catalog-items"
-                                : undefined
-                            }
-                            aria-label="Requested item or service name"
-                            data-required-field="true"
-                            value={line.itemName}
-                            onChange={(e) => {
-                              const nextName = e.target.value;
-                              const match = catalogItems.find(
-                                (c) =>
-                                  c.itemName.toUpperCase() ===
-                                  nextName.trim().toUpperCase()
-                              );
-                              updateLine(line.id, {
-                                itemName: nextName,
-                                sku: match?.sku || line.sku,
-                                uom: match?.uom || line.uom,
-                              });
-                            }}
-                            placeholder={
-                              line.kind === "goods"
-                                ? "Pick warehouse item or type new..."
-                                : "e.g. Jasa Instalasi & Konfigurasi"
-                            }
-                            className="p-cell-pill"
-                          />
+                          {line.kind === "goods" ? (
+                            <SearchableCombobox
+                              ariaLabel="Requested item or service name"
+                              dataRequiredField
+                              value={line.itemName}
+                              onChange={(nextName) => {
+                                updateLine(line.id, { itemName: nextName });
+                              }}
+                              onSelectOption={(opt) => {
+                                const match = catalogItems.find(
+                                  (c) =>
+                                    c.itemName.toUpperCase() ===
+                                    opt.value.trim().toUpperCase()
+                                );
+                                updateLine(line.id, {
+                                  itemName: opt.value,
+                                  sku: match?.sku || line.sku,
+                                  uom: match?.uom || line.uom,
+                                  unitSellPrice:
+                                    match && match.defaultSellPrice > 0
+                                      ? match.defaultSellPrice
+                                      : line.unitSellPrice,
+                                });
+                                if (match && match.avgHpp > 0) {
+                                  setEstCostMap((prev) => ({
+                                    ...prev,
+                                    [line.id]: match.avgHpp,
+                                  }));
+                                }
+                              }}
+                              options={catalogComboboxOptions}
+                              placeholder="Pick warehouse item or type..."
+                              searchPlaceholder="Search inventory items..."
+                              emptyText="No matching item — keep typing as custom item."
+                              className="p-cell-pill"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              aria-label="Requested item or service name"
+                              data-required-field="true"
+                              value={line.itemName}
+                              onChange={(e) =>
+                                updateLine(line.id, { itemName: e.target.value })
+                              }
+                              placeholder="e.g. Installation & Configuration Service"
+                              className="p-cell-pill"
+                            />
+                          )}
                           {catalogMatch && line.kind === "goods" && (
                             <span className="p-t10 p-muted mt-0.5 block tabular-nums">
-                              SKU {catalogMatch.sku || "—"} · Est. HPP {formatIdr(catalogMatch.avgHpp)}
+                              SKU {catalogMatch.sku || "—"} · COGS {formatIdr(catalogMatch.avgHpp)}
+                              {catalogMatch.defaultSellPrice > 0
+                                ? ` · Default Sell ${formatIdr(catalogMatch.defaultSellPrice)}`
+                                : ""}
                             </span>
                           )}
                         </td>
@@ -1080,20 +1421,28 @@ export function OrderRequestsView({
                         </td>
 
                         <td className="px-2 py-2.5 align-top">
-                          <input
-                            type="number"
-                            min={0}
+                          <CurrencyInput
                             aria-label="Unit sell price"
-                            value={line.unitSellPrice || ""}
-                            onChange={(e) =>
-                              updateLine(line.id, {
-                                unitSellPrice: Math.max(
-                                  0,
-                                  Number(e.target.value) || 0
-                                ),
-                              })
+                            value={line.unitSellPrice}
+                            onValueChange={(nextVal) =>
+                              updateLine(line.id, { unitSellPrice: nextVal })
                             }
                             placeholder=""
+                            className="p-cell-pill text-right tabular-nums"
+                          />
+                        </td>
+
+                        <td className="px-2 py-2.5 align-top">
+                          <CurrencyInput
+                            aria-label="Estimated cost per unit (HPP)"
+                            value={estCostMap[line.id] ?? 0}
+                            onValueChange={(nextVal) =>
+                              setEstCostMap((prev) => ({
+                                ...prev,
+                                [line.id]: nextVal,
+                              }))
+                            }
+                            placeholder="Optional"
                             className="p-cell-pill text-right tabular-nums"
                           />
                         </td>
@@ -1107,20 +1456,20 @@ export function OrderRequestsView({
                             <div className="space-y-1">
                               {shortfall === 0 ? (
                                 <span className="p-badge-ok">
-                                  Stok Cukup ({availQty} avail)
+                                  In Stock ({availQty} avail)
                                 </span>
                               ) : availQty > 0 ? (
                                 <span className="p-badge-warn">
-                                  {availQty} avail · Kurang {shortfall}
+                                  {availQty} avail · Shortage {shortfall}
                                 </span>
                               ) : (
                                 <span className="p-badge-warn">
-                                  0 stock · Kurang {shortfall}
+                                  0 stock · Shortage {shortfall}
                                 </span>
                               )}
                               {catalogMatch && catalogMatch.avgHpp > 0 && (
                                 <p className="p-t10 p-muted tabular-nums">
-                                  HPP: {formatIdr(catalogMatch.avgHpp)}
+                                  COGS: {formatIdr(catalogMatch.avgHpp)}
                                 </p>
                               )}
                             </div>
@@ -1143,16 +1492,6 @@ export function OrderRequestsView({
                   })}
                 </tbody>
               </table>
-
-              <datalist id="sm-catalog-items">
-                {catalogItems.map((c) => (
-                  <option
-                    key={c.itemName}
-                    value={c.itemName}
-                    label={`${c.availableQty} ${c.uom} · HPP ${formatIdr(c.avgHpp)}`}
-                  />
-                ))}
-              </datalist>
             </div>
 
             <div
@@ -1178,20 +1517,129 @@ export function OrderRequestsView({
                 </button>
               </div>
 
-              <span className="p-t13 p-ink font-semibold tabular-nums">
-                Estimated Value:{" "}
-                {formatIdr(
-                  draft.lines.reduce(
-                    (s, l) => s + l.qtyRequested * l.unitSellPrice,
-                    0
-                  )
-                )}
-              </span>
+              <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                <span className="p-t12 p-charcoal">
+                  Est. Value:{" "}
+                  <strong className="p-ink">
+                    {formatIdr(liveMargin.estimatedValue)}
+                  </strong>
+                </span>
+                <span className="p-t12 p-charcoal">
+                  Est. COGS:{" "}
+                  <strong className="p-ink">
+                    {formatIdr(liveMargin.estimatedCogs)}
+                  </strong>
+                </span>
+                <span className="p-t12 p-charcoal">
+                  Est. Gross Profit:{" "}
+                  <strong
+                    style={{
+                      color:
+                        liveMargin.hasCogs && liveMargin.estimatedGrossProfit < 0
+                          ? "var(--p-danger-text)"
+                          : "var(--p-ink)",
+                    }}
+                  >
+                    {liveMargin.hasCogs
+                      ? formatIdr(liveMargin.estimatedGrossProfit)
+                      : "N/A"}
+                  </strong>
+                </span>
+                <span
+                  className={
+                    !liveMargin.hasCogs || liveMargin.marginPct === null
+                      ? "p-badge-muted"
+                      : liveMarginGate.requiresApproval
+                        ? "p-badge-danger"
+                        : "p-badge-ok"
+                  }
+                >
+                  <span className="p-status-dot" aria-hidden="true" />
+                  <span>
+                    {!liveMargin.hasCogs || liveMargin.marginPct === null
+                      ? "Margin: N/A"
+                      : `Margin ${liveMargin.marginPct.toFixed(1)}%`}
+                  </span>
+                </span>
+              </div>
             </div>
+
+            {liveMarginGate.requiresApproval && (
+              <div
+                role="alert"
+                className="p-t12 mt-3 flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5"
+                style={{
+                  borderColor: "var(--p-warning-border)",
+                  backgroundColor: "var(--p-warning-soft)",
+                  color: "var(--p-warning-text)",
+                }}
+              >
+                <WarningCircle size={16} weight="fill" aria-hidden="true" />
+                <span>
+                  Margin is below the {MIN_MARGIN_THRESHOLD_PCT}% company
+                  threshold. Manager approval is required before sending this
+                  quotation.
+                </span>
+              </div>
+            )}
           </section>
         </form>
       ) : (
         <div className="space-y-4">
+          {/* Status & Workflow Filter Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="p-filter-group"
+                role="group"
+                aria-label="Filter quotation order status"
+              >
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "draft", label: "Draft" },
+                    { id: "waiting_procurement", label: "Procurement" },
+                    { id: "ready_to_install", label: "Ready" },
+                    { id: "on_progress", label: "Progress" },
+                    { id: "completed", label: "Completed" },
+                    { id: "invoiced", label: "Invoiced" },
+                    { id: "cancelled", label: "Cancelled" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-active={statusFilter === opt.id}
+                    onClick={() => setStatusFilter(opt.id)}
+                    className="p-filter-pill cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                aria-label="Filter by workflow type"
+                value={workflowFilter}
+                onChange={(e) =>
+                  setWorkflowFilter(e.target.value as "all" | WorkflowType)
+                }
+                className="p-field-pill"
+                style={{ width: "auto", height: "30px", fontSize: "11px" }}
+              >
+                <option value="all">All Types</option>
+                {WORKFLOW_TYPES.map((wf) => (
+                  <option key={wf} value={wf}>
+                    {WORKFLOW_TYPE_LABELS[wf]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="p-t11 p-muted tabular-nums">
+              Showing {filteredMissions.length} of {scopedMissions.length} orders
+            </span>
+          </div>
+
           {filteredMissions.length === 0 ? (
             <div className="p-card p-8 text-center">
               <ClipboardText
@@ -1200,7 +1648,7 @@ export function OrderRequestsView({
                 aria-hidden="true"
               />
               <p className="p-t14 p-ink mt-3 font-semibold">
-                No Surat Misi (Order Request) yet
+                No quotations (Order Requests) yet
               </p>
               <p className="p-t12 p-muted mt-1">
                 Record incoming Client POs here to reserve inventory stock, trigger Draft PO Requests for shortfall items, and convert completed orders into Invoices.
@@ -1223,6 +1671,16 @@ export function OrderRequestsView({
                   0
                 );
                 const simMeta = orderMetaMap[mission.id];
+                const effectiveWorkflow: WorkflowType =
+                  simMeta?.workflowType ?? "project_survey";
+                const marginStatus: MarginApprovalStatus =
+                  simMeta?.marginApprovalStatus ?? "not_required";
+                const isMarginLocked =
+                  mission.status === "draft" &&
+                  (marginStatus === "pending_approval" ||
+                    marginStatus === "rejected");
+                const hasMarginPct =
+                  typeof simMeta?.estimatedMarginPct === "number";
                 const effectiveSphStatus =
                   mission.status !== "draft"
                     ? "po_received"
@@ -1233,65 +1691,91 @@ export function OrderRequestsView({
                   (l) => l.kind === "goods" && (l.qtyShortfall ?? 0) > 0
                 );
 
+                // Single calm primary status per card (Dashboard-calm rule)
+                const primaryStatus = (() => {
+                  if (mission.status === "draft") {
+                    if (marginStatus === "pending_approval") {
+                      return {
+                        label: "Pending Margin Approval",
+                        toneClass: "p-tone-warn",
+                      };
+                    }
+                    if (marginStatus === "rejected") {
+                      return {
+                        label: "Margin Rejected",
+                        toneClass: "p-tone-danger",
+                      };
+                    }
+                    if (effectiveSphStatus === "sent") {
+                      return {
+                        label:
+                          (simMeta?.revisedCount ?? 0) > 0
+                            ? "Quotation Sent · Revised"
+                            : "Quotation Sent",
+                        toneClass: "p-tone-info",
+                      };
+                    }
+                    return {
+                      label:
+                        (simMeta?.revisedCount ?? 0) > 0
+                          ? "Draft · Revised"
+                          : "Draft",
+                      toneClass: "p-tone-muted",
+                    };
+                  }
+                  if (mission.status === "waiting_procurement") {
+                    return {
+                      label: "Waiting Procurement",
+                      toneClass: "p-tone-warn",
+                    };
+                  }
+                  if (mission.status === "ready_to_install") {
+                    return {
+                      label: "Ready to Install",
+                      toneClass: "p-tone-teal",
+                    };
+                  }
+                  if (mission.status === "on_progress") {
+                    return { label: "In Delivery", toneClass: "p-tone-info" };
+                  }
+                  if (mission.status === "completed") {
+                    return {
+                      label: "Completed · Ready to Invoice",
+                      toneClass: "p-tone-ok",
+                    };
+                  }
+                  if (mission.status === "invoiced") {
+                    return { label: "Invoiced", toneClass: "p-tone-violet" };
+                  }
+                  return { label: statusMeta.label, toneClass: "p-tone-muted" };
+                })();
+
                 return (
                   <article
                     key={mission.id}
                     className="p-card space-y-3 p-5"
-                    aria-label={`Surat Misi ${mission.missionNo}`}
+                    aria-label={`Quotation ${mission.missionNo}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                           <span className="p-t14 p-ink font-semibold tabular-nums">
                             {mission.missionNo}
                           </span>
-                          <span className={statusMeta.badgeClass}>
-                            {statusMeta.label}
+                          <span
+                            className={`p-status-text ${primaryStatus.toneClass}`}
+                          >
+                            <span className="p-status-dot" aria-hidden="true" />
+                            <span>{primaryStatus.label}</span>
                           </span>
-                          {simMeta?.sphNo && (
-                            <span
-                              className={
-                                effectiveSphStatus === "draft"
-                                  ? "p-badge-muted tabular-nums"
-                                  : "p-chip tabular-nums"
-                              }
-                            >
-                              {simMeta.sphNo} ·{" "}
-                              {effectiveSphStatus === "draft"
-                                ? "SPH Draft"
-                                : effectiveSphStatus === "sent"
-                                  ? "SPH Terkirim"
-                                  : "PO Diterima"}
-                            </span>
-                          )}
-                          {mission.status !== "draft" &&
-                            mission.status !== "cancelled" && (
-                              <span
-                                className={
-                                  hasShortfall || mission.status === "waiting_procurement"
-                                    ? "p-badge-warn"
-                                    : "p-badge-ok"
-                                }
-                              >
-                                {hasShortfall || mission.status === "waiting_procurement"
-                                  ? "Stok Kurang"
-                                  : "Stok Cukup"}
-                              </span>
-                            )}
-                          {simMeta?.sjNo && (
-                            <span className="p-chip tabular-nums">
-                              {simMeta.sjNo}
-                            </span>
-                          )}
-                          <span className="p-chip">{mission.division}</span>
                           {mission.clientPoAttachmentName && (
                             <button
                               type="button"
                               onClick={() => setPreviewAttachmentMission(mission)}
-                              className="p-chip inline-flex cursor-pointer items-center gap-1 hover:opacity-80"
+                              className="p-t11 p-muted inline-flex cursor-pointer items-center gap-1 hover:underline"
                               title={`Preview ${mission.clientPoAttachmentName}`}
                             >
-                              <Eye size={11} aria-hidden="true" />
+                              <Eye size={12} aria-hidden="true" />
                               <span>PO File</span>
                             </button>
                           )}
@@ -1306,10 +1790,28 @@ export function OrderRequestsView({
                           ) : null}
                         </p>
                         <p className="p-t11 p-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                          <span className="p-charcoal font-medium">
+                            {WORKFLOW_TYPE_LABELS[effectiveWorkflow]}
+                          </span>
+                          <span>·</span>
                           <span className="inline-flex items-center gap-1">
                             <Tag size={11} aria-hidden="true" />
                             <span>{mission.clientPoNo}</span>
                           </span>
+                          <span>·</span>
+                          <span>{mission.division}</span>
+                          {simMeta?.sphNo && (
+                            <>
+                              <span>·</span>
+                              <span>{simMeta.sphNo}</span>
+                            </>
+                          )}
+                          {simMeta?.sjNo && (
+                            <>
+                              <span>·</span>
+                              <span>{simMeta.sjNo}</span>
+                            </>
+                          )}
                           <span>·</span>
                           <span>{mission.salesPerson}</span>
                           <span>·</span>
@@ -1322,12 +1824,67 @@ export function OrderRequestsView({
                           {estTotal > 0 && (
                             <>
                               <span>·</span>
-                              <span className="p-ink font-medium">
+                              <span className="p-ink font-semibold">
                                 {formatIdr(estTotal)}
                               </span>
                             </>
                           )}
+                          {hasMarginPct && (
+                            <>
+                              <span>·</span>
+                              <span
+                                className="font-medium"
+                                style={{
+                                  color:
+                                    (simMeta?.estimatedMarginPct ?? 0) <
+                                    MIN_MARGIN_THRESHOLD_PCT
+                                      ? "var(--p-danger-text)"
+                                      : "var(--p-success-text)",
+                                }}
+                              >
+                                Margin{" "}
+                                {(simMeta?.estimatedMarginPct ?? 0).toFixed(1)}%
+                                {marginStatus === "approved"
+                                  ? " (Approved)"
+                                  : ""}
+                              </span>
+                            </>
+                          )}
+                          {mission.status !== "draft" &&
+                            mission.status !== "cancelled" && (
+                              <>
+                                <span>·</span>
+                                <span
+                                  className="font-medium"
+                                  style={{
+                                    color:
+                                      hasShortfall ||
+                                      mission.status === "waiting_procurement"
+                                        ? "var(--p-warning-text)"
+                                        : "var(--p-success-text)",
+                                  }}
+                                >
+                                  {hasShortfall ||
+                                  mission.status === "waiting_procurement"
+                                    ? "Shortage"
+                                    : "In Stock"}
+                                </span>
+                              </>
+                            )}
                         </p>
+                        {marginStatus === "rejected" &&
+                          simMeta?.marginRejectionNote && (
+                            <p
+                              className="p-t11 rounded-lg border px-2.5 py-1"
+                              style={{
+                                borderColor: "var(--p-danger-border)",
+                                backgroundColor: "var(--p-danger-soft)",
+                                color: "var(--p-danger-text)",
+                              }}
+                            >
+                              Margin rejected: {simMeta.marginRejectionNote}
+                            </p>
+                          )}
                       </div>
 
                       {/* Contextual Stage Action */}
@@ -1338,64 +1895,209 @@ export function OrderRequestsView({
                           className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
                         >
                           <Eye size={13} aria-hidden="true" />
-                          <span>Preview SPH</span>
+                          <span>Preview Quotation</span>
                         </button>
                         {simMeta?.sjNo && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setPreviewDoc(buildSjPreviewDoc(mission, simMeta))
-                            }
+                            onClick={() => {
+                              const resolvedClient = resolveClientMeta(
+                                mission.clientName,
+                                prospects,
+                                clientOverrides
+                              );
+                              setPreviewDoc(
+                                buildSjPreviewDoc(
+                                  mission,
+                                  simMeta,
+                                  resolvedClient.address || mission.projectSite
+                                )
+                              );
+                            }}
                             className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
                           >
                             <Eye size={13} aria-hidden="true" />
-                            <span>Preview SJ</span>
+                            <span>Preview DO</span>
                           </button>
                         )}
+                        {simMeta?.bastNo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const resolvedClient = resolveClientMeta(
+                                mission.clientName,
+                                prospects,
+                                clientOverrides
+                              );
+                              setPreviewDoc(
+                                buildBastPreviewDoc(
+                                  mission,
+                                  simMeta,
+                                  resolvedClient.address || mission.projectSite
+                                )
+                              );
+                            }}
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                          >
+                            <Eye size={13} aria-hidden="true" />
+                            <span>Preview BAST</span>
+                          </button>
+                        )}
+                        {simMeta?.baspNo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const resolvedClient = resolveClientMeta(
+                                mission.clientName,
+                                prospects,
+                                clientOverrides
+                              );
+                              setPreviewDoc(
+                                buildBaspPreviewDoc(
+                                  mission,
+                                  simMeta,
+                                  resolvedClient.address || mission.projectSite
+                                )
+                              );
+                            }}
+                            className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                          >
+                            <Eye size={13} aria-hidden="true" />
+                            <span>Preview BASP</span>
+                          </button>
+                        )}
+                        {isMarginLocked &&
+                          onApproveMargin &&
+                          (rejectingMissionId === mission.id ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={rejectReasonInput}
+                                onChange={(e) =>
+                                  setRejectReasonInput(e.target.value)
+                                }
+                                placeholder="Optional rejection note..."
+                                aria-label="Margin rejection reason"
+                                className="p-cell-pill"
+                                style={{ width: "170px", height: "28px" }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRejectMargin?.(
+                                    mission.id,
+                                    rejectReasonInput
+                                  );
+                                  setRejectingMissionId(null);
+                                  setRejectReasonInput("");
+                                }}
+                                className="p-btn-sm cursor-pointer font-semibold"
+                                style={{
+                                  borderColor: "var(--p-danger-border)",
+                                  backgroundColor: "var(--p-danger-soft)",
+                                  color: "var(--p-danger-text)",
+                                }}
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingMissionId(null);
+                                  setRejectReasonInput("");
+                                }}
+                                className="p-btn-sm cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onApproveMargin(mission.id)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--p-success-strong)",
+                                  color: "var(--p-surface)",
+                                }}
+                              >
+                                <Check size={12} weight="bold" aria-hidden="true" />
+                                <span>Approve Margin</span>
+                              </button>
+                              {marginStatus === "pending_approval" &&
+                                onRejectMargin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectingMissionId(mission.id);
+                                      setRejectReasonInput("");
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold"
+                                    style={{
+                                      borderColor: "var(--p-danger-border)",
+                                      backgroundColor: "var(--p-danger-soft)",
+                                      color: "var(--p-danger-text)",
+                                    }}
+                                  >
+                                    <X size={12} weight="bold" aria-hidden="true" />
+                                    <span>Reject</span>
+                                  </button>
+                                )}
+                            </>
+                          ))}
                         {mission.status === "draft" &&
                           effectiveSphStatus === "draft" &&
                           onSendSph && (
                             <button
                               type="button"
+                              disabled={isMarginLocked}
+                              title={
+                                isMarginLocked
+                                  ? "Requires manager margin approval (<20%)"
+                                  : undefined
+                              }
                               onClick={() => handleSendSphClick(mission)}
-                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
+                              className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5 disabled:cursor-not-allowed"
                             >
                               <ArrowRight size={12} weight="bold" aria-hidden="true" />
-                              <span>Kirim SPH</span>
+                              <span>Send Quotation</span>
                             </button>
                           )}
                         {mission.status === "draft" && (
                           <button
                             type="button"
+                            disabled={isMarginLocked}
+                            title={
+                              isMarginLocked
+                                ? "Requires manager margin approval (<20%)"
+                                : undefined
+                            }
                             onClick={() =>
                               onReceiveClientPo
                                 ? handleConfirmReceiveClientPo(mission)
                                 : handleTakeExisting(mission)
                             }
-                            className="p-btn-save cursor-pointer"
+                            className="p-btn-save cursor-pointer disabled:cursor-not-allowed"
                           >
                             <Check size={14} weight="bold" aria-hidden="true" />
-                            <span>
-                              {effectiveSphStatus === "sent"
-                                ? "Terima PO Client"
-                                : "Approve / Taken"}
-                            </span>
+                            <span>Receive Client PO</span>
                           </button>
                         )}
                         {mission.status === "waiting_procurement" && (
                           <span className="p-t11 p-muted">
-                            Sedang diproses di Procurement
+                            In progress at Procurement
                           </span>
                         )}
                         {(mission.status === "ready_to_install" ||
                           mission.status === "on_progress") && (
                           <span className="p-t11 p-muted">
-                            Progress &amp; SJ dikelola Procurement
+                            Fulfillment &amp; DO managed by Procurement
                           </span>
                         )}
                         {mission.status === "completed" && (
                           <span className="p-t11 p-muted">
-                            Beres — Menunggu Invoice di Finance
+                            Completed — Awaiting Invoice in Finance
                           </span>
                         )}
                         {mission.status === "invoiced" &&
