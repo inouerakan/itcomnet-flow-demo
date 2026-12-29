@@ -376,7 +376,7 @@ export function MasterAdminView({
               style={{ borderColor: "var(--p-border)" }}
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="p-t13 p-ink font-semibold">Target per Divisi</h2>
+                <h2 className="p-t13 p-ink font-semibold">Target by Division</h2>
                 <span
                   className="p-t11 p-mono font-medium"
                   style={{
@@ -387,8 +387,8 @@ export function MasterAdminView({
                   }}
                 >
                   {divisionDelta === 0
-                    ? "Pas 100%"
-                    : `Selisih ${formatIdr(divisionDelta)}`}
+                    ? "100% Match"
+                    : `Variance ${formatIdr(divisionDelta)}`}
                 </span>
               </div>
 
@@ -434,7 +434,7 @@ export function MasterAdminView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="p-t14 p-ink font-semibold">
-                  Distribusi Target Bulanan ({config.fiscalYear})
+                  Monthly Target Distribution ({config.fiscalYear})
                 </h2>
                 <p
                   className="p-t11 p-mono mt-0.5"
@@ -445,9 +445,9 @@ export function MasterAdminView({
                         : "var(--p-accent)",
                   }}
                 >
-                  Total 12 bulan: {formatIdr(monthlyTotal)}
+                  12-Month Total: {formatIdr(monthlyTotal)}
                   {monthlyDelta !== 0
-                    ? ` (selisih ${formatIdr(monthlyDelta)})`
+                    ? ` (variance ${formatIdr(monthlyDelta)})`
                     : ""}
                 </p>
               </div>
@@ -463,7 +463,7 @@ export function MasterAdminView({
                 }
                 className="p-btn-sm cursor-pointer font-medium"
               >
-                Bagi Rata 12 Bulan
+                Split Evenly (12 Months)
               </button>
             </div>
 
@@ -527,14 +527,14 @@ export function MasterAdminView({
                 htmlFor="ma-sales-name"
                 className="p-t12 p-ink mb-1 block font-semibold"
               >
-                Nama Sales
+                Sales Name
               </label>
               <input
                 id="ma-sales-name"
                 type="text"
                 value={newSalesName}
                 onChange={(e) => setNewSalesName(e.target.value)}
-                placeholder="Nama lengkap atau panggilan"
+                placeholder="Full name or nickname"
                 className="p-field-pill"
               />
             </div>
@@ -544,7 +544,7 @@ export function MasterAdminView({
                 htmlFor="ma-sales-div"
                 className="p-t12 p-ink mb-1 block font-semibold"
               >
-                Divisi Utama
+                Primary Division
               </label>
               <select
                 id="ma-sales-div"
@@ -567,7 +567,7 @@ export function MasterAdminView({
                 htmlFor="ma-sales-target"
                 className="p-t12 p-ink mb-1 block font-semibold"
               >
-                Target Tahunan (Rp)
+                Annual Target (Rp)
               </label>
               <input
                 id="ma-sales-target"
@@ -590,7 +590,7 @@ export function MasterAdminView({
                 className="p-btn-save w-full cursor-pointer justify-center"
               >
                 <Plus size={14} weight="bold" aria-hidden="true" />
-                <span>Tambah</span>
+                <span>Add</span>
               </button>
             </div>
           </form>
@@ -599,11 +599,11 @@ export function MasterAdminView({
             <div className="flex flex-wrap items-center justify-between gap-3 p-5 pb-3">
               <div>
                 <h2 className="p-t14 p-ink font-semibold">
-                  Kuota Sales Aktif
+                  Active Sales Quotas
                 </h2>
                 <p className="p-t11 p-muted p-mono mt-0.5">
-                  Total kuota aktif: {formatIdr(activeQuotaTotal)} vs target
-                  perusahaan {formatIdr(config.companyAnnualTarget)}
+                  Total active quota: {formatIdr(activeQuotaTotal)} vs company
+                  target {formatIdr(config.companyAnnualTarget)}
                 </p>
               </div>
               {missingSalesQuotas.length > 0 && (
@@ -612,7 +612,7 @@ export function MasterAdminView({
                   onClick={handleSyncKnownSales}
                   className="p-btn-sm cursor-pointer font-medium"
                 >
-                  Tarik {missingSalesQuotas.length} nama dari invoice
+                  Import {missingSalesQuotas.length} names from invoices
                 </button>
               )}
             </div>
@@ -625,12 +625,12 @@ export function MasterAdminView({
                     style={{ borderColor: "var(--p-border)" }}
                   >
                     <th className="px-4 py-2.5 font-medium">Sales</th>
-                    <th className="px-4 py-2.5 font-medium">Divisi</th>
+                    <th className="px-4 py-2.5 font-medium">Division</th>
                     <th className="px-4 py-2.5 text-right font-medium">
-                      Target Tahunan (Rp)
+                      Annual Target (Rp)
                     </th>
                     <th className="px-4 py-2.5 font-medium">Status</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Aksi</th>
+                    <th className="px-4 py-2.5 text-right font-medium">Action</th>
                   </tr>
                 </thead>
                 <tbody className="p-table-body">
@@ -641,7 +641,7 @@ export function MasterAdminView({
                       </td>
                       <td className="px-4 py-2.5">
                         <select
-                          aria-label={`Divisi ${row.salesPerson}`}
+                          aria-label={`Division ${row.salesPerson}`}
                           value={row.division}
                           onChange={(e) =>
                             updateQuota(idx, {
@@ -683,14 +683,14 @@ export function MasterAdminView({
                           }
                           className="p-chip cursor-pointer"
                         >
-                          {row.active ? "Aktif" : "Nonaktif"}
+                          {row.active ? "Active" : "Inactive"}
                         </button>
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <button
                           type="button"
                           onClick={() => removeQuota(idx)}
-                          aria-label={`Hapus ${row.salesPerson}`}
+                          aria-label={`Remove ${row.salesPerson}`}
                           className="p-muted inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full hover:text-inherit"
                         >
                           <Trash size={14} aria-hidden="true" />
@@ -704,8 +704,8 @@ export function MasterAdminView({
                         colSpan={5}
                         className="p-t12 p-muted px-4 py-10 text-center"
                       >
-                        Belum ada kuota per orang. Tambah manual atau tarik dari
-                        histori invoice.
+                        No individual quotas yet. Add manually or import from
+                        invoice history.
                       </td>
                     </tr>
                   )}

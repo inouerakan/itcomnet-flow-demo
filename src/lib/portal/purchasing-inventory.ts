@@ -40,6 +40,7 @@ export const purchaseLineDraftSchema = z.object({
   buyUnitPrice: z
     .number()
     .positive("Buy unit price must be greater than Rp 0"),
+  defaultSellPrice: z.number().nonnegative().optional(),
   taxes: z.array(z.string()).default(["PPN 11%"]),
 });
 
@@ -93,6 +94,7 @@ export const inventoryLotSchema = z.object({
   category: z.enum(PO_CATEGORY_OPTIONS),
   uom: z.string().trim().min(1),
   buyUnitPrice: z.number().nonnegative(),
+  defaultSellPrice: z.number().nonnegative().optional(),
   initialQty: z.number().min(0),
   remainingQty: z.number().min(0),
   soldQty: z.number().min(0).default(0),
@@ -118,6 +120,7 @@ export const stockAdjustmentDraftSchema = z.object({
   uom: z.string().trim().min(1),
   quantity: z.number().min(1, "Adjustment quantity must be at least 1"),
   buyUnitPrice: z.number().nonnegative().default(0),
+  defaultSellPrice: z.number().nonnegative().optional(),
   reason: z.string().trim().optional().default(""),
 });
 
@@ -218,6 +221,7 @@ export function buildPurchaseOrderAndLots(
         category: line.category,
         uom: line.uom,
         buyUnitPrice: Math.round(line.buyUnitPrice),
+        defaultSellPrice: Math.round(Math.max(0, line.defaultSellPrice ?? 0)),
         initialQty: line.quantity,
         remainingQty: line.quantity,
         soldQty: 0,
@@ -699,6 +703,7 @@ export function fulfillDraftPoRequestInStore(
     category: line.category,
     uom: line.uom,
     buyUnitPrice: Math.round(line.buyUnitPrice),
+    defaultSellPrice: Math.round(Math.max(0, line.defaultSellPrice ?? 0)),
     initialQty: line.quantity,
     remainingQty: line.quantity,
     soldQty: 0,
@@ -798,6 +803,7 @@ export function applyPurchaseArrivalToOrdersAndLots(
           category: line.category,
           uom: line.uom,
           buyUnitPrice: Math.round(line.buyUnitPrice),
+          defaultSellPrice: Math.round(Math.max(0, line.defaultSellPrice ?? 0)),
           initialQty: reserveTake,
           remainingQty: reserveTake,
           soldQty: 0,
@@ -823,6 +829,7 @@ export function applyPurchaseArrivalToOrdersAndLots(
           category: line.category,
           uom: line.uom,
           buyUnitPrice: Math.round(line.buyUnitPrice),
+          defaultSellPrice: Math.round(Math.max(0, line.defaultSellPrice ?? 0)),
           initialQty: freeSurplus,
           remainingQty: freeSurplus,
           soldQty: 0,
@@ -1016,6 +1023,7 @@ export function recordStockAdjustmentInStore(
     category: draft.category,
     uom: draft.uom,
     buyUnitPrice: Math.round(Math.max(0, draft.buyUnitPrice)),
+    defaultSellPrice: Math.round(Math.max(0, draft.defaultSellPrice ?? 0)),
     initialQty: Math.round(draft.quantity),
     remainingQty: Math.round(draft.quantity),
     soldQty: 0,
@@ -1029,4 +1037,27 @@ export function recordStockAdjustmentInStore(
 
   persistInventoryLots([newLot, ...currentLots]);
   return newLot;
+}
+
+export function updateInventoryLotSellPriceInStore(
+  lotId: string,
+  defaultSellPrice: number
+): InventoryLot | null {
+  const currentLots = getInventoryLotsSnapshot();
+  const cleanPrice = Math.round(Math.max(0, defaultSellPrice));
+  const nowIso = new Date().toISOString();
+  let updated: InventoryLot | null = null;
+  const nextLots = currentLots.map((lot) => {
+    if (lot.id !== lotId) return lot;
+    updated = {
+      ...lot,
+      defaultSellPrice: cleanPrice,
+      lastUpdatedAt: nowIso,
+    };
+    return updated;
+  });
+  if (updated) {
+    persistInventoryLots(nextLots);
+  }
+  return updated;
 }

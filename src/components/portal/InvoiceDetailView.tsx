@@ -29,6 +29,7 @@ import {
   type InvoicePaymentLog,
   type InvoiceRecord,
 } from "@/lib/portal/data";
+import { CurrencyInput } from "./CurrencyInput";
 import { getEnglishInvoiceStatusLabel } from "./PortalSubViews";
 import { ResizableTh, TableColGroup, useResizableColumns } from "./ResizableTable";
 
@@ -36,6 +37,7 @@ interface InvoiceDetailViewProps {
   invoice: InvoiceRecord;
   draft?: InvoiceDraft;
   paymentLog?: InvoicePaymentLog;
+  clientAddress?: string;
   onRecordPayment?: (
     entry: Omit<InvoicePaymentEntry, "id">,
     taxPatch?: { noFakturPajak?: string; tglFakturPajak?: string }
@@ -99,12 +101,12 @@ function buildDisplayLines(
   return [
     {
       id: `${invoice.invNo}-summary`,
-      title: invoice.projectName || `Layanan Divisi ${invoice.product}`,
+      title: invoice.projectName || `${invoice.product} Division Services`,
       description: invoice.projectSite
-        ? `Divisi ${invoice.product} · Lokasi: ${invoice.projectSite}`
-        : `Divisi ${invoice.product}`,
+        ? `Division ${invoice.product} · Location: ${invoice.projectSite}`
+        : `Division ${invoice.product}`,
       qty: 1,
-      uom: "Paket",
+      uom: "Package",
       unitPrice: invoice.nettSales,
       discountPercent: 0,
       discountAmount: 0,
@@ -122,9 +124,15 @@ export function InvoiceDetailView({
   invoice,
   draft,
   paymentLog,
+  clientAddress = "",
   onRecordPayment,
   onDeletePayment,
 }: InvoiceDetailViewProps) {
+  const resolvedAddress =
+    clientAddress.trim() ||
+    (invoice.projectSite && invoice.projectSite !== "—"
+      ? invoice.projectSite.trim()
+      : "");
   const headOffice = getHeadOffice();
   const statusMeta = getInvoiceStatusMeta(invoice);
   const statusLabelEn = getEnglishInvoiceStatusLabel(statusMeta.label);
@@ -419,6 +427,11 @@ export function InvoiceDetailView({
                     <p className="p-t13 p-ink font-semibold">
                       {invoice.clientName}
                     </p>
+                    {resolvedAddress && (
+                      <p className="p-t12 p-charcoal leading-relaxed">
+                        {resolvedAddress}
+                      </p>
+                    )}
                     <p className="p-t12 p-charcoal">
                       Project: {invoice.projectName || "—"}
                     </p>
@@ -921,14 +934,14 @@ export function InvoiceDetailView({
                     </button>
                   )}
                 </div>
-                <input
+                <CurrencyInput
                   id="inv-pay-amount"
-                  type="number"
-                  min={1}
-                  max={remainingDue > 0 ? remainingDue : undefined}
-                  value={payAmount || ""}
-                  onChange={(e) => {
-                    setPayAmount(Math.max(0, Number(e.target.value) || 0));
+                  showPrefix
+                  value={payAmount}
+                  onValueChange={(nextVal) => {
+                    setPayAmount(
+                      remainingDue > 0 ? Math.min(remainingDue, nextVal) : nextVal
+                    );
                     setPayError(null);
                   }}
                   placeholder="0"
@@ -1076,51 +1089,55 @@ export function InvoiceDetailView({
 
         {/* Document Title */}
         <h1 className="p-faktur-title my-2 text-center text-[18px] font-bold">
-          FAKTUR
+          INVOICE (FAKTUR)
         </h1>
 
         {/* Client & Invoice Metadata Grid */}
         <table className="p-faktur-table">
           <tbody>
             <tr>
-              <td className="p-faktur-meta-label">Nomor Pelanggan</td>
+              <td className="p-faktur-meta-label">Customer No.</td>
               <td className="p-faktur-meta-val">—</td>
-              <td className="p-faktur-meta-label">Nomor Faktur</td>
+              <td className="p-faktur-meta-label">Invoice No.</td>
               <td className="p-faktur-meta-val font-semibold">
                 {invoice.invNo}
               </td>
             </tr>
             <tr>
-              <td className="p-faktur-meta-label">Kepada Yth.</td>
+              <td className="p-faktur-meta-label">Bill To</td>
               <td className="p-faktur-meta-val">{invoice.clientName}</td>
-              <td className="p-faktur-meta-label">Referensi</td>
+              <td className="p-faktur-meta-label">Reference</td>
               <td className="p-faktur-meta-val">{referenceNo}</td>
             </tr>
             <tr>
-              <td className="p-faktur-meta-label">Perusahaan/Instansi</td>
+              <td className="p-faktur-meta-label">Company / Client</td>
               <td className="p-faktur-meta-val font-semibold">
                 {invoice.clientName}
               </td>
-              <td className="p-faktur-meta-label">Tgl Faktur</td>
+              <td className="p-faktur-meta-label">Invoice Date</td>
               <td className="p-faktur-meta-val">{invoice.invDate || "—"}</td>
             </tr>
             <tr>
-              <td className="p-faktur-meta-label">No. Faktur Pajak</td>
-              <td className="p-faktur-meta-val">{noFakturPajak}</td>
-              <td className="p-faktur-meta-label">Tgl. Jatuh Tempo</td>
+              <td className="p-faktur-meta-label">Client Address</td>
+              <td className="p-faktur-meta-val">{resolvedAddress || "—"}</td>
+              <td className="p-faktur-meta-label">Due Date</td>
               <td className="p-faktur-meta-val">{dueDate}</td>
             </tr>
             <tr>
-              <td className="p-faktur-meta-label">Proyek / Lokasi</td>
+              <td className="p-faktur-meta-label">Tax Invoice No.</td>
+              <td className="p-faktur-meta-val">{noFakturPajak}</td>
+              <td className="p-faktur-meta-label">Sales / Division</td>
               <td className="p-faktur-meta-val">
+                {invoice.salesPerson || "—"} ({invoice.product})
+              </td>
+            </tr>
+            <tr>
+              <td className="p-faktur-meta-label">Project / Site</td>
+              <td className="p-faktur-meta-val" colSpan={3}>
                 {invoice.projectName || "—"}
                 {invoice.projectSite && invoice.projectSite !== "—"
                   ? ` — ${invoice.projectSite}`
                   : ""}
-              </td>
-              <td className="p-faktur-meta-label">Sales / Divisi</td>
-              <td className="p-faktur-meta-val">
-                {invoice.salesPerson || "—"} ({invoice.product})
               </td>
             </tr>
           </tbody>
@@ -1134,19 +1151,19 @@ export function InvoiceDetailView({
                 NO
               </th>
               <th rowSpan={2} style={{ width: "41%" }}>
-                PERINCIAN BARANG JASA
+                ITEM / SERVICE DESCRIPTION
               </th>
               <th rowSpan={2} style={{ width: "11%" }}>
-                JUMLAH
+                QTY
               </th>
               <th rowSpan={2} style={{ width: "13%" }}>
-                HARGA SATUAN
+                UNIT PRICE
               </th>
               <th colSpan={2} style={{ width: "14%" }}>
-                POTONGAN HARGA
+                DISCOUNT
               </th>
               <th rowSpan={2} style={{ width: "17%" }}>
-                JUMLAH HARGA
+                AMOUNT
               </th>
             </tr>
             <tr>
@@ -1187,7 +1204,7 @@ export function InvoiceDetailView({
             {/* Totals Rows */}
             <tr>
               <td colSpan={6} className="text-right font-medium">
-                Jumlah
+                Subtotal
               </td>
               <td className="text-right whitespace-nowrap">
                 {formatIdr(grossBeforeDiscount)}
@@ -1195,7 +1212,7 @@ export function InvoiceDetailView({
             </tr>
             <tr>
               <td colSpan={6} className="text-right font-medium">
-                Potongan Harga
+                Discount
               </td>
               <td className="text-right whitespace-nowrap">
                 {formatIdr(totalDiscount)}
@@ -1203,7 +1220,7 @@ export function InvoiceDetailView({
             </tr>
             <tr>
               <td colSpan={6} className="text-right font-medium">
-                Dasar Pengenaan Pajak
+                Tax Base (DPP)
               </td>
               <td className="text-right whitespace-nowrap">
                 {formatIdr(dppValue)}
@@ -1211,7 +1228,7 @@ export function InvoiceDetailView({
             </tr>
             <tr>
               <td colSpan={6} className="text-right font-medium">
-                PPN
+                VAT (PPN)
               </td>
               <td className="text-right whitespace-nowrap">
                 {formatIdr(invoice.ppn)}
@@ -1220,7 +1237,7 @@ export function InvoiceDetailView({
             {invoice.pph > 0 && (
               <tr>
                 <td colSpan={6} className="text-right font-medium">
-                  PPh
+                  Withholding (PPh)
                 </td>
                 <td className="text-right whitespace-nowrap">
                   {formatIdr(invoice.pph)}
@@ -1229,7 +1246,7 @@ export function InvoiceDetailView({
             )}
             <tr>
               <td colSpan={6} className="text-right font-bold">
-                TOTAL TAGIHAN (Rp)
+                TOTAL DUE (Rp)
               </td>
               <td className="text-right font-bold whitespace-nowrap">
                 {formatIdr(invoice.totalPiutang)}
@@ -1238,9 +1255,9 @@ export function InvoiceDetailView({
           </tbody>
         </table>
 
-        {/* Terbilang */}
+        {/* In Words */}
         <p className="mt-2.5 text-[9.5px]">
-          <span className="font-medium">Terbilang :</span>{" "}
+          <span className="font-medium">In words:</span>{" "}
           <span className="font-bold">
             {formatTerbilangIdr(invoice.totalPiutang)}
           </span>
@@ -1257,16 +1274,16 @@ export function InvoiceDetailView({
           </div>
           <div>
             <p className="p-faktur-sig-line p-faktur-sig-sub font-medium">
-              Penerima
+              Received By
             </p>
             <p className="p-faktur-sig-sub pt-0.5 text-[8.5px]">
-              (Tanda tangan, Cap &amp; Nama)
+              (Signature, Stamp &amp; Name)
             </p>
           </div>
         </div>
 
         <div className="p-faktur-footer-note mt-4 flex items-center justify-between gap-4">
-          <span>Terima Kasih atas pembayaran dan kepercayaan anda</span>
+          <span>Thank you for your payment and trust</span>
           <span>Page 1 of 1</span>
           <span>{company.closing.headline}</span>
         </div>

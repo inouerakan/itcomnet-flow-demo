@@ -5,11 +5,14 @@ import {
   Bank,
   CaretRight,
   MagnifyingGlass,
+  PencilSimple,
   Plus,
+  Receipt,
   ShieldCheck,
   Truck,
   User,
   UsersThree,
+  X,
 } from "@phosphor-icons/react";
 import {
   CATEGORY_FILTERS,
@@ -38,9 +41,13 @@ import {
   computePurchaseCashOutSummary,
   type PurchaseOrderRecord,
 } from "@/lib/portal/purchasing-inventory";
-import type {
-  ProspectRecord,
-  ProspectStatus,
+import {
+  resolveClientMeta,
+  type ClientOverride,
+  type ClientOverrideMap,
+  type ClientType,
+  type ProspectRecord,
+  type ProspectStatus,
 } from "@/lib/portal/b2b-simulation";
 import type { MissionDivision } from "@/lib/portal/mission-orders";
 import { ChartExpandButton, ExpandableChartFrame } from "./ExpandableChartCard";
@@ -1159,7 +1166,7 @@ export function FleetTaxView({ data }: { data: PortalData }) {
                     onReset={resetFleetCol}
                     className="px-3 py-2.5 font-medium"
                   >
-                    Lokasi
+                    Location
                   </ResizableTh>
                   <ResizableTh
                     index={5}
@@ -1225,15 +1232,32 @@ interface ClientsViewProps {
   onCategoryChange: (cat: CategoryFilter) => void;
   hideCharts?: boolean;
   prospects?: ProspectRecord[];
+  clientOverrides?: ClientOverrideMap;
   onAddProspect?: (input: {
     name: string;
     status: ProspectStatus;
+    clientType: ClientType;
     picName?: string;
     contact?: string;
+    address?: string;
     division: MissionDivision;
     notes?: string;
   }) => void;
-  onCreateSphForClient?: (clientName: string, division: MissionDivision) => void;
+  onUpdateProspect?: (
+    id: string,
+    patch: Partial<Omit<ProspectRecord, "id" | "createdAt">>
+  ) => void;
+  onSaveClientOverride?: (clientName: string, patch: ClientOverride) => void;
+  onCreateSphForClient?: (
+    clientName: string,
+    division: MissionDivision,
+    address?: string
+  ) => void;
+  onCreateInvoiceForClient?: (
+    clientName: string,
+    division: MissionDivision,
+    address?: string
+  ) => void;
 }
 
 function shortenClientLabel(name: string): string {
@@ -1287,54 +1311,16 @@ const CLIENT_VB_H = 120;
 const CLIENT_PLOT_TOP = 10;
 const CLIENT_PLOT_BOTTOM = 112;
 
-export function ClientsView({
+export function ClientAnalyticsCharts({
   invoices,
   category,
-  onCategoryChange,
-  hideCharts = false,
-  prospects = [],
-  onAddProspect,
-  onCreateSphForClient,
-}: ClientsViewProps) {
+}: {
+  invoices: InvoiceRecord[];
+  category: CategoryFilter;
+}) {
   const areaGradientId = useId();
   const clients = useMemo(() => computeClientSummary(invoices), [invoices]);
   const [hoveredClientBar, setHoveredClientBar] = useState<string | null>(null);
-  const [showProspectForm, setShowProspectForm] = useState(false);
-  const [prospectName, setProspectName] = useState("");
-  const [prospectPic, setProspectPic] = useState("");
-  const [prospectContact, setProspectContact] = useState("");
-  const [prospectDivision, setProspectDivision] = useState<MissionDivision>("ICT");
-  const [prospectStatus, setProspectStatus] = useState<ProspectStatus>("prospek");
-  const [prospectError, setProspectError] = useState<string | null>(null);
-
-  function handleAddProspectSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!onAddProspect) return;
-    if (!prospectName.trim()) {
-      setProspectError("Nama client / prospek wajib diisi.");
-      return;
-    }
-    onAddProspect({
-      name: prospectName,
-      status: prospectStatus,
-      picName: prospectPic,
-      contact: prospectContact,
-      division: prospectDivision,
-    });
-    setProspectName("");
-    setProspectPic("");
-    setProspectContact("");
-    setProspectError(null);
-    setShowProspectForm(false);
-  }
-
-  const {
-    colWidths: clientCols,
-    customTotalWidth: clientTableWidth,
-    defaultMinWidth: clientDefaultMinWidth,
-    startResize: startClientResize,
-    resetColumn: resetClientCol,
-  } = useResizableColumns([245, 145, 110, 148, 148, 124]);
 
   const clientStats = useMemo(() => {
     const totalNett = clients.reduce((s, c) => s + c.totalNettSales, 0);
@@ -1448,106 +1434,683 @@ export function ClientsView({
   );
 
   return (
+    <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+      {/* Left 7 cols: Smooth Curved Line Chart (Nett Sales vs Cash In per Top Client) */}
+      <ExpandableChartFrame
+        ariaLabel="Top client revenue distribution chart"
+        className="p-card flex flex-col justify-between p-4 lg:col-span-7 lg:h-[228px]"
+      >
+        {({ isExpanded, toggleExpanded }) => {
+          const plotHeightClass = isExpanded ? "min-h-[240px] h-full" : "h-20";
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="p-t14 p-ink font-semibold">
+                    Top Client Revenue Distribution ({category})
+                  </h2>
+                  <p className="p-t11 p-muted">
+                    Top 5 clients vs others · {clients.length} active clients
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="p-t11 p-muted hidden items-center gap-3 sm:flex">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="inline-block h-2 w-2"
+                        style={{
+                          backgroundColor: "var(--p-accent)",
+                          borderRadius: "9999px",
+                        }}
+                        aria-hidden="true"
+                      />
+                      Nett Sales
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="inline-block h-2 w-2"
+                        style={{
+                          backgroundColor: "var(--p-muted)",
+                          borderRadius: "9999px",
+                        }}
+                        aria-hidden="true"
+                      />
+                      Cash In
+                    </span>
+                  </div>
+                  <ChartExpandButton
+                    isExpanded={isExpanded}
+                    onToggle={toggleExpanded}
+                    label="Top Client Revenue Distribution"
+                  />
+                </div>
+              </div>
+
+              <div
+                className={`mt-2 grid grid-cols-[auto_1fr] grid-rows-[1fr_auto] gap-x-2.5 gap-y-1.5 ${
+                  isExpanded ? "min-h-0 flex-1" : ""
+                }`}
+              >
+                <div
+                  className="p-t10 p-muted flex flex-col justify-between text-right tabular-nums"
+                  aria-hidden="true"
+                >
+                  <span>{formatShortAxisIdr(clientStats.ceiling)}</span>
+                  <span>{formatShortAxisIdr(clientStats.ceiling / 2)}</span>
+                  <span>0</span>
+                </div>
+
+                <div
+                  className={`relative ${plotHeightClass} min-w-0 border-b`}
+                  style={{ borderColor: "var(--p-border)" }}
+                >
+                  <div
+                    className="pointer-events-none absolute inset-0 overflow-hidden"
+                    style={{
+                      backgroundImage:
+                        "radial-gradient(var(--p-border) 1px, transparent 1px)",
+                      backgroundSize: "12px 12px",
+                      borderRadius: "8px",
+                    }}
+                    aria-hidden="true"
+                  />
+
+                  {[0, 50, 100].map((pct) => (
+                    <div
+                      key={pct}
+                      className="pointer-events-none absolute right-0 left-0 border-t"
+                      style={{
+                        bottom: `${pct}%`,
+                        borderColor: "var(--p-border)",
+                        opacity: 0.55,
+                      }}
+                    />
+                  ))}
+
+                  <svg
+                    viewBox={`0 0 ${CLIENT_VB_W} ${CLIENT_VB_H}`}
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient
+                        id={areaGradientId}
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="var(--p-accent)"
+                          stopOpacity="0.14"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor="var(--p-accent)"
+                          stopOpacity="0"
+                        />
+                      </linearGradient>
+                    </defs>
+
+                    {clientAreaPath && (
+                      <path
+                        d={clientAreaPath}
+                        fill={`url(#${areaGradientId})`}
+                      />
+                    )}
+
+                    {clientCashPath && (
+                      <path
+                        d={clientCashPath}
+                        fill="none"
+                        stroke="var(--p-muted)"
+                        strokeOpacity="0.55"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+
+                    {clientNettPath && (
+                      <path
+                        d={clientNettPath}
+                        fill="none"
+                        stroke="var(--p-accent)"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                  </svg>
+
+                  {activeBar && activeNettPt && (
+                    <>
+                      <div
+                        className="pointer-events-none absolute top-1 bottom-0 z-10 border-l border-dashed"
+                        style={{
+                          left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
+                          borderColor: "var(--p-accent)",
+                          opacity: 0.35,
+                        }}
+                      />
+                      {activeCashPt && (
+                        <span
+                          className="pointer-events-none absolute z-10 h-2 w-2 -translate-x-1/2 translate-y-1/2"
+                          style={{
+                            left: `${(activeCashPt.x / CLIENT_VB_W) * 100}%`,
+                            bottom: `${((CLIENT_VB_H - activeCashPt.y) / CLIENT_VB_H) * 100}%`,
+                            backgroundColor: "var(--p-surface)",
+                            border: "2px solid var(--p-muted)",
+                            borderRadius: "9999px",
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className="pointer-events-none absolute z-20 h-3 w-3 -translate-x-1/2 translate-y-1/2"
+                        style={{
+                          left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
+                          bottom: `${((CLIENT_VB_H - activeNettPt.y) / CLIENT_VB_H) * 100}%`,
+                          backgroundColor: "var(--p-surface)",
+                          border: "2.5px solid var(--p-accent)",
+                          borderRadius: "9999px",
+                          boxShadow: "0 2px 6px rgba(13, 18, 28, 0.14)",
+                        }}
+                        aria-hidden="true"
+                      />
+                      <div
+                        className={`pointer-events-none absolute z-20 ${tooltipAlignClass} ${
+                          placeTooltipBelow
+                            ? "translate-y-2.5"
+                            : "-translate-y-[calc(100%+8px)]"
+                        }`}
+                        style={{
+                          left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
+                          top: `${(activeNettPt.y / CLIENT_VB_H) * 100}%`,
+                        }}
+                      >
+                        <m.div
+                          key={activeBar.shortName}
+                          initial={{ opacity: 0, scale: 0.94 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          transition={{ duration: 0.14, ease: PORTAL_EASE }}
+                          className="whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--p-surface)",
+                            border: "1px solid var(--p-border)",
+                            borderRadius: "9999px",
+                            padding: "3px 9px",
+                            boxShadow: "0 4px 12px rgba(13, 18, 28, 0.08)",
+                          }}
+                        >
+                          <span className="p-t10 p-ink font-semibold">
+                            {activeBar.shortName}
+                          </span>
+                          <span className="p-t10 p-muted mx-1">·</span>
+                          <span className="p-t10 p-ink font-medium tabular-nums">
+                            {formatShortAxisIdr(activeBar.nettSales)}
+                          </span>
+                        </m.div>
+                      </div>
+                    </>
+                  )}
+
+                  <div
+                    className="relative z-30 grid h-full"
+                    style={{
+                      gridTemplateColumns: `repeat(${clientCount}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {clientStats.bars.map((bar) => (
+                      <button
+                        key={bar.name}
+                        type="button"
+                        onMouseEnter={() => setHoveredClientBar(bar.name)}
+                        onMouseLeave={() => setHoveredClientBar(null)}
+                        onFocus={() => setHoveredClientBar(bar.name)}
+                        onBlur={() => setHoveredClientBar(null)}
+                        aria-label={`${bar.name}: Nett ${formatIdr(bar.nettSales)}, Cash In ${formatIdr(bar.cashIn)} (${formatPercent(bar.share)})`}
+                        className="h-full w-full cursor-pointer bg-transparent focus:outline-none"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div aria-hidden="true" />
+
+                <div
+                  className="p-t10 p-muted grid gap-1 text-center"
+                  style={{
+                    gridTemplateColumns: `repeat(${clientCount}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {clientStats.bars.map((bar) => {
+                    const isActiveLabel = activeBar?.name === bar.name;
+                    return (
+                      <span
+                        key={bar.name}
+                        className={`truncate ${isActiveLabel ? "p-ink font-semibold" : ""}`}
+                        title={bar.name}
+                      >
+                        {bar.shortName}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {activeBar && (
+                <div
+                  className="p-t11 p-muted mt-2 flex items-center justify-between gap-2 border-t pt-2"
+                  style={{ borderColor: "var(--p-border)" }}
+                >
+                  <span className="p-ink truncate font-medium">
+                    {activeBar.name}
+                  </span>
+                  <span className="p-ink shrink-0 font-semibold tabular-nums">
+                    {formatIdr(activeBar.nettSales)}{" "}
+                    <span className="p-muted font-normal">
+                      · Cash In {formatShortAxisIdr(activeBar.cashIn)} (
+                      {formatPercent(activeBar.share)})
+                    </span>
+                  </span>
+                </div>
+              )}
+            </>
+          );
+        }}
+      </ExpandableChartFrame>
+
+      {/* Right 5 cols: Client Concentration Donut & Cash In vs Piutang */}
+      <ExpandableChartFrame
+        ariaLabel="Client concentration and cash collection ratio"
+        className="p-card flex flex-col justify-between p-4 lg:col-span-5 lg:h-[228px]"
+      >
+        {({ isExpanded, toggleExpanded }) => (
+          <>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="p-t14 p-ink font-semibold">
+                  Concentration &amp; Cash Collection
+                </h2>
+                <p className="p-t11 p-muted">
+                  Primary client share and Cash In vs receivable ratio
+                </p>
+              </div>
+              <ChartExpandButton
+                isExpanded={isExpanded}
+                onToggle={toggleExpanded}
+                label="Concentration & Cash Collection"
+              />
+            </div>
+
+            <div
+              className={`flex items-center gap-3.5 ${
+                isExpanded ? "flex-1 justify-center gap-8" : ""
+              }`}
+            >
+              <div
+                className={`relative shrink-0 ${
+                  isExpanded ? "h-44 w-44" : "h-[74px] w-[74px]"
+                }`}
+              >
+                <svg
+                  viewBox="0 0 84 84"
+                  className="h-full w-full -rotate-90"
+                  role="img"
+                  aria-label={`Top client share ${formatPercent(clientStats.topShare)}`}
+                >
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="var(--p-bar-bg)"
+                    strokeWidth="10"
+                  />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="var(--p-accent)"
+                    strokeWidth="10"
+                    strokeDasharray={`${topStroke} ${donutCirc}`}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <span
+                    className={`${
+                      isExpanded ? "p-t22" : "p-t12"
+                    } p-ink font-bold tabular-nums`}
+                  >
+                    {Math.round(clientStats.topShare * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="p-t11 p-muted">Largest Client ({category})</p>
+                <p className="p-t13 p-ink truncate font-semibold">
+                  {clientStats.topClient?.clientName ?? "—"}
+                </p>
+                <p className="p-t11 p-muted tabular-nums">
+                  {topNettCompact.prefix}
+                  {topNettCompact.main}
+                  {topNettCompact.suffix} ·{" "}
+                  {clientStats.topClient?.invoiceCount ?? 0} inv
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="space-y-1.5 border-t pt-2.5"
+              style={{ borderColor: "var(--p-border)" }}
+            >
+              <div className="p-t11 flex items-center justify-between gap-2">
+                <span className="p-charcoal font-medium">
+                  Cash In vs Receivable ({formatPercent(clientStats.cashInRatio)})
+                </span>
+                <span className="p-ink font-semibold tabular-nums">
+                  {cashInCompact.prefix}
+                  {cashInCompact.main}
+                  {cashInCompact.suffix} / {piutangCompact.prefix}
+                  {piutangCompact.main}
+                  {piutangCompact.suffix}
+                </span>
+              </div>
+              <div
+                className="h-2 w-full overflow-hidden"
+                style={{
+                  backgroundColor: "var(--p-bar-bg)",
+                  borderRadius: "9999px",
+                }}
+              >
+                <div
+                  className="h-full"
+                  style={{
+                    width: `${Math.min(100, Math.round(clientStats.cashInRatio * 100))}%`,
+                    borderRadius: "9999px",
+                    backgroundColor: "var(--p-status-ok-text)",
+                  }}
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </ExpandableChartFrame>
+    </div>
+  );
+}
+
+export function ClientsView({
+  invoices,
+  category,
+  onCategoryChange,
+  hideCharts = false,
+  prospects = [],
+  clientOverrides = {},
+  onAddProspect,
+  onUpdateProspect,
+  onSaveClientOverride,
+  onCreateSphForClient,
+  onCreateInvoiceForClient,
+}: ClientsViewProps) {
+  const clients = useMemo(() => computeClientSummary(invoices), [invoices]);
+  const [showProspectForm, setShowProspectForm] = useState(false);
+  const [editingProspectId, setEditingProspectId] = useState<string | null>(null);
+  const [prospectName, setProspectName] = useState("");
+  const [prospectPic, setProspectPic] = useState("");
+  const [prospectContact, setProspectContact] = useState("");
+  const [prospectAddress, setProspectAddress] = useState("");
+  const [prospectDivision, setProspectDivision] = useState<MissionDivision>("ICT");
+  const [prospectStatus, setProspectStatus] = useState<ProspectStatus>("prospek");
+  const [prospectClientType, setProspectClientType] = useState<ClientType>("regular");
+  const [prospectError, setProspectError] = useState<string | null>(null);
+
+  const [editingActiveClient, setEditingActiveClient] = useState<{
+    clientName: string;
+    address: string;
+    clientType: ClientType;
+    division: MissionDivision;
+  } | null>(null);
+
+  function resetProspectForm() {
+    setEditingProspectId(null);
+    setProspectName("");
+    setProspectPic("");
+    setProspectContact("");
+    setProspectAddress("");
+    setProspectDivision("ICT");
+    setProspectStatus("prospek");
+    setProspectClientType("regular");
+    setProspectError(null);
+  }
+
+  function handleStartEditProspect(p: ProspectRecord) {
+    setEditingProspectId(p.id);
+    setProspectName(p.name);
+    setProspectPic(p.picName ?? "");
+    setProspectContact(p.contact ?? "");
+    setProspectAddress(p.address ?? "");
+    setProspectDivision(p.division);
+    setProspectStatus(p.status);
+    setProspectClientType(p.clientType ?? "regular");
+    setProspectError(null);
+    setShowProspectForm(true);
+  }
+
+  function handleAddProspectSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!prospectName.trim()) {
+      setProspectError("Client / prospect name is required.");
+      return;
+    }
+    if (editingProspectId && onUpdateProspect) {
+      onUpdateProspect(editingProspectId, {
+        name: prospectName,
+        status: prospectStatus,
+        clientType: prospectClientType,
+        picName: prospectPic,
+        contact: prospectContact,
+        address: prospectAddress,
+        division: prospectDivision,
+      });
+    } else if (onAddProspect) {
+      onAddProspect({
+        name: prospectName,
+        status: prospectStatus,
+        clientType: prospectClientType,
+        picName: prospectPic,
+        contact: prospectContact,
+        address: prospectAddress,
+        division: prospectDivision,
+      });
+    }
+    resetProspectForm();
+    setShowProspectForm(false);
+  }
+
+  function handleSaveActiveClientEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingActiveClient || !onSaveClientOverride) return;
+    onSaveClientOverride(editingActiveClient.clientName, {
+      address: editingActiveClient.address,
+      clientType: editingActiveClient.clientType,
+      division: editingActiveClient.division,
+    });
+    setEditingActiveClient(null);
+  }
+
+  const {
+    colWidths: clientCols,
+    customTotalWidth: clientTableWidth,
+    defaultMinWidth: clientDefaultMinWidth,
+    startResize: startClientResize,
+    resetColumn: resetClientCol,
+  } = useResizableColumns([260, 128, 86, 134, 134, 108, 178]);
+
+  return (
     <div className="space-y-3.5">
       {(onAddProspect || prospects.length > 0) && (
         <section
-          aria-label="Daftar prospek dan client baru"
-          className="p-card space-y-3 p-4"
+          aria-label="Prospects and simulation clients"
+          className="p-card p-card-accent space-y-3 p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="p-t14 p-ink font-semibold">
-                Prospek &amp; Client Simulasi ({prospects.length})
+                Prospects &amp; Clients ({prospects.length})
               </h2>
               <p className="p-t11 p-muted">
-                Step 1 — Tambah atau pilih prospek/client untuk lanjut cek stok &amp; buat SPH.
+                Step 1 — Add or select a prospect/client to create a Quotation or direct Contract Invoice.
               </p>
             </div>
             {onAddProspect && (
               <button
                 type="button"
-                onClick={() => setShowProspectForm((prev) => !prev)}
+                onClick={() => {
+                  if (showProspectForm) {
+                    resetProspectForm();
+                    setShowProspectForm(false);
+                  } else {
+                    resetProspectForm();
+                    setShowProspectForm(true);
+                  }
+                }}
                 className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
               >
                 <Plus size={12} weight="bold" aria-hidden="true" />
-                <span>{showProspectForm ? "Tutup Form" : "Tambah Prospek"}</span>
+                <span>{showProspectForm ? "Close Form" : "Add Prospect"}</span>
               </button>
             )}
           </div>
 
-          {showProspectForm && onAddProspect && (
+          {showProspectForm && (onAddProspect || onUpdateProspect) && (
             <form
               onSubmit={handleAddProspectSubmit}
-              className="grid grid-cols-1 gap-2.5 rounded-xl border p-3.5 md:grid-cols-12"
+              className="space-y-2.5 rounded-xl border p-3.5"
               style={{
-                borderColor: "var(--p-border)",
+                borderColor: "var(--p-accent-soft)",
                 backgroundColor: "var(--p-surface-subtle)",
               }}
             >
-              <div className="md:col-span-4">
-                <input
-                  type="text"
-                  value={prospectName}
-                  onChange={(e) => {
-                    setProspectName(e.target.value);
-                    setProspectError(null);
-                  }}
-                  placeholder="Nama PT / Instansi *"
-                  aria-label="Nama client atau prospek"
-                  className="p-cell-pill"
-                />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label htmlFor="prs-name" className="p-t11 p-ink mb-1 block font-semibold">
+                    Company / Client Name <span style={{ color: "var(--p-accent)" }}>*</span>
+                  </label>
+                  <input
+                    id="prs-name"
+                    type="text"
+                    value={prospectName}
+                    onChange={(e) => {
+                      setProspectName(e.target.value);
+                      setProspectError(null);
+                    }}
+                    placeholder="e.g. PT Karya Nusantara"
+                    className="p-cell-pill"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prs-pic" className="p-t11 p-ink mb-1 block font-semibold">
+                    PIC Name
+                  </label>
+                  <input
+                    id="prs-pic"
+                    type="text"
+                    value={prospectPic}
+                    onChange={(e) => setProspectPic(e.target.value)}
+                    placeholder="Contact person"
+                    className="p-cell-pill"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prs-contact" className="p-t11 p-ink mb-1 block font-semibold">
+                    Phone / Email
+                  </label>
+                  <input
+                    id="prs-contact"
+                    type="text"
+                    value={prospectContact}
+                    onChange={(e) => setProspectContact(e.target.value)}
+                    placeholder="08xx / email"
+                    className="p-cell-pill"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prs-division" className="p-t11 p-ink mb-1 block font-semibold">
+                    Division
+                  </label>
+                  <select
+                    id="prs-division"
+                    value={prospectDivision}
+                    onChange={(e) => setProspectDivision(e.target.value as MissionDivision)}
+                    className="p-cell-pill"
+                  >
+                    <option value="ICT">ICT</option>
+                    <option value="MS">MS</option>
+                    <option value="FOA">FOA</option>
+                    <option value="Lainnya">Lainnya</option>
+                  </select>
+                </div>
               </div>
-              <div className="md:col-span-2">
-                <input
-                  type="text"
-                  value={prospectPic}
-                  onChange={(e) => setProspectPic(e.target.value)}
-                  placeholder="Nama PIC"
-                  aria-label="Nama PIC"
-                  className="p-cell-pill"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <input
-                  type="text"
-                  value={prospectContact}
-                  onChange={(e) => setProspectContact(e.target.value)}
-                  placeholder="No. Telp / Email"
-                  aria-label="Kontak PIC"
-                  className="p-cell-pill"
-                />
-              </div>
-              <div className="md:col-span-1">
-                <select
-                  aria-label="Divisi prospek"
-                  value={prospectDivision}
-                  onChange={(e) => setProspectDivision(e.target.value as MissionDivision)}
-                  className="p-cell-pill"
-                >
-                  <option value="ICT">ICT</option>
-                  <option value="MS">MS</option>
-                  <option value="FOA">FOA</option>
-                  <option value="Lainnya">Lainnya</option>
-                </select>
-              </div>
-              <div className="md:col-span-1">
-                <select
-                  aria-label="Status prospek"
-                  value={prospectStatus}
-                  onChange={(e) => setProspectStatus(e.target.value as ProspectStatus)}
-                  className="p-cell-pill"
-                >
-                  <option value="prospek">Prospek</option>
-                  <option value="client">Client</option>
-                </select>
-              </div>
-              <div className="flex items-center justify-end md:col-span-2">
-                <button type="submit" className="p-btn-save w-full cursor-pointer justify-center">
-                  Simpan
-                </button>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+                <div className="lg:col-span-5">
+                  <label htmlFor="prs-address" className="p-t11 p-ink mb-1 block font-semibold">
+                    Client Address
+                  </label>
+                  <input
+                    id="prs-address"
+                    type="text"
+                    value={prospectAddress}
+                    onChange={(e) => setProspectAddress(e.target.value)}
+                    placeholder="Street address, city, province"
+                    className="p-cell-pill"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label htmlFor="prs-status" className="p-t11 p-ink mb-1 block font-semibold">
+                    Status
+                  </label>
+                  <select
+                    id="prs-status"
+                    value={prospectStatus}
+                    onChange={(e) => setProspectStatus(e.target.value as ProspectStatus)}
+                    className="p-cell-pill"
+                  >
+                    <option value="prospek">Prospect</option>
+                    <option value="client">Client</option>
+                  </select>
+                </div>
+                <div className="lg:col-span-3">
+                  <label htmlFor="prs-client-type" className="p-t11 p-ink mb-1 block font-semibold">
+                    Client Type
+                  </label>
+                  <select
+                    id="prs-client-type"
+                    value={prospectClientType}
+                    onChange={(e) => setProspectClientType(e.target.value as ClientType)}
+                    className="p-cell-pill"
+                  >
+                    <option value="regular">Regular (via Quotation)</option>
+                    <option value="contract">Contract (Direct Invoice)</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 lg:col-span-2">
+                  <button type="submit" className="p-btn-save w-full cursor-pointer justify-center">
+                    {editingProspectId ? "Update" : "Save"}
+                  </button>
+                </div>
               </div>
               {prospectError && (
-                <p className="p-t11 md:col-span-12" style={{ color: "var(--p-accent-hover)" }}>
+                <p className="p-t11" style={{ color: "var(--p-accent-hover)" }}>
                   {prospectError}
                 </p>
               )}
@@ -1555,459 +2118,90 @@ export function ClientsView({
           )}
 
           {prospects.length > 0 && (
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-              {prospects.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5"
-                  style={{ borderColor: "var(--p-border)" }}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="p-t12 p-ink truncate font-semibold">{p.name}</p>
-                      <span
-                        className={
-                          p.status === "client" ? "p-badge-ok shrink-0" : "p-badge-muted shrink-0"
-                        }
-                      >
-                        {p.status === "client" ? "Client" : "Prospek"}
-                      </span>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+              {prospects.map((p) => {
+                const isContract = p.clientType === "contract";
+                return (
+                  <div
+                    key={p.id}
+                    className="flex flex-col justify-between gap-2.5 rounded-xl border p-3"
+                    style={{
+                      borderColor: isContract ? "var(--p-border-strong)" : "var(--p-border)",
+                      backgroundColor: "var(--p-surface)",
+                    }}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="p-t12 p-ink truncate font-semibold">{p.name}</p>
+                        <span
+                          className={
+                            p.status === "client" ? "p-badge-ok shrink-0" : "p-badge-muted shrink-0"
+                          }
+                        >
+                          {p.status === "client" ? "Client" : "Prospect"}
+                        </span>
+                        {isContract && (
+                          <span className="p-badge-contract shrink-0">Contract</span>
+                        )}
+                      </div>
+                      <p className="p-t10 p-muted truncate">
+                        {p.division}
+                        {p.picName ? ` · PIC ${p.picName}` : ""}
+                        {p.contact ? ` · ${p.contact}` : ""}
+                      </p>
+                      {p.address && (
+                        <p className="p-t10 p-charcoal truncate" title={p.address}>
+                          {p.address}
+                        </p>
+                      )}
                     </div>
-                    <p className="p-t10 p-muted mt-0.5 truncate">
-                      {p.division}
-                      {p.picName ? ` · PIC ${p.picName}` : ""}
-                      {p.contact ? ` · ${p.contact}` : ""}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t pt-2" style={{ borderColor: "var(--p-border)" }}>
+                      {onUpdateProspect && (
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditProspect(p)}
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1"
+                        >
+                          <PencilSimple size={11} aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      {isContract && onCreateInvoiceForClient && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onCreateInvoiceForClient(p.name, p.division, p.address)
+                          }
+                          className="p-btn-save cursor-pointer"
+                          style={{ padding: "4px 11px", fontSize: "11px" }}
+                        >
+                          <Receipt size={11} weight="bold" aria-hidden="true" />
+                          <span>+ Create Invoice</span>
+                        </button>
+                      )}
+                      {onCreateSphForClient && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onCreateSphForClient(p.name, p.division, p.address)
+                          }
+                          className="p-btn-sm shrink-0 cursor-pointer"
+                        >
+                          Create Quotation
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {onCreateSphForClient && (
-                    <button
-                      type="button"
-                      onClick={() => onCreateSphForClient(p.name, p.division)}
-                      className="p-btn-sm shrink-0 cursor-pointer"
-                    >
-                      Buat SPH
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
       )}
 
-      {/* Header Visualization Row (constant compact height so page fits 1 viewport) */}
+      {/* Header Visualization Row (moved to Sales Overview in portal) */}
       {!hideCharts && (
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-        {/* Left 7 cols: Smooth Curved Line Chart (Nett Sales vs Cash In per Top Client) */}
-        <ExpandableChartFrame
-          ariaLabel="Top client revenue distribution chart"
-          className="p-card flex flex-col justify-between p-4 lg:col-span-7 lg:h-[228px]"
-        >
-          {({ isExpanded, toggleExpanded }) => {
-            const plotHeightClass = isExpanded ? "min-h-[240px] h-full" : "h-20";
-            return (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="p-t14 p-ink font-semibold">
-                      Top Client Revenue Distribution ({category})
-                    </h2>
-                    <p className="p-t11 p-muted">
-                      Top 5 clients vs others · {clients.length} active clients
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="p-t11 p-muted hidden items-center gap-3 sm:flex">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          className="inline-block h-2 w-2"
-                          style={{
-                            backgroundColor: "var(--p-accent)",
-                            borderRadius: "9999px",
-                          }}
-                          aria-hidden="true"
-                        />
-                        Nett Sales
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          className="inline-block h-2 w-2"
-                          style={{
-                            backgroundColor: "var(--p-muted)",
-                            borderRadius: "9999px",
-                          }}
-                          aria-hidden="true"
-                        />
-                        Cash In
-                      </span>
-                    </div>
-                    <ChartExpandButton
-                      isExpanded={isExpanded}
-                      onToggle={toggleExpanded}
-                      label="Top Client Revenue Distribution"
-                    />
-                  </div>
-                </div>
-
-                <div
-                  className={`mt-2 grid grid-cols-[auto_1fr] grid-rows-[1fr_auto] gap-x-2.5 gap-y-1.5 ${
-                    isExpanded ? "min-h-0 flex-1" : ""
-                  }`}
-                >
-                  <div
-                    className="p-t10 p-muted flex flex-col justify-between text-right tabular-nums"
-                    aria-hidden="true"
-                  >
-                    <span>{formatShortAxisIdr(clientStats.ceiling)}</span>
-                    <span>{formatShortAxisIdr(clientStats.ceiling / 2)}</span>
-                    <span>0</span>
-                  </div>
-
-                  <div
-                    className={`relative ${plotHeightClass} min-w-0 border-b`}
-                    style={{ borderColor: "var(--p-border)" }}
-                  >
-                      <div
-                        className="pointer-events-none absolute inset-0 overflow-hidden"
-                        style={{
-                          backgroundImage:
-                            "radial-gradient(var(--p-border) 1px, transparent 1px)",
-                          backgroundSize: "12px 12px",
-                          borderRadius: "8px",
-                        }}
-                        aria-hidden="true"
-                      />
-
-                      {[0, 50, 100].map((pct) => (
-                        <div
-                          key={pct}
-                          className="pointer-events-none absolute right-0 left-0 border-t"
-                          style={{
-                            bottom: `${pct}%`,
-                            borderColor: "var(--p-border)",
-                            opacity: 0.55,
-                          }}
-                        />
-                      ))}
-
-                      <svg
-                        viewBox={`0 0 ${CLIENT_VB_W} ${CLIENT_VB_H}`}
-                        preserveAspectRatio="none"
-                        className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-                        aria-hidden="true"
-                      >
-                        <defs>
-                          <linearGradient
-                            id={areaGradientId}
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor="var(--p-accent)"
-                              stopOpacity="0.14"
-                            />
-                            <stop
-                              offset="100%"
-                              stopColor="var(--p-accent)"
-                              stopOpacity="0"
-                            />
-                          </linearGradient>
-                        </defs>
-
-                        {clientAreaPath && (
-                          <path
-                            d={clientAreaPath}
-                            fill={`url(#${areaGradientId})`}
-                          />
-                        )}
-
-                        {clientCashPath && (
-                          <path
-                            d={clientCashPath}
-                            fill="none"
-                            stroke="var(--p-muted)"
-                            strokeOpacity="0.55"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        )}
-
-                        {clientNettPath && (
-                          <path
-                            d={clientNettPath}
-                            fill="none"
-                            stroke="var(--p-accent)"
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        )}
-                      </svg>
-
-                      {activeBar && activeNettPt && (
-                        <>
-                          <div
-                            className="pointer-events-none absolute top-1 bottom-0 z-10 border-l border-dashed"
-                            style={{
-                              left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
-                              borderColor: "var(--p-accent)",
-                              opacity: 0.35,
-                            }}
-                          />
-                          {activeCashPt && (
-                            <span
-                              className="pointer-events-none absolute z-10 h-2 w-2 -translate-x-1/2 translate-y-1/2"
-                              style={{
-                                left: `${(activeCashPt.x / CLIENT_VB_W) * 100}%`,
-                                bottom: `${((CLIENT_VB_H - activeCashPt.y) / CLIENT_VB_H) * 100}%`,
-                                backgroundColor: "var(--p-surface)",
-                                border: "2px solid var(--p-muted)",
-                                borderRadius: "9999px",
-                              }}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span
-                            className="pointer-events-none absolute z-20 h-3 w-3 -translate-x-1/2 translate-y-1/2"
-                            style={{
-                              left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
-                              bottom: `${((CLIENT_VB_H - activeNettPt.y) / CLIENT_VB_H) * 100}%`,
-                              backgroundColor: "var(--p-surface)",
-                              border: "2.5px solid var(--p-accent)",
-                              borderRadius: "9999px",
-                              boxShadow: "0 2px 6px rgba(13, 18, 28, 0.14)",
-                            }}
-                            aria-hidden="true"
-                          />
-                          <div
-                            className={`pointer-events-none absolute z-20 ${tooltipAlignClass} ${
-                              placeTooltipBelow
-                                ? "translate-y-2.5"
-                                : "-translate-y-[calc(100%+8px)]"
-                            }`}
-                            style={{
-                              left: `${(activeNettPt.x / CLIENT_VB_W) * 100}%`,
-                              top: `${(activeNettPt.y / CLIENT_VB_H) * 100}%`,
-                            }}
-                          >
-                            <m.div
-                              key={activeBar.shortName}
-                              initial={{ opacity: 0, scale: 0.94 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              transition={{ duration: 0.14, ease: PORTAL_EASE }}
-                              className="whitespace-nowrap"
-                              style={{
-                                backgroundColor: "var(--p-surface)",
-                                border: "1px solid var(--p-border)",
-                                borderRadius: "9999px",
-                                padding: "3px 9px",
-                                boxShadow: "0 4px 12px rgba(13, 18, 28, 0.08)",
-                              }}
-                            >
-                              <span className="p-t10 p-ink font-semibold">
-                                {activeBar.shortName}
-                              </span>
-                              <span className="p-t10 p-muted mx-1">·</span>
-                              <span className="p-t10 p-ink font-medium tabular-nums">
-                                {formatShortAxisIdr(activeBar.nettSales)}
-                              </span>
-                            </m.div>
-                          </div>
-                        </>
-                      )}
-
-                      <div
-                        className="relative z-30 grid h-full"
-                        style={{
-                          gridTemplateColumns: `repeat(${clientCount}, minmax(0, 1fr))`,
-                        }}
-                      >
-                        {clientStats.bars.map((bar) => (
-                          <button
-                            key={bar.name}
-                            type="button"
-                            onMouseEnter={() => setHoveredClientBar(bar.name)}
-                            onMouseLeave={() => setHoveredClientBar(null)}
-                            onFocus={() => setHoveredClientBar(bar.name)}
-                            onBlur={() => setHoveredClientBar(null)}
-                            aria-label={`${bar.name}: Nett ${formatIdr(bar.nettSales)}, Cash In ${formatIdr(bar.cashIn)} (${formatPercent(bar.share)})`}
-                            className="h-full w-full cursor-pointer bg-transparent focus:outline-none"
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    <div aria-hidden="true" />
-
-                    <div
-                      className="p-t10 p-muted grid gap-1 text-center"
-                      style={{
-                        gridTemplateColumns: `repeat(${clientCount}, minmax(0, 1fr))`,
-                      }}
-                    >
-                      {clientStats.bars.map((bar) => {
-                        const isActiveLabel = activeBar?.name === bar.name;
-                        return (
-                          <span
-                            key={bar.name}
-                            className={`truncate ${isActiveLabel ? "p-ink font-semibold" : ""}`}
-                            title={bar.name}
-                          >
-                            {bar.shortName}
-                          </span>
-                        );
-                      })}
-                    </div>
-                </div>
-
-                {activeBar && (
-                  <div
-                    className="p-t11 p-muted mt-2 flex items-center justify-between gap-2 border-t pt-2"
-                    style={{ borderColor: "var(--p-border)" }}
-                  >
-                    <span className="p-ink truncate font-medium">
-                      {activeBar.name}
-                    </span>
-                    <span className="p-ink shrink-0 font-semibold tabular-nums">
-                      {formatIdr(activeBar.nettSales)}{" "}
-                      <span className="p-muted font-normal">
-                        · Cash In {formatShortAxisIdr(activeBar.cashIn)} (
-                        {formatPercent(activeBar.share)})
-                      </span>
-                    </span>
-                  </div>
-                )}
-              </>
-            );
-          }}
-        </ExpandableChartFrame>
-
-        {/* Right 5 cols: Client Concentration Donut & Cash In vs Piutang */}
-        <ExpandableChartFrame
-          ariaLabel="Client concentration and cash collection ratio"
-          className="p-card flex flex-col justify-between p-4 lg:col-span-5 lg:h-[228px]"
-        >
-          {({ isExpanded, toggleExpanded }) => (
-            <>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="p-t14 p-ink font-semibold">
-                    Concentration &amp; Cash Collection
-                  </h2>
-                  <p className="p-t11 p-muted">
-                    Primary client share and Cash In vs receivable ratio
-                  </p>
-                </div>
-                <ChartExpandButton
-                  isExpanded={isExpanded}
-                  onToggle={toggleExpanded}
-                  label="Concentration & Cash Collection"
-                />
-              </div>
-
-              <div
-                className={`flex items-center gap-3.5 ${
-                  isExpanded ? "flex-1 justify-center gap-8" : ""
-                }`}
-              >
-                <div
-                  className={`relative shrink-0 ${
-                    isExpanded ? "h-44 w-44" : "h-[74px] w-[74px]"
-                  }`}
-                >
-                  <svg
-                    viewBox="0 0 84 84"
-                    className="h-full w-full -rotate-90"
-                    role="img"
-                    aria-label={`Top client share ${formatPercent(clientStats.topShare)}`}
-                  >
-                    <circle
-                      cx="42"
-                      cy="42"
-                      r={donutRadius}
-                      fill="none"
-                      stroke="var(--p-bar-bg)"
-                      strokeWidth="10"
-                    />
-                    <circle
-                      cx="42"
-                      cy="42"
-                      r={donutRadius}
-                      fill="none"
-                      stroke="var(--p-accent)"
-                      strokeWidth="10"
-                      strokeDasharray={`${topStroke} ${donutCirc}`}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <span
-                      className={`${
-                        isExpanded ? "p-t22" : "p-t12"
-                      } p-ink font-bold tabular-nums`}
-                    >
-                      {Math.round(clientStats.topShare * 100)}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <p className="p-t11 p-muted">Largest Client ({category})</p>
-                  <p className="p-t13 p-ink truncate font-semibold">
-                    {clientStats.topClient?.clientName ?? "—"}
-                  </p>
-                  <p className="p-t11 p-muted tabular-nums">
-                    {topNettCompact.prefix}
-                    {topNettCompact.main}
-                    {topNettCompact.suffix} ·{" "}
-                    {clientStats.topClient?.invoiceCount ?? 0} inv
-                  </p>
-                </div>
-              </div>
-
-              <div
-                className="space-y-1.5 border-t pt-2.5"
-                style={{ borderColor: "var(--p-border)" }}
-              >
-                <div className="p-t11 flex items-center justify-between gap-2">
-                  <span className="p-charcoal font-medium">
-                    Cash In vs Receivable ({formatPercent(clientStats.cashInRatio)})
-                  </span>
-                  <span className="p-ink font-semibold tabular-nums">
-                    {cashInCompact.prefix}
-                    {cashInCompact.main}
-                    {cashInCompact.suffix} / {piutangCompact.prefix}
-                    {piutangCompact.main}
-                    {piutangCompact.suffix}
-                  </span>
-                </div>
-                <div
-                  className="h-2 w-full overflow-hidden"
-                  style={{
-                    backgroundColor: "var(--p-bar-bg)",
-                    borderRadius: "9999px",
-                  }}
-                >
-                  <div
-                    className="h-full"
-                    style={{
-                      width: `${Math.min(100, Math.round(clientStats.cashInRatio * 100))}%`,
-                      borderRadius: "9999px",
-                      backgroundColor: "var(--p-status-ok-text)",
-                    }}
-                  />
-                </div>
-              </div>
-            </>
-          )}
-        </ExpandableChartFrame>
-      </div>
+        <ClientAnalyticsCharts invoices={invoices} category={category} />
       )}
 
       {/* Table Card */}
@@ -2097,44 +2291,114 @@ export function ClientsView({
               </ResizableTh>
               <ResizableTh
                 index={5}
-                resizable={false}
                 onStartResize={startClientResize}
                 onReset={resetClientCol}
                 className="px-3 py-2.5 font-medium"
               >
                 Last Invoice
               </ResizableTh>
+              <ResizableTh
+                index={6}
+                resizable={false}
+                onStartResize={startClientResize}
+                onReset={resetClientCol}
+                className="px-3 py-2.5 text-right font-medium"
+              >
+                Action
+              </ResizableTh>
             </tr>
           </thead>
           <tbody className="p-table-body">
-            {clients.map((client) => (
-              <tr key={client.clientName}>
-                <td className="p-t12 p-ink truncate px-3 py-2.5 font-medium">
-                  {client.clientName}
-                </td>
-                <td className="overflow-hidden px-3 py-2.5">
-                  <div className="flex flex-wrap gap-1">
-                    {client.products.map((prod) => (
-                      <span key={prod} className="p-chip">
-                        {prod}
+            {clients.map((client) => {
+              const meta = resolveClientMeta(
+                client.clientName,
+                prospects,
+                clientOverrides
+              );
+              const isContract = meta.clientType === "contract";
+              const fallbackDivision: MissionDivision =
+                meta.division ?? client.products[0] ?? "ICT";
+
+              return (
+                <tr key={client.clientName}>
+                  <td className="px-3 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="p-t12 p-ink truncate font-medium">
+                        {client.clientName}
                       </span>
-                    ))}
-                  </div>
-                </td>
-                <td className="p-t12 p-ink truncate px-3 py-2.5 text-right tabular-nums">
-                  {client.invoiceCount}
-                </td>
-                <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
-                  {formatIdr(client.totalNettSales)}
-                </td>
-                <td className="p-t12 p-muted truncate px-3 py-2.5 text-right tabular-nums">
-                  {formatIdr(client.totalPiutang)}
-                </td>
-                <td className="p-t11 p-muted truncate px-3 py-2.5 tabular-nums">
-                  {client.lastInvoiceDate}
-                </td>
-              </tr>
-            ))}
+                      {isContract && (
+                        <span className="p-badge-contract shrink-0">Contract</span>
+                      )}
+                    </div>
+                    {meta.address ? (
+                      <p className="p-t10 p-muted truncate" title={meta.address}>
+                        {meta.address}
+                      </p>
+                    ) : (
+                      <p className="p-t10 p-muted italic">No address set</p>
+                    )}
+                  </td>
+                  <td className="overflow-hidden px-3 py-2.5">
+                    <div className="flex flex-wrap gap-1">
+                      {client.products.map((prod) => (
+                        <span key={prod} className="p-chip">
+                          {prod}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="p-t12 p-ink truncate px-3 py-2.5 text-right tabular-nums">
+                    {client.invoiceCount}
+                  </td>
+                  <td className="p-t12 p-ink truncate px-3 py-2.5 text-right font-semibold tabular-nums">
+                    {formatIdr(client.totalNettSales)}
+                  </td>
+                  <td className="p-t12 p-muted truncate px-3 py-2.5 text-right tabular-nums">
+                    {formatIdr(client.totalPiutang)}
+                  </td>
+                  <td className="p-t11 p-muted truncate px-3 py-2.5 tabular-nums">
+                    {client.lastInvoiceDate}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      {onSaveClientOverride && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingActiveClient({
+                              clientName: client.clientName,
+                              address: meta.address,
+                              clientType: meta.clientType,
+                              division: fallbackDivision,
+                            })
+                          }
+                          className="p-btn-sm inline-flex cursor-pointer items-center gap-1"
+                        >
+                          <PencilSimple size={11} aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      {isContract && onCreateInvoiceForClient && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onCreateInvoiceForClient(
+                              client.clientName,
+                              fallbackDivision,
+                              meta.address
+                            )
+                          }
+                          className="p-btn-save cursor-pointer"
+                          style={{ padding: "4px 10px", fontSize: "11px" }}
+                        >
+                          + Invoice
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -2151,6 +2415,121 @@ export function ClientsView({
         </span>
       </div>
     </div>
+
+      {editingActiveClient && onSaveClientOverride && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit client details"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(29, 28, 26, 0.45)" }}
+          onClick={() => setEditingActiveClient(null)}
+        >
+          <form
+            onSubmit={handleSaveActiveClientEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="p-card w-full max-w-md space-y-3 p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="p-t14 p-ink truncate font-semibold">
+                  Edit Client Profile
+                </h3>
+                <p className="p-t11 p-muted truncate">
+                  {editingActiveClient.clientName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingActiveClient(null)}
+                aria-label="Close edit client dialog"
+                className="p-btn-circle inline-flex shrink-0 cursor-pointer items-center justify-center p-0"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div>
+              <label htmlFor="ac-address" className="p-t11 p-ink mb-1 block font-semibold">
+                Client Address
+              </label>
+              <textarea
+                id="ac-address"
+                rows={2}
+                value={editingActiveClient.address}
+                onChange={(e) =>
+                  setEditingActiveClient((prev) =>
+                    prev ? { ...prev, address: e.target.value } : null
+                  )
+                }
+                placeholder="Street address, city, province"
+                className="p-textarea-soft"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="ac-type" className="p-t11 p-ink mb-1 block font-semibold">
+                  Client Type
+                </label>
+                <select
+                  id="ac-type"
+                  value={editingActiveClient.clientType}
+                  onChange={(e) =>
+                    setEditingActiveClient((prev) =>
+                      prev
+                        ? { ...prev, clientType: e.target.value as ClientType }
+                        : null
+                    )
+                  }
+                  className="p-cell-pill"
+                >
+                  <option value="regular">Regular (via Quotation)</option>
+                  <option value="contract">Contract (Direct Invoice)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ac-div" className="p-t11 p-ink mb-1 block font-semibold">
+                  Default Division
+                </label>
+                <select
+                  id="ac-div"
+                  value={editingActiveClient.division}
+                  onChange={(e) =>
+                    setEditingActiveClient((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            division: e.target.value as MissionDivision,
+                          }
+                        : null
+                    )
+                  }
+                  className="p-cell-pill"
+                >
+                  <option value="ICT">ICT</option>
+                  <option value="MS">MS</option>
+                  <option value="FOA">FOA</option>
+                  <option value="Lainnya">Lainnya</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingActiveClient(null)}
+                className="p-btn-discard cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="p-btn-save cursor-pointer">
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

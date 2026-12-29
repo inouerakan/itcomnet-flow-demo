@@ -11,7 +11,7 @@ import type { SimulationOrderMeta } from "@/lib/portal/b2b-simulation";
 import type { MissionOrderLine, MissionOrderRecord } from "@/lib/portal/mission-orders";
 import type { PurchaseOrderRecord } from "@/lib/portal/purchasing-inventory";
 
-export type PreviewDocKind = "sph" | "po-supplier" | "sj";
+export type PreviewDocKind = "sph" | "po-supplier" | "sj" | "bast" | "basp";
 
 export interface PreviewDocLine {
   id: string;
@@ -30,31 +30,25 @@ export interface PreviewDocPayload {
   date: string;
   statusLabel?: string;
   statusTone?: "ok" | "warn" | "muted";
-  /** Key-value rows displayed in the top-right boxed metadata table */
   metaRows: Array<{ label: string; value: string }>;
-  /** Header label on recipient block (e.g. "Kepada Yth", "Vendor / Supplier") */
   recipientHeading: string;
   recipientLines: string[];
-  /** Optional introductory line below recipient block */
   introText?: string;
-  /** Optional grouping row displayed inside table header body */
   projectTitle?: string;
   lines: PreviewDocLine[];
-  /** Totals section (ignored for "sj" Delivery Note) */
   subtotal?: number;
   taxRateLabel?: string;
   taxAmount?: number;
   otherAmount?: number;
   grandTotal?: number;
-  /** Terms / notes box on bottom-left */
   termsHeading?: string;
   termsLines?: string[];
   contactLine?: string;
-  /** Footer closing tagline & signatory block */
   closingText?: string;
   signatoryTitle?: string;
   signatoryName?: string;
-  /** Optional extra action button in toolbar (e.g. "Kirim SPH") */
+  secondPartyName?: string;
+  secondPartyTitle?: string;
   primaryAction?: {
     label: string;
     onClick: () => void;
@@ -67,9 +61,11 @@ interface DocumentPreviewModalProps {
 }
 
 const DOC_TITLES: Record<PreviewDocKind, string> = {
-  sph: "Surat Penawaran Harga (SPH)",
+  sph: "Quotation",
   "po-supplier": "Purchase Order (PO Supplier)",
-  sj: "Surat Jalan (Delivery Note)",
+  sj: "Delivery Order (SJ)",
+  bast: "Goods Handover Certificate (BAST)",
+  basp: "Work Completion Certificate (BASP)",
 };
 
 export function DocumentPreviewModal({
@@ -92,11 +88,16 @@ export function DocumentPreviewModal({
   const portalThemeClass =
     document.querySelector(".portal-theme")?.className || "portal-theme";
 
+  const isNonPricedDoc =
+    doc.kind === "sj" || doc.kind === "bast" || doc.kind === "basp";
+  const isHandoverDoc = doc.kind === "bast" || doc.kind === "basp";
   const isDeliveryNote = doc.kind === "sj";
+
   const subtotal =
     doc.subtotal ??
     doc.lines.reduce(
-      (sum, l) => sum + (l.amount ?? Math.max(0, l.qty) * Math.max(0, l.unitPrice ?? 0)),
+      (sum, l) =>
+        sum + (l.amount ?? Math.max(0, l.qty) * Math.max(0, l.unitPrice ?? 0)),
       0
     );
   const taxAmount = doc.taxAmount ?? 0;
@@ -117,7 +118,7 @@ export function DocumentPreviewModal({
       aria-label={`Preview ${DOC_TITLES[doc.kind]}`}
       className={`${portalThemeClass} doc-print-portal fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-6`}
       style={{
-        backgroundColor: "rgba(17, 24, 39, 0.45)",
+        backgroundColor: "rgba(29, 28, 26, 0.48)",
         minHeight: "100dvh",
       }}
       onClick={onClose}
@@ -186,7 +187,7 @@ export function DocumentPreviewModal({
           className="doc-print-toolbar flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 print:hidden"
           style={{
             borderColor: "var(--p-border)",
-            backgroundColor: "var(--p-surface-subtle)",
+            backgroundColor: "var(--p-accent-wash)",
           }}
         >
           <div className="flex flex-wrap items-center gap-2">
@@ -204,7 +205,7 @@ export function DocumentPreviewModal({
               className="p-btn-sm inline-flex cursor-pointer items-center gap-1.5"
             >
               <Printer size={13} aria-hidden="true" />
-              <span>Cetak / PDF</span>
+              <span>Print / PDF</span>
             </button>
             {doc.primaryAction && (
               <button
@@ -219,7 +220,7 @@ export function DocumentPreviewModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Tutup preview dokumen"
+              aria-label="Close document preview"
               className="p-btn-circle inline-flex shrink-0 cursor-pointer items-center justify-center p-0"
             >
               <X size={15} aria-hidden="true" />
@@ -227,12 +228,12 @@ export function DocumentPreviewModal({
           </div>
         </div>
 
-        {/* Printable Document Sheet (mirrors IT-Com Net real letterhead layout) */}
+        {/* Printable Document Sheet */}
         <div
-          className="doc-print-sheet space-y-5 p-6 sm:p-10"
+          className="doc-print-sheet space-y-5 p-6 sm:p-9"
           style={{ backgroundColor: "var(--p-surface)" }}
         >
-          {/* 1. Letterhead Row: Company Info (Left) + Boxed Meta Table (Right) */}
+          {/* 1. Letterhead Row */}
           <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
             <div className="space-y-2">
               <div className="flex items-center gap-2.5">
@@ -254,7 +255,7 @@ export function DocumentPreviewModal({
               </div>
             </div>
 
-            <div className="w-full shrink-0 sm:w-[270px]">
+            <div className="w-full shrink-0 sm:w-[276px]">
               <div className="mb-1.5 text-left sm:text-right">
                 <span className="p-t10 p-muted font-semibold uppercase tracking-widest">
                   {DOC_TITLES[doc.kind]}
@@ -271,7 +272,7 @@ export function DocumentPreviewModal({
                         className="p-t10 p-charcoal w-[108px] border px-2.5 py-1 font-medium uppercase"
                         style={{
                           borderColor: "var(--p-border-strong)",
-                          backgroundColor: "var(--p-surface-subtle)",
+                          backgroundColor: "var(--p-accent-wash)",
                         }}
                       >
                         {row.label}
@@ -289,9 +290,9 @@ export function DocumentPreviewModal({
             </div>
           </div>
 
-          {/* 2. Recipient Block (solid header bar matching letterhead reference) */}
+          {/* 2. Recipient Block */}
           <div className="space-y-1.5">
-            <div className="w-full sm:max-w-[62%]">
+            <div className="w-full sm:max-w-[66%]">
               <div
                 className="p-t11 px-3 py-1 font-semibold"
                 style={{
@@ -346,7 +347,7 @@ export function DocumentPreviewModal({
                     className="p-t11 w-20 border px-2.5 py-1.5 text-center font-semibold"
                     style={{ borderColor: "var(--p-ink)" }}
                   >
-                    Uom
+                    UoM
                   </th>
                   <th
                     className="p-t11 w-16 border px-2.5 py-1.5 text-center font-semibold"
@@ -354,12 +355,12 @@ export function DocumentPreviewModal({
                   >
                     Qty
                   </th>
-                  {isDeliveryNote ? (
+                  {isNonPricedDoc ? (
                     <th
-                      className="p-t11 w-36 border px-2.5 py-1.5 text-center font-semibold"
+                      className="p-t11 w-40 border px-2.5 py-1.5 text-center font-semibold"
                       style={{ borderColor: "var(--p-ink)" }}
                     >
-                      Keterangan / Kondisi
+                      Condition / Notes
                     </th>
                   ) : (
                     <>
@@ -387,11 +388,11 @@ export function DocumentPreviewModal({
                       style={{ borderColor: "var(--p-border-strong)" }}
                     />
                     <td
-                      colSpan={isDeliveryNote ? 4 : 5}
+                      colSpan={isNonPricedDoc ? 4 : 5}
                       className="p-t11 p-ink border px-2.5 py-1.5 font-semibold"
                       style={{
                         borderColor: "var(--p-border-strong)",
-                        backgroundColor: "var(--p-surface-subtle)",
+                        backgroundColor: "var(--p-accent-wash)",
                       }}
                     >
                       {doc.projectTitle}
@@ -399,76 +400,88 @@ export function DocumentPreviewModal({
                   </tr>
                 )}
 
-                {doc.lines.map((line, idx) => {
-                  const rowAmount =
-                    line.amount ??
-                    Math.max(0, line.qty) * Math.max(0, line.unitPrice ?? 0);
-                  return (
-                    <tr key={line.id}>
-                      <td
-                        className="p-t11 p-charcoal border px-2.5 py-2 text-center tabular-nums"
-                        style={{ borderColor: "var(--p-border-strong)" }}
-                      >
-                        {idx + 1}
-                      </td>
-                      <td
-                        className="p-t11 p-ink border px-2.5 py-2"
-                        style={{ borderColor: "var(--p-border-strong)" }}
-                      >
-                        <p className="font-medium">
-                          {line.description || "(Item belum diisi)"}
-                        </p>
-                        {line.subText && (
-                          <p className="p-t10 p-muted mt-0.5 tabular-nums">
-                            {line.subText}
+                {doc.lines.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={isNonPricedDoc ? 5 : 6}
+                      className="p-t11 p-muted border px-3 py-4 text-center"
+                      style={{ borderColor: "var(--p-border-strong)" }}
+                    >
+                      No line items recorded for this document type.
+                    </td>
+                  </tr>
+                ) : (
+                  doc.lines.map((line, idx) => {
+                    const rowAmount =
+                      line.amount ??
+                      Math.max(0, line.qty) * Math.max(0, line.unitPrice ?? 0);
+                    return (
+                      <tr key={line.id}>
+                        <td
+                          className="p-t11 p-charcoal border px-2.5 py-2 text-center tabular-nums"
+                          style={{ borderColor: "var(--p-border-strong)" }}
+                        >
+                          {idx + 1}
+                        </td>
+                        <td
+                          className="p-t11 p-ink border px-2.5 py-2"
+                          style={{ borderColor: "var(--p-border-strong)" }}
+                        >
+                          <p className="font-medium">
+                            {line.description || "(Untitled item)"}
                           </p>
-                        )}
-                      </td>
-                      <td
-                        className="p-t11 p-charcoal border px-2.5 py-2 text-center"
-                        style={{ borderColor: "var(--p-border-strong)" }}
-                      >
-                        {line.uom}
-                      </td>
-                      <td
-                        className="p-t11 p-ink border px-2.5 py-2 text-center font-medium tabular-nums"
-                        style={{ borderColor: "var(--p-border-strong)" }}
-                      >
-                        {line.qty}
-                      </td>
-                      {isDeliveryNote ? (
+                          {line.subText && (
+                            <p className="p-t10 p-muted mt-0.5 tabular-nums">
+                              {line.subText}
+                            </p>
+                          )}
+                        </td>
                         <td
                           className="p-t11 p-charcoal border px-2.5 py-2 text-center"
                           style={{ borderColor: "var(--p-border-strong)" }}
                         >
-                          {line.note || "Baik / Lengkap"}
+                          {line.uom}
                         </td>
-                      ) : (
-                        <>
+                        <td
+                          className="p-t11 p-ink border px-2.5 py-2 text-center font-medium tabular-nums"
+                          style={{ borderColor: "var(--p-border-strong)" }}
+                        >
+                          {line.qty}
+                        </td>
+                        {isNonPricedDoc ? (
                           <td
-                            className="p-t11 p-ink border px-2.5 py-2 text-right tabular-nums"
+                            className="p-t11 p-charcoal border px-2.5 py-2 text-center"
                             style={{ borderColor: "var(--p-border-strong)" }}
                           >
-                            {formatIdr(line.unitPrice ?? 0)}
+                            {line.note || "Good / Complete"}
                           </td>
-                          <td
-                            className="p-t11 p-ink border px-2.5 py-2 text-right font-medium tabular-nums"
-                            style={{ borderColor: "var(--p-border-strong)" }}
-                          >
-                            {formatIdr(rowAmount)}
-                          </td>
-                        </>
-                      )}
-                    </tr>
-                  );
-                })}
+                        ) : (
+                          <>
+                            <td
+                              className="p-t11 p-ink border px-2.5 py-2 text-right tabular-nums"
+                              style={{ borderColor: "var(--p-border-strong)" }}
+                            >
+                              {formatIdr(line.unitPrice ?? 0)}
+                            </td>
+                            <td
+                              className="p-t11 p-ink border px-2.5 py-2 text-right font-medium tabular-nums"
+                              style={{ borderColor: "var(--p-border-strong)" }}
+                            >
+                              {formatIdr(rowAmount)}
+                            </td>
+                          </>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
 
-          {/* 4. Bottom Section: Terms (Left) + Totals Summary (Right, non-SJ) */}
+          {/* 4. Bottom Section: Terms (Left) + Totals Summary (Right, priced docs only) */}
           <div className="doc-print-avoid-break grid grid-cols-1 gap-6 pt-1 sm:grid-cols-12">
-            <div className={isDeliveryNote ? "sm:col-span-12" : "sm:col-span-7"}>
+            <div className={isNonPricedDoc ? "sm:col-span-12" : "sm:col-span-7"}>
               <div
                 className="p-t10 px-3 py-1 font-semibold uppercase tracking-wide"
                 style={{
@@ -477,9 +490,11 @@ export function DocumentPreviewModal({
                 }}
               >
                 {doc.termsHeading ||
-                  (isDeliveryNote
-                    ? "Catatan Pengiriman"
-                    : "Terms and Conditions")}
+                  (isHandoverDoc
+                    ? "Handover Statement"
+                    : isDeliveryNote
+                      ? "Delivery Notes"
+                      : "Terms and Conditions")}
               </div>
               <div
                 className="p-t11 p-charcoal space-y-1 border border-t-0 px-3 py-2.5"
@@ -490,15 +505,17 @@ export function DocumentPreviewModal({
                 ) : (
                   <p>
                     {isDeliveryNote
-                      ? "Harap periksa jumlah dan kondisi barang saat diterima. Complain maksimal 2×24 jam setelah serah terima."
-                      : "Harga & ketersediaan barang sesuai ketentuan yang berlaku pada saat konfirmasi PO."}
+                      ? "Please inspect quantities and physical condition upon delivery. Report discrepancies within 2×24 hours."
+                      : isHandoverDoc
+                        ? "Both parties hereby confirm that the items/services listed above have been received and inspected in accordance with the agreed Purchase Order specifications."
+                        : "Pricing and stock availability remain valid according to the terms confirmed on the official Purchase Order."}
                   </p>
                 )}
               </div>
 
-              {!isDeliveryNote && (
+              {!isNonPricedDoc && (
                 <p className="p-t10 p-muted mt-2.5 leading-relaxed">
-                  <span className="p-ink font-medium">Terbilang: </span>
+                  <span className="p-ink font-medium">In words: </span>
                   {formatTerbilangIdr(grandTotal)}
                 </p>
               )}
@@ -510,32 +527,32 @@ export function DocumentPreviewModal({
               )}
             </div>
 
-            {!isDeliveryNote && (
+            {!isNonPricedDoc && (
               <div className="sm:col-span-5">
                 <table className="w-full border-collapse">
                   <tbody className="p-t11">
                     <tr>
                       <td className="p-charcoal py-1 pr-3 font-medium">
-                        Grand Total
+                        Subtotal
                       </td>
                       <td className="p-ink py-1 text-right font-medium tabular-nums">
                         {formatIdr(subtotal)}
                       </td>
                     </tr>
                     <tr>
-                      <td className="p-charcoal py-1 pr-3">Taxable</td>
+                      <td className="p-charcoal py-1 pr-3">Taxable Amount</td>
                       <td className="p-charcoal py-1 text-right tabular-nums">
                         {taxAmount > 0 ? formatIdr(subtotal) : "—"}
                       </td>
                     </tr>
                     <tr>
-                      <td className="p-charcoal py-1 pr-3">Tax rate</td>
+                      <td className="p-charcoal py-1 pr-3">Tax Rate</td>
                       <td className="p-charcoal py-1 text-right tabular-nums">
                         {doc.taxRateLabel ?? (taxAmount > 0 ? "11%" : "0%")}
                       </td>
                     </tr>
                     <tr>
-                      <td className="p-charcoal py-1 pr-3">Tax due</td>
+                      <td className="p-charcoal py-1 pr-3">Tax Due</td>
                       <td className="p-ink py-1 text-right tabular-nums">
                         {formatIdr(taxAmount)}
                       </td>
@@ -549,11 +566,11 @@ export function DocumentPreviewModal({
                     <tr
                       style={{
                         borderTop: "1px solid var(--p-border-strong)",
-                        backgroundColor: "var(--p-surface-subtle)",
+                        backgroundColor: "var(--p-accent-wash)",
                       }}
                     >
                       <td className="p-t12 p-ink px-2 py-2 font-bold uppercase">
-                        TOTAL Due
+                        TOTAL DUE
                       </td>
                       <td className="p-t12 p-ink px-2 py-2 text-right font-bold tabular-nums">
                         {formatIdr(grandTotal)}
@@ -565,13 +582,64 @@ export function DocumentPreviewModal({
             )}
           </div>
 
-          {/* 5. Footer: Closing Tagline + Signature Area */}
-          {isDeliveryNote ? (
+          {/* 5. Footer Signature Block */}
+          {isHandoverDoc ? (
+            <div className="doc-print-avoid-break grid grid-cols-1 gap-8 pt-8 text-center sm:grid-cols-2">
+              <div className="space-y-12">
+                <div>
+                  <p className="p-t10 p-muted uppercase tracking-wider">
+                    First Party
+                  </p>
+                  <p className="p-t11 p-ink mt-0.5 font-semibold">
+                    {company.legalName}
+                  </p>
+                </div>
+                <div>
+                  <div
+                    className="mx-auto w-44 border-b"
+                    style={{ borderColor: "var(--p-border-strong)" }}
+                  />
+                  <p className="p-t11 p-ink mt-1 font-medium">
+                    {doc.signatoryName || company.brand}
+                  </p>
+                  <p className="p-t10 p-muted">
+                    {doc.signatoryTitle || "Authorized Representative"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-12">
+                <div>
+                  <p className="p-t10 p-muted uppercase tracking-wider">
+                    Second Party
+                  </p>
+                  <p className="p-t11 p-ink mt-0.5 font-semibold">
+                    {doc.secondPartyName || "Client Representative"}
+                  </p>
+                </div>
+                <div>
+                  <div
+                    className="mx-auto w-44 border-b"
+                    style={{ borderColor: "var(--p-border-strong)" }}
+                  />
+                  <p className="p-t11 p-ink mt-1 font-medium">
+                    ( ........................................ )
+                  </p>
+                  <p className="p-t10 p-muted">
+                    {doc.secondPartyTitle || "Name, Position & Stamp"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : isDeliveryNote ? (
             <div className="doc-print-avoid-break grid grid-cols-1 gap-6 pt-8 text-center sm:grid-cols-3">
               {[
-                { label: "Pengirim / Gudang", name: company.brand },
-                { label: "Supir / Kurir", name: doc.signatoryName || "........................" },
-                { label: "Penerima / Client", name: "........................" },
+                { label: "Sender / Warehouse", name: company.brand },
+                {
+                  label: "Driver / Courier",
+                  name: doc.signatoryName || "........................",
+                },
+                { label: "Receiver / Client", name: "........................" },
               ].map((sig) => (
                 <div key={sig.label} className="space-y-12">
                   <p className="p-t11 p-ink font-medium">{sig.label}</p>
@@ -624,13 +692,15 @@ export function DocumentPreviewModal({
   );
 }
 
-/* ── Typed Document Payload Builders (SPH, PO Supplier, Surat Jalan) ─── */
+/* ── Typed Document Payload Builders ─────────────────────────────────── */
 
 export function buildSphPreviewDoc(params: {
   sphNo: string;
   sphStatus: "draft" | "sent" | "po_received";
+  revisedCount?: number;
   requestDate: string;
   clientName: string;
+  clientAddress?: string;
   clientPoNo?: string;
   projectName?: string;
   projectSite?: string;
@@ -647,10 +717,14 @@ export function buildSphPreviewDoc(params: {
   const ppn = Math.round(dpp * 0.11);
   const statusLabel =
     params.sphStatus === "draft"
-      ? "SPH Draft"
+      ? "Draft"
       : params.sphStatus === "sent"
-        ? "SPH Terkirim"
-        : "PO Diterima";
+        ? params.revisedCount && params.revisedCount > 0
+          ? "Sent · Revised"
+          : "Sent"
+        : "PO Received";
+
+  const addressLine = (params.clientAddress || params.projectSite || "").trim();
 
   return {
     kind: "sph",
@@ -660,17 +734,16 @@ export function buildSphPreviewDoc(params: {
     statusTone: params.sphStatus === "draft" ? "muted" : "ok",
     metaRows: [
       { label: "DATE", value: params.requestDate || "—" },
-      { label: "QUOTE", value: params.sphNo },
-      { label: "DIVISI", value: params.division },
-      { label: "REF. PO", value: params.clientPoNo || "—" },
+      { label: "QUOTE NO.", value: params.sphNo },
+      { label: "DIVISION", value: params.division },
+      { label: "CLIENT PO", value: params.clientPoNo || "—" },
     ],
-    recipientHeading: "Kepada Yth",
+    recipientHeading: "To / Client",
     recipientLines: [
-      params.clientName || "(Belum diisi)",
-      params.projectSite ? `Lokasi: ${params.projectSite}` : "",
+      params.clientName || "(Not specified)",
+      addressLine,
     ],
-    introText:
-      `Terima kasih atas kesempatan yang diberikan, berikut kami lampirkan Surat Penawaran Harga (SPH)${params.projectName ? ` untuk ${params.projectName}` : ""}.`,
+    introText: `Thank you for the opportunity. Please find attached our Quotation${params.projectName ? ` for ${params.projectName}` : ""}.`,
     projectTitle: params.projectName || undefined,
     lines: params.lines.map((l) => ({
       id: l.id,
@@ -688,13 +761,14 @@ export function buildSphPreviewDoc(params: {
     grandTotal: dpp + ppn,
     termsHeading: "Terms and Conditions",
     termsLines: [
-      params.notes?.trim() || "Pembayaran sesuai kesepakatan pada Purchase Order (PO) resmi.",
-      "Harga di atas belum termasuk biaya di luar ruang lingkup penawaran ini.",
+      params.notes?.trim() ||
+        "Payment terms follow the agreement stated on the official Purchase Order (PO).",
+      "Prices above exclude any work or items outside the listed scope.",
     ],
-    contactLine: `If you have any questions about this price quote, please contact ${params.salesPerson} · ${company.contact.email}`,
+    contactLine: `If you have any questions about this quotation, please contact ${params.salesPerson} · ${company.contact.email}`,
     closingText: "Thank You For Your Business!",
     signatoryName: params.salesPerson,
-    signatoryTitle: `Sales — Divisi ${params.division}`,
+    signatoryTitle: `Sales — ${params.division} Division`,
     primaryAction: params.primaryAction,
   };
 }
@@ -704,12 +778,12 @@ export function buildPoSupplierPreviewDoc(
 ): PreviewDocPayload {
   const isDraft = order.isDraftRequest;
   const statusLabel = isDraft
-    ? "Draft Request (Shortfall)"
+    ? "Draft Request (Shortage)"
     : order.deliveryStatus === "received"
-      ? "Sudah Datang"
+      ? "Received"
       : order.deliveryStatus === "partial"
-        ? "Partial Received"
-        : "Belum Dikirim";
+        ? "Partial"
+        : "Pending";
 
   return {
     kind: "po-supplier",
@@ -724,19 +798,19 @@ export function buildPoSupplierPreviewDoc(
     metaRows: [
       { label: "DATE", value: order.purchaseDate || "—" },
       { label: "PO NO.", value: order.poNo },
-      { label: "REF. CLIENT", value: order.clientPoNo || "General Stock" },
+      { label: "CLIENT PO", value: order.clientPoNo || "General Stock" },
       { label: "DUE DATE", value: order.dueDate || "—" },
     ],
-    recipientHeading: "Kepada Yth (Supplier / Vendor)",
+    recipientHeading: "To / Supplier",
     recipientLines: [
       order.supplier || "Pending Supplier Selection",
       order.reference ? `Ref: ${order.reference}` : "",
     ],
     introText:
-      "Berikut kami sampaikan Purchase Order (PO) pengadaan barang/jasa sesuai rincian di bawah ini:",
+      "Please find below our official Purchase Order (PO) for the goods/services listed:",
     projectTitle: order.clientPoNo
-      ? `Kebutuhan PO Client: ${order.clientPoNo} (${order.category})`
-      : `Pengadaan Divisi ${order.category}`,
+      ? `Fulfillment for Client PO: ${order.clientPoNo} (${order.category})`
+      : `Procurement — ${order.category}`,
     lines: order.lines.map((l) => ({
       id: l.id,
       description: l.itemName,
@@ -747,63 +821,188 @@ export function buildPoSupplierPreviewDoc(
       amount: Math.max(0, l.quantity) * Math.max(0, l.buyUnitPrice),
     })),
     subtotal: order.untaxedTotal,
-    taxRateLabel: order.taxTotal > 0 ? "PPN" : "0%",
+    taxRateLabel: order.taxTotal > 0 ? "VAT" : "0%",
     taxAmount: order.taxTotal,
     otherAmount: 0,
     grandTotal: order.grandTotal,
     termsHeading: "Terms and Conditions",
     termsLines: [
-      order.notes?.trim() || "Mohon konfirmasi ketersediaan stok dan jadwal pengiriman barang.",
-      `Status Pembayaran: ${order.paymentStatus === "paid" ? "PAID (Lunas)" : "UNPAID (Menunggu Pembayaran)"}`,
+      order.notes?.trim() ||
+        "Please confirm stock availability and estimated delivery schedule.",
+      `Payment Status: ${order.paymentStatus === "paid" ? "Paid" : "Unpaid"}`,
     ],
     contactLine: `If you have any questions about this purchase order, please contact Procurement · ${company.contact.email}`,
     closingText: "Thank You For Your Cooperation!",
     signatoryName: company.brand,
-    signatoryTitle: "Procurement / Purchasing",
+    signatoryTitle: "Procurement & Warehouse",
   };
 }
 
 export function buildSjPreviewDoc(
   mission: MissionOrderRecord,
-  meta?: SimulationOrderMeta
+  meta?: SimulationOrderMeta,
+  clientAddress?: string
 ): PreviewDocPayload {
   const sjNo = meta?.sjNo || `SJ/DRAFT/${mission.missionNo.split("/").pop() ?? "001"}`;
-  const isBeres = mission.status === "completed" || mission.status === "invoiced";
+  const isCompleted =
+    mission.status === "completed" || mission.status === "invoiced";
+  const resolvedAddress = (clientAddress || mission.projectSite || "").trim();
 
   return {
     kind: "sj",
     docNo: sjNo,
     date: (meta?.sjIssuedAt || mission.requestDate || "").slice(0, 10) || "—",
-    statusLabel: isBeres ? "Beres (Terkirim)" : meta?.sjNo ? "SJ Terbit" : "Draft SJ",
-    statusTone: isBeres ? "ok" : "muted",
+    statusLabel: isCompleted ? "Delivered" : meta?.sjNo ? "Issued" : "Draft",
+    statusTone: isCompleted ? "ok" : "muted",
     metaRows: [
-      { label: "DATE", value: (meta?.sjIssuedAt || mission.requestDate || "").slice(0, 10) || "—" },
-      { label: "SJ NO.", value: sjNo },
-      { label: "PO CLIENT", value: mission.clientPoNo || "—" },
-      { label: "KURIR / PIC", value: meta?.deliveryPic || "—" },
+      {
+        label: "DATE",
+        value: (meta?.sjIssuedAt || mission.requestDate || "").slice(0, 10) || "—",
+      },
+      { label: "DO NO. (SJ)", value: sjNo },
+      { label: "CLIENT PO", value: mission.clientPoNo || "—" },
+      { label: "COURIER / PIC", value: meta?.deliveryPic || "—" },
     ],
-    recipientHeading: "Kepada Yth (Penerima)",
+    recipientHeading: "Deliver To / Client",
     recipientLines: [
       mission.clientName,
-      mission.projectSite ? `Alamat / Site: ${mission.projectSite}` : "",
+      resolvedAddress,
     ],
     introText:
-      "Bersama ini kami kirimkan barang/perangkat sesuai daftar di bawah ini dalam kondisi baik dan lengkap:",
-    projectTitle: mission.projectName || `Pengiriman Divisi ${mission.division}`,
+      "We hereby deliver the items/equipment listed below in good and complete condition:",
+    projectTitle: mission.projectName || `Delivery — ${mission.division} Division`,
     lines: mission.lines.map((l) => ({
       id: l.id,
       description: l.itemName,
       subText: l.sku ? `SKU: ${l.sku}` : undefined,
       uom: l.uom,
       qty: l.qtyRequested,
-      note: meta?.qcPassed ? "QC OK / Lengkap" : "Baik / Lengkap",
+      note: meta?.qcPassed ? "QC OK / Complete" : "Good / Complete",
     })),
-    termsHeading: "Catatan Pengiriman",
+    termsHeading: "Delivery Notes",
     termsLines: [
-      mission.notes?.trim() || "Harap periksa jumlah dan kondisi fisik barang pada saat serah terima.",
-      meta?.deliveredAt ? `Status pengiriman: Beres (${meta.deliveredAt.slice(0, 10)})` : "Barang telah dicek sebelum pengiriman dari gudang.",
+      mission.notes?.trim() ||
+        "Please verify item quantities and physical condition upon handover.",
+      meta?.deliveredAt
+        ? `Delivery status: Completed (${meta.deliveredAt.slice(0, 10)})`
+        : "Items have been inspected prior to dispatch from warehouse.",
     ],
-    contactLine: `Untuk informasi pengiriman, hubungi ${company.contact.phone} · ${company.contact.email}`,
+    contactLine: `For delivery inquiries, contact ${company.contact.phone} · ${company.contact.email}`,
     signatoryName: meta?.deliveryPic || "",
+  };
+}
+
+export function buildBastPreviewDoc(
+  mission: MissionOrderRecord,
+  meta?: SimulationOrderMeta,
+  clientAddress?: string
+): PreviewDocPayload {
+  const bastNo =
+    meta?.bastNo || `BAST/DRAFT/${mission.missionNo.split("/").pop() ?? "001"}`;
+  const goodsLines = mission.lines.filter((l) => l.kind === "goods");
+  const displayLines = goodsLines.length > 0 ? goodsLines : mission.lines;
+  const issueDate =
+    (meta?.handoverIssuedAt || meta?.deliveredAt || mission.requestDate || "").slice(
+      0,
+      10
+    ) || "—";
+  const resolvedAddress = (clientAddress || mission.projectSite || "").trim();
+
+  return {
+    kind: "bast",
+    docNo: bastNo,
+    date: issueDate,
+    statusLabel: "Completed",
+    statusTone: "ok",
+    metaRows: [
+      { label: "DATE", value: issueDate },
+      { label: "BAST NO.", value: bastNo },
+      { label: "CLIENT PO", value: mission.clientPoNo || "—" },
+      { label: "DO NO. (SJ)", value: meta?.sjNo || "—" },
+    ],
+    recipientHeading: "Client / Second Party",
+    recipientLines: [
+      mission.clientName,
+      resolvedAddress,
+    ],
+    introText: `On ${issueDate}, ${company.legalName} (First Party) has handed over the goods listed below to ${mission.clientName} (Second Party) in complete and satisfactory condition:`,
+    projectTitle: mission.projectName || `Goods Handover — ${mission.division} Division`,
+    lines: displayLines.map((l) => ({
+      id: l.id,
+      description: l.itemName,
+      subText: l.sku ? `SKU: ${l.sku}` : undefined,
+      uom: l.uom,
+      qty: l.qtyRequested,
+      note: meta?.qcPassed ? "QC OK / Accepted" : "Complete / Accepted",
+    })),
+    termsHeading: "Handover Statement",
+    termsLines: [
+      meta?.handoverNotes?.trim() ||
+        "Both parties confirm that all goods delivered match the specifications and quantities stated in the Client Purchase Order.",
+      "This Goods Handover Certificate (BAST) is issued as formal proof of project delivery completion.",
+    ],
+    contactLine: `For document inquiries, contact ${company.contact.phone} · ${company.contact.email}`,
+    signatoryName: company.brand,
+    signatoryTitle: "First Party Representative",
+    secondPartyName: mission.clientName,
+    secondPartyTitle: "Name, Position & Stamp",
+  };
+}
+
+export function buildBaspPreviewDoc(
+  mission: MissionOrderRecord,
+  meta?: SimulationOrderMeta,
+  clientAddress?: string
+): PreviewDocPayload {
+  const baspNo =
+    meta?.baspNo || `BASP/DRAFT/${mission.missionNo.split("/").pop() ?? "001"}`;
+  const serviceLines = mission.lines.filter((l) => l.kind === "service");
+  const displayLines = serviceLines.length > 0 ? serviceLines : mission.lines;
+  const issueDate =
+    (meta?.handoverIssuedAt || meta?.deliveredAt || mission.requestDate || "").slice(
+      0,
+      10
+    ) || "—";
+  const resolvedAddress = (clientAddress || mission.projectSite || "").trim();
+
+  return {
+    kind: "basp",
+    docNo: baspNo,
+    date: issueDate,
+    statusLabel: "Completed",
+    statusTone: "ok",
+    metaRows: [
+      { label: "DATE", value: issueDate },
+      { label: "BASP NO.", value: baspNo },
+      { label: "CLIENT PO", value: mission.clientPoNo || "—" },
+      { label: "DIVISION", value: mission.division },
+    ],
+    recipientHeading: "Client / Second Party",
+    recipientLines: [
+      mission.clientName,
+      resolvedAddress,
+    ],
+    introText: `On ${issueDate}, ${company.legalName} (First Party) confirms that the service / installation works listed below for ${mission.clientName} (Second Party) have been completed satisfactorily:`,
+    projectTitle:
+      mission.projectName || `Work Completion — ${mission.division} Division`,
+    lines: displayLines.map((l) => ({
+      id: l.id,
+      description: l.itemName,
+      subText: l.sku ? `Code: ${l.sku}` : undefined,
+      uom: l.uom,
+      qty: l.qtyRequested,
+      note: "100% Completed",
+    })),
+    termsHeading: "Completion Statement",
+    termsLines: [
+      meta?.handoverNotes?.trim() ||
+        "Both parties confirm that all scope-of-work activities have been executed, tested, and accepted in full accordance with the Client Purchase Order.",
+      "This Work Completion Certificate (BASP) serves as official verification of completed services.",
+    ],
+    contactLine: `For document inquiries, contact ${company.contact.phone} · ${company.contact.email}`,
+    signatoryName: company.brand,
+    signatoryTitle: "First Party Representative",
+    secondPartyName: mission.clientName,
+    secondPartyTitle: "Name, Position & Stamp",
   };
 }
